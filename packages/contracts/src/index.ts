@@ -507,3 +507,28 @@ export const TotpConfirmResponseSchema = z.object({
   recoveryCodes: z.array(z.string()).length(10).optional(),
 });
 export type TotpConfirmResponse = z.infer<typeof TotpConfirmResponseSchema>;
+
+export const TotpChallengeResponseSchema = z.object({
+  ok: z.literal(true),
+  totp_required: z.literal(true),
+  totp_token: z.string(),
+  expires_in: z.number().int(),
+  state: z.string().optional(),
+  redirect_uri: z.string(),
+});
+export type TotpChallengeResponse = z.infer<typeof TotpChallengeResponseSchema>;
+
+export const InlineTotpVerifyRequestSchema = z
+  .object({
+    client_id: z.string().min(1).max(256).optional(),
+    totp_token: z.string().min(1).max(256),
+    redirect_uri: z.url(),
+    code: z.string().min(6).max(16).optional(),
+    recovery_code: z.string().min(8).max(128).optional(),
+  })
+  .refine((v) => (v.code === undefined) !== (v.recovery_code === undefined), {
+    message: "send exactly one of code or recovery_code",
+    path: ["code"],
+  });
+export type InlineTotpVerifyRequest = z.infer<typeof InlineTotpVerifyRequestSchema>;
+

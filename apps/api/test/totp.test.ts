@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openSecret, signAssertion, totpCode, totpStep, uuidv7 } from "@headless-auth/crypto";
-import { getTotpCredential, getUserByUsername } from "@headless-auth/db";
+import { getTotpCredential, getUserByUsername, updateUserEmail } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import {
@@ -234,5 +234,235 @@ describe("TOTP set-up", () => {
     expect(
       await h.db.all("SELECT actor FROM audit_events WHERE action = ?", "totp.reset"),
     ).toEqual([{ actor: "operator" }]);
+  });
+});
+
+async function passwordStep(h: TestHarness, identifier: string, password = PASSWORD) {
+  const { verifier, challenge } = pkcePair();
+  const res = await jsonRequest(
+    h.app,
+    "/v1/inline/password/login",
+    { identifier, password, redirect_uri: REDIRECT_URI, code_challenge: challenge, state: "st" },
+    { origin: RP_ORIGIN },
+  );
+  const body = (await res.json()) as {
+    code?: string;
+    totp_required?: boolean;
+    totp_token?: string;
+    expires_in?: number;
+  };
+  return { res, body, verifier };
+}
+
+function verifyStep(
+  h: TestHarness,
+  token: string,
+  factor: { code?: string; recovery_code?: string },
+  redirectUri = REDIRECT_URI,
+) {
+  return jsonRequest(
+    h.app,
+    "/v1/inline/totp/verify",
+    { totp_token: token, redirect_uri: redirectUri, ...factor },
+    { origin: RP_ORIGIN },
+  );
+}
+
+/** An enrolled password user with a challenge already open. */
+async function challenged(h: TestHarness, username = "ann") {
+  const { token, sub } = await register(h, username);
+  const { recoveryCodes } = await enroll(h, username, token);
+  const step = await passwordStep(h, username);
+  return { token, sub, recoveryCodes: recoveryCodes!, step, totpToken: step.body.totp_token! };
+}
+
+async function reopen(h: TestHarness, username = "ann"): Promise<string> {
+  return (await passwordStep(h, username)).body.totp_token!;
+}
+
+describe("TOTP at sign-in", () => {
+  it("asks an enrolled user for a code and marks the token as two-factor", async () => {
+    const h = await harness();
+    const { step, totpToken } = await challenged(h);
+    expect(step.res.status).toBe(200);
+    expect(step.body).toMatchObject({ ok: true, totp_required: true, expires_in: 300 });
+    expect(step.body.code).toBeUndefined();
+    expect(totpToken.startsWith("ttc_")).toBe(true);
+
+    const code = await codeFor(h, "ann");
+    const done = await verifyStep(h, totpToken, { code: `${code.slice(0, 3)} ${code.slice(3)}` });
+    expect(done.status).toBe(200);
+    const body = (await done.json()) as { code: string; state: string; acr: string; redirect: string };
+    expect(body.state).toBe("st");
+    expect(body.redirect).toContain(`code=${body.code}`);
+    const claims = claimsOf(await exchange(h, body.code, step.verifier));
+    expect(claims.acr).toBe("urn:headless-auth:acr:password");
+    expect(claims.amr).toEqual(["pwd", "otp", "mfa"]);
+  });
+
+  it("leaves users without TOTP on the one-step flow", async () => {
+    const h = await harness();
+    await register(h, "bob");
+    const step = await passwordStep(h, "bob");
+    expect(step.body.totp_required).toBeUndefined();
+    expect(claimsOf(await exchange(h, step.body.code!, step.verifier)).amr).toEqual(["pwd"]);
+  });
+
+  it("does not reveal enrolment to someone without the password", async () => {
+    const h = await harness();
+    await challenged(h);
+    const wrong = await passwordStep(h, "ann", "not the password at all");
+    expect(wrong.res.status).toBe(401);
+    expect(wrong.body.totp_required).toBeUndefined();
+  });
+
+  it("never accepts the same code twice", async () => {
+    const h = await harness();
+    const { totpToken } = await challenged(h);
+    const code = await codeFor(h, "ann");
+    expect((await verifyStep(h, totpToken, { code })).status).toBe(200);
+    const replay = await verifyStep(h, await reopen(h), { code });
+    expect(replay.status).toBe(401);
+    expect(await errorCode(replay)).toBe("invalid_code");
+  });
+
+  it("mints one authorization code when a challenge is verified twice at once", async () => {
+    const h = await harness();
+    const { totpToken, recoveryCodes } = await challenged(h);
+    const results = await Promise.all([
+      verifyStep(h, totpToken, { code: await codeFor(h, "ann") }),
+      verifyStep(h, totpToken, { recovery_code: recoveryCodes[0]! }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+  });
+
+  it("accepts each recovery code once, and only the user's own", async () => {
+    const h = await harness();
+    const ann = await challenged(h, "ann");
+    const bob = await challenged(h, "bob");
+
+    const foreign = await verifyStep(h, ann.totpToken, { recovery_code: bob.recoveryCodes[0]! });
+    expect(foreign.status).toBe(401);
+    const ok = await verifyStep(h, ann.totpToken, { recovery_code: ann.recoveryCodes[0]! });
+    expect(ok.status).toBe(200);
+    const { code } = (await ok.json()) as { code: string };
+    expect(claimsOf(await exchange(h, code, ann.step.verifier)).amr).toEqual(["pwd", "otp", "mfa"]);
+    const spent = await verifyStep(h, await reopen(h), { recovery_code: ann.recoveryCodes[0]! });
+    expect(spent.status).toBe(401);
+  });
+
+  it("wants exactly one of code or recovery_code", async () => {
+    const h = await harness();
+    const { totpToken, recoveryCodes } = await challenged(h);
+    expect((await verifyStep(h, totpToken, {})).status).toBe(400);
+    expect(
+      (await verifyStep(h, totpToken, { code: "000000", recovery_code: recoveryCodes[0]! })).status,
+    ).toBe(400);
+  });
+
+  it("rejects unknown, tampered, expired, redirected and reset challenges", async () => {
+    const h = await harness();
+    const { sub, totpToken } = await challenged(h);
+    const code = await codeFor(h, "ann");
+    const expectDead = async (res: Response) => {
+      expect(res.status).toBe(401);
+      expect(await errorCode(res)).toBe("invalid_totp_token");
+    };
+    await expectDead(await verifyStep(h, "ttc_nope", { code }));
+    await expectDead(await verifyStep(h, `${totpToken}x`, { code }));
+    await expectDead(await verifyStep(h, totpToken, { code }, `${RP_ORIGIN}/other`));
+
+    await h.db.run("UPDATE auth_requests SET expires_at = ? WHERE status = 'pending'", Date.now() - 1);
+    await expectDead(await verifyStep(h, totpToken, { code }));
+
+    const second = await reopen(h);
+    await h.app.request(`http://test.local/v1/users/${sub}/totp`, {
+      method: "DELETE",
+      headers: { authorization: operatorAuth(h) },
+    });
+    await expectDead(await verifyStep(h, second, { code }));
+  });
+
+  it("kills an open challenge on password reset", async () => {
+    const h = await harness();
+    const { totpToken } = await challenged(h);
+    const user = await getUserByUsername(h.db, "ann");
+    await updateUserEmail(h.db, user!.id, "ann@example.com", Date.now());
+
+    const sent: string[] = [];
+    const env = {
+      ...h.env,
+      EMAIL_AUTH_ENABLED: true,
+    };
+    const app = buildApp(
+      {
+        env,
+        db: h.db,
+        email: {
+          name: "console",
+          sendOtp: async (m) => void sent.push(m.otp!),
+          sendRecoveryNotice: async () => {},
+        },
+      },
+      { rateLimiter: false },
+    );
+    const post = (path: string, body: unknown) =>
+      jsonRequest(app, path, body, { origin: RP_ORIGIN });
+    expect((await post("/v1/inline/password/reset/start", { email: "ann@example.com" })).status).toBe(202);
+    const confirmed = await post("/v1/inline/password/reset/confirm", {
+      email: "ann@example.com",
+      token: sent[0],
+      password: "a completely new password",
+    });
+    expect(confirmed.status).toBe(200);
+
+    const res = await verifyStep(h, totpToken, { code: await codeFor(h, "ann") });
+    expect(res.status).toBe(401);
+    expect(await errorCode(res)).toBe("invalid_totp_token");
+  });
+
+  it("still asks enrolled users when set-up is switched off", async () => {
+    const h = await harness();
+    await challenged(h);
+    const off = { ...h, app: buildApp({ env: { ...h.env, TOTP_ENABLED: false }, db: h.db }, { rateLimiter: false }) };
+    const step = await passwordStep(off, "ann");
+    expect(step.body.totp_required).toBe(true);
+    expect((await verifyStep(off, step.body.totp_token!, { code: await codeFor(h, "ann") })).status).toBe(200);
+  });
+
+  it("limits guessing to five tries per user", async () => {
+    const h = await harness();
+    const { totpToken } = await challenged(h);
+    const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      statuses.push((await verifyStep(limited, totpToken, { code: await codeFor(h, "ann", 5) })).status);
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
+  it("does not let a recovery code alone replace password and TOTP", async () => {
+    const h = await harness();
+    const recover = (recoveryCode: string) =>
+      jsonRequest(
+        h.app,
+        "/v1/inline/recover/options",
+        {
+          client_id: h.env.CLIENT_ID,
+          redirect_uri: REDIRECT_URI,
+          code_challenge: pkcePair().challenge,
+          recovery_code: recoveryCode,
+        },
+        { origin: RP_ORIGIN },
+      );
+
+    const ann = await challenged(h);
+    const refused = await recover(ann.recoveryCodes[0]!);
+    expect(refused.status).toBe(400);
+    expect(await errorCode(refused)).toBe("invalid_code");
+
+    // Without TOTP the same account may still recover to a new passkey.
+    await account(h, "DELETE", "/v1/inline/account/totp", ann.token);
+    expect((await recover(ann.recoveryCodes[0]!)).status).toBe(201);
   });
 });

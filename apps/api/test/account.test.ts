@@ -10,8 +10,7 @@ import {
   listCredentialsForUser,
   listUsers,
   updateUserEmail,
-  upsertPasswordCredential,
-} from "@headless-auth/db";
+  upsertPasswordCredential, confirmTotpCredential } from "@headless-auth/db";
 import { hashPassword, sha256, signAssertion, uuidv7 } from "@headless-auth/crypto";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
@@ -197,6 +196,23 @@ async function auditRows(h: TestHarness, action: string) {
 }
 
 describe("user-scoped self-service account management", () => {
+  it("never asks a passkey sign-in for a TOTP code", async () => {
+    const h = await createTestHarness({ TOTP_ENABLED: true });
+    const { credentialId, code, verifier } = await registerPasskey(h);
+    const token = await exchangeForIdToken(h, { code, verifier });
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    const started = await h.app.request("http://test.local/v1/inline/account/totp/enroll", {
+      method: "POST",
+      headers,
+    });
+    const { secret } = (await started.json()) as { secret: string };
+    expect(secret).toBeTruthy();
+    await confirmTotpCredential(h.db, (await h.db.get<{ id: string }>("SELECT id FROM users"))!.id, 0);
+
+    const claims = claimsOf(await freshTokenFor(h, credentialId)) as { amr?: string[] };
+    expect(claims.amr ?? []).not.toContain("mfa");
+  });
+
   it("rejects missing, malformed, operator, tampered, and unknown-sub tokens with 401", async () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);

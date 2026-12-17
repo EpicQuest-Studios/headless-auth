@@ -201,6 +201,49 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/Expired' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/inline/totp/verify:
+    post:
+      tags: [relying-party]
+      summary: second step of password or email-code sign-in for TOTP users
+      description: >
+        When a user has TOTP enabled, /v1/inline/password/login and
+        /v1/inline/email/login/confirm return TotpChallenge instead of an
+        authorization code. Send its totp_token here with exactly one of code
+        (authenticator app) or recovery_code (single use). The challenge lives
+        300 seconds and yields one authorization code. A code is never accepted
+        twice. Guessing is limited to 5 attempts per user per 5 minutes.
+        401 invalid_totp_token means start the sign-in again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [totp_token, redirect_uri]
+              properties:
+                client_id: { type: string }
+                totp_token: { type: string }
+                redirect_uri: { type: string, format: uri }
+                code: { type: string }
+                recovery_code: { type: string }
+      responses:
+        '200':
+          description: authorization code, as from the first-step endpoints; the id_token amr includes mfa
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, acr, code, redirect, redirect_uri]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  acr: { type: string }
+                  code: { type: string }
+                  state: { type: string }
+                  redirect: { type: string }
+                  redirect_uri: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/account/credentials:
     get:
       tags: [relying-party]
@@ -429,10 +472,13 @@ paths:
             schema: { $ref: '#/components/schemas/PasswordLoginRequest' }
       responses:
         '200':
-          description: password verified and authorization code minted
+          description: password verified and authorization code minted, or a TotpChallenge when the user has TOTP enabled
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PasswordAuthCodeResponse' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/PasswordAuthCodeResponse' }
+                  - { $ref: '#/components/schemas/TotpChallenge' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { description: invalid_client or generic invalid_credentials, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -538,10 +584,13 @@ paths:
             schema: { $ref: '#/components/schemas/EmailLoginConfirmRequest' }
       responses:
         '200':
-          description: email OTP verified and authorization code minted
+          description: email OTP verified and authorization code minted, or a TotpChallenge when the user has TOTP enabled
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/EmailLoginConfirmResponse' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/EmailLoginConfirmResponse' }
+                  - { $ref: '#/components/schemas/TotpChallenge' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { description: feature_disabled when email authentication is disabled, or invalid_origin, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -1321,6 +1370,16 @@ components:
       schema: { type: string, enum: [asc, desc] }
       description: keyset direction; endpoint-specific default is documented in the response description
   schemas:
+    TotpChallenge:
+      type: object
+      required: [ok, totp_required, totp_token, expires_in, redirect_uri]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        totp_required: { type: boolean, enum: [true] }
+        totp_token: { type: string }
+        expires_in: { type: integer }
+        state: { type: string }
+        redirect_uri: { type: string }
     InlineInit:
       type: object
       required: [client_id, redirect_uri, code_challenge]

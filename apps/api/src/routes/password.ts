@@ -43,6 +43,7 @@ import { newEmailChallenge, sendEmailChallenge } from "../lib/email-challenges.j
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
+import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
 import { emitSecurityEvent } from "../lib/webhooks.js";
@@ -359,19 +360,39 @@ export function passwordRoutes(deps: AppDeps) {
     const result = await transact(deps.db, async (tx) => {
       const freshUser = await getUserById(tx, user.id);
       if (!freshUser || freshUser.status !== "active") abortTx("invalid_credentials");
+      const sub = pairwiseSubForUser(deps, freshUser.id);
+      if (await userRequiresTotp(tx, freshUser.id)) {
+        const totpToken = await startTotpChallenge(tx, {
+          userId: freshUser.id,
+          kind: "password_login",
+          origin: validation.redirectOrigin,
+          context: { ...compactContext(ctx), codeChallenge: ctx.codeChallenge },
+        });
+        await audit(tx, "totp.challenged", sub, `user:${sub}`, reqMeta(c, deps.env));
+        return { totpToken };
+      }
       const grant = await insertPasswordAuthorizationGrant(tx, {
         user: freshUser,
         kind: "password_login",
         redirectOrigin: validation.redirectOrigin,
         ctx,
       });
-      const sub = pairwiseSubForUser(deps, freshUser.id);
       await audit(tx, "password.login", sub, `user:${sub}`, reqMeta(c, deps.env));
       return { grant };
     });
 
     if ("error" in result) {
       return c.json(err("invalid_credentials", "invalid username, email, or password"), 401);
+    }
+    if ("totpToken" in result) {
+      return c.json({
+        ok: true,
+        totp_required: true,
+        totp_token: result.totpToken,
+        expires_in: TOTP_CHALLENGE_TTL_SECONDS,
+        state: body.state,
+        redirect_uri: body.redirect_uri,
+      });
     }
     return c.json({
       ok: true,

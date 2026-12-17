@@ -25,6 +25,7 @@ import { newEmailChallenge, sendEmailChallenge } from "../lib/email-challenges.j
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
+import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
 import {
@@ -191,6 +192,18 @@ export function emailRoutes(deps: AppDeps) {
         abortTx("invalid_code");
       }
 
+      const sub = pairwiseSubForUser(deps, user.id);
+      if (await userRequiresTotp(tx, user.id)) {
+        const totpToken = await startTotpChallenge(tx, {
+          userId: user.id,
+          kind: "email_login",
+          origin: validation.redirectOrigin,
+          context: { ...compactContext(ctx), codeChallenge: ctx.codeChallenge },
+        });
+        await audit(tx, "totp.challenged", sub, `user:${sub}`, reqMeta(c, deps.env));
+        return { totpToken };
+      }
+
       const requestId = uuidv7();
       await insertAuthRequest(tx, {
         id: requestId,
@@ -209,13 +222,22 @@ export function emailRoutes(deps: AppDeps) {
         codeHash,
         expiresAt: Date.now() + 5 * 60_000,
       });
-      const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "email.login", sub, `user:${sub}`, reqMeta(c, deps.env));
       return { code };
     });
 
     if ("error" in result) {
       return c.json(err("invalid_code", "email login code is invalid or expired"), 400);
+    }
+    if ("totpToken" in result) {
+      return c.json({
+        ok: true,
+        totp_required: true,
+        totp_token: result.totpToken,
+        expires_in: TOTP_CHALLENGE_TTL_SECONDS,
+        state: body.state,
+        redirect_uri: body.redirect_uri,
+      });
     }
     return c.json({
       ok: true,

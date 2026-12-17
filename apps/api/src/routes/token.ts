@@ -48,6 +48,8 @@ interface CeremonyCtx {
   codeChallenge?: string | undefined;
   ctxHash?: string | undefined;
   actor?: string | undefined;
+  /** Set when a password or email sign-in also passed TOTP or a recovery code. */
+  secondFactor?: "totp" | "recovery" | undefined;
 }
 
 // Server-to-server operator authentication for the user-management endpoints:
@@ -197,7 +199,15 @@ export function tokenRoutes(deps: AppDeps) {
       jti: prepared.jti,
       nonce: prepared.ctx.nonce,
       acr: emailAuth ? ACR_EMAIL : passwordAuth ? ACR_PASSWORD : ACR_PASSKEY,
-      amr: emailAuth ? ["otp"] : passwordAuth ? ["pwd"] : undefined,
+      amr: prepared.ctx.secondFactor
+        ? emailAuth
+          ? ["otp", "mfa"]
+          : ["pwd", "otp", "mfa"]
+        : emailAuth
+          ? ["otp"]
+          : passwordAuth
+            ? ["pwd"]
+            : undefined,
       ctxHash: prepared.ctx.ctxHash,
       actor: prepared.ctx.actor,
       preferredUsername: prepared.user.username ?? undefined,

@@ -2,14 +2,19 @@ import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet, type JWTPayload } from "jose";
 import { envSchema, type Env } from "@headless-auth/config";
 import {
+  confirmTotpCredential,
   createDb,
   insertUser,
+  upsertPendingTotpCredential,
   updateUserEmail,
   type Db,
 } from "@headless-auth/db";
 import {
   derivePairwiseSub,
   normalizeEmail,
+  sealSecret,
+  totpCode,
+  totpStep,
   userIdBytes,
   uuidv7,
 } from "@headless-auth/crypto";
@@ -176,6 +181,54 @@ const latestOtp = (h: Harness, email: string) => {
 };
 
 describe("passwordless email login", () => {
+  it("asks an enrolled user for a TOTP code after the email code", async () => {
+    const h = await createHarness();
+    const user = await insertEmailUser(h, { email: "totp@example.com" });
+    const secret = Buffer.from("12345678901234567890");
+    await upsertPendingTotpCredential(h.db, {
+      userId: user.id,
+      secret: sealSecret(secret, h.env.TOTP_ENCRYPTION_KEY),
+    });
+    await confirmTotpCredential(h.db, user.id, 0);
+
+    const start = await emailLoginStart(h, "totp@example.com");
+    const confirm = await emailLoginConfirm(h, {
+      token: latestOtp(h, "totp@example.com"),
+      verifier: start.verifier,
+      challenge: start.challenge,
+      state: start.state,
+      nonce: start.nonce,
+    });
+    expect(confirm.res.status).toBe(200);
+    const challenge = confirm.body as unknown as { totp_required: boolean; totp_token: string; code?: string };
+    expect(challenge.totp_required).toBe(true);
+    expect(challenge.code).toBeUndefined();
+
+    const done = await jsonRequest(
+      h.app,
+      "/v1/inline/totp/verify",
+      { totp_token: challenge.totp_token, redirect_uri: REDIRECT_URI, code: totpCode(secret, totpStep(Date.now())) },
+      { origin: RP_ORIGIN },
+    );
+    expect(done.status).toBe(200);
+    const { code } = (await done.json()) as { code: string };
+    const token = await jsonRequest(h.app, "/v1/token", {
+      grant_type: "authorization_code",
+      code,
+      client_id: h.env.CLIENT_ID,
+      client_secret: h.env.CLIENT_SECRET,
+      redirect_uri: REDIRECT_URI,
+      code_verifier: start.verifier,
+    });
+    const { id_token } = (await token.json()) as { id_token: string };
+    const claims = JSON.parse(Buffer.from(id_token.split(".")[1]!, "base64url").toString("utf8")) as {
+      acr: string;
+      amr: string[];
+    };
+    expect(claims.acr).toBe("urn:headless-auth:acr:email");
+    expect(claims.amr).toEqual(["otp", "mfa"]);
+  });
+
   it("returns 403 feature_disabled and omits discovery metadata when EMAIL_AUTH_ENABLED=false", async () => {
     const h = await createHarness({
       EMAIL_AUTH_ENABLED: false,

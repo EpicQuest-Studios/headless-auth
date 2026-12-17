@@ -46,6 +46,7 @@ import {
 import { audit, reqMeta } from "../lib/audit.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
+import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { emitSecurityEvent } from "../lib/webhooks.js";
@@ -499,6 +500,14 @@ export function inlineRoutes(deps: AppDeps) {
     if (!recovery) return c.json(err("invalid_code", "code invalid or already used"), 400);
     const user = await getUserById(deps.db, recovery.user_id);
     if (!user || user.status !== "active") {
+      return c.json(err("invalid_code", "code invalid or already used"), 400);
+    }
+    // A password account with TOTP and no passkey: its recovery codes are only
+    // the second step, or one code would replace both password and TOTP.
+    if (
+      (await userRequiresTotp(deps.db, user.id)) &&
+      (await listCredentialsForUser(deps.db, user.id)).length === 0
+    ) {
       return c.json(err("invalid_code", "code invalid or already used"), 400);
     }
 
