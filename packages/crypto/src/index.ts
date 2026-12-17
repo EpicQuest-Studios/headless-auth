@@ -97,3 +97,13 @@ export type {
   JWK,
   EncryptedJwkEnvelope,
 } from "./jwt.js";
+export {
+  newTotpSecret,
+  base32Encode,
+  totpStep,
+  totpCode,
+  matchTotpStep,
+  otpauthUri,
+  sealSecret,
+  openSecret,
+} from "./totp.js";
