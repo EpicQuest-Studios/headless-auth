@@ -10,6 +10,7 @@ export {
   DEFAULT_APP_SUB_PEPPER,
   DEFAULT_CLIENT_SECRET,
   DEFAULT_JWKS_ENCRYPTION_KEY,
+  DEFAULT_TOTP_ENCRYPTION_KEY,
   DEFAULT_OPERATOR_TOKEN,
 } from "./env.js";
 export type { Env, PowFlowGroup } from "./env.js";

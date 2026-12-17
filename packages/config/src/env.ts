@@ -5,6 +5,7 @@ export const DEFAULT_CLIENT_SECRET = "dev-client-secret-change-me";
 export const DEFAULT_OPERATOR_TOKEN = "dev-operator-token-change-me!!";
 export const DEFAULT_APP_SUB_PEPPER = "dev-only-change-me-32-bytes-minimum!!";
 export const DEFAULT_JWKS_ENCRYPTION_KEY = "dev-jwks-key-change-me-32-bytes-min!!";
+export const DEFAULT_TOTP_ENCRYPTION_KEY = "dev-totp-key-change-me-32-bytes-min!!";
 export const DEFAULT_ALLOWED_ORIGINS =
   "http://localhost:3000,http://localhost:4000,http://localhost:5173";
 
@@ -113,6 +114,8 @@ export const envSchema = z
     EMAIL_AUTH_ENABLED: envBoolean(false),
     PASSWORD_MIN_LENGTH: z.coerce.number().int().min(8).max(128).default(12),
     EMAIL_VERIFICATION_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
+    TOTP_ENABLED: envBoolean(false),
+    TOTP_ENCRYPTION_KEY: z.string().min(16).default(DEFAULT_TOTP_ENCRYPTION_KEY),
 
     POW_ENABLED: envBoolean(false),
     POW_DIFFICULTY: z.coerce.number().int().min(8).max(28).default(18),
@@ -261,6 +264,17 @@ export const envSchema = z
           code: "custom",
           path: ["JWKS_ENCRYPTION_KEY"],
           message: "JWKS_ENCRYPTION_KEY must be changed from the development default and be at least 24 characters in production",
+        });
+      }
+      if (
+        val.TOTP_ENABLED &&
+        (val.TOTP_ENCRYPTION_KEY === DEFAULT_TOTP_ENCRYPTION_KEY ||
+          val.TOTP_ENCRYPTION_KEY.length < 24)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["TOTP_ENCRYPTION_KEY"],
+          message: "TOTP_ENCRYPTION_KEY must be changed from the development default and be at least 24 characters in production",
         });
       }
       if (val.EVENT_WEBHOOK_SECRET && val.EVENT_WEBHOOK_SECRET.length < 24) {

@@ -46,6 +46,14 @@ export interface WebauthnCredentialRow {
   created_at: number;
 }
 
+export interface TotpCredentialRow {
+  user_id: string;
+  secret: string;
+  confirmed_at: number | null;
+  last_used_step: number | null;
+  created_at: number;
+}
+
 export interface RecoveryCodeRow {
   id: string;
   user_id: string;

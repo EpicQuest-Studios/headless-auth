@@ -28,6 +28,7 @@ export type {
   RecoveryCodeRow,
   RegistrationInviteRow,
   RoleRow,
+  TotpCredentialRow,
   TableCounts,
   UserRow,
   WebauthnCredentialRow,

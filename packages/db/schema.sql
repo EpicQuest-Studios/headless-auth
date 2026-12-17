@@ -77,6 +77,14 @@ CREATE TABLE IF NOT EXISTS password_credentials (
 CREATE INDEX IF NOT EXISTS password_credentials_user_idx
   ON password_credentials (user_id);
 
+CREATE TABLE IF NOT EXISTS totp_credentials (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  secret TEXT NOT NULL,
+  confirmed_at INTEGER,
+  last_used_step INTEGER,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS recovery_codes (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -336,4 +336,33 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     expect(envSchema.safeParse({ ...base, DB_SCHEMA: "has-dash" }).success).toBe(false);
     expect(envSchema.safeParse({ ...base, DB_SCHEMA: "x".repeat(64) }).success).toBe(false);
   });
+
+  it("keeps TOTP off by default and demands its own key in production", () => {
+    const defaults = envSchema.parse(base);
+    expect(defaults.TOTP_ENABLED).toBe(false);
+    expect(defaults.TOTP_ENCRYPTION_KEY.length).toBeGreaterThanOrEqual(16);
+
+    const prod = {
+      ...base,
+      NODE_ENV: "production",
+      CLIENT_SECRET: "production-client-secret",
+      APP_SUB_PEPPER: "production-pepper-production-pepper",
+      OPERATOR_TOKEN: "production-operator-token!!",
+      JWKS_ENCRYPTION_KEY: "production-jwks-key-with-length",
+    };
+    // Off: the development default key is irrelevant.
+    expect(envSchema.safeParse(prod).success).toBe(true);
+    const enabled = envSchema.safeParse({ ...prod, TOTP_ENABLED: "true" });
+    expect(enabled.success).toBe(false);
+    if (!enabled.success) {
+      expect(enabled.error.issues.map((i) => i.path.join("."))).toContain("TOTP_ENCRYPTION_KEY");
+    }
+    expect(
+      envSchema.safeParse({
+        ...prod,
+        TOTP_ENABLED: "true",
+        TOTP_ENCRYPTION_KEY: "production-totp-key-with-length",
+      }).success,
+    ).toBe(true);
+  });
 });

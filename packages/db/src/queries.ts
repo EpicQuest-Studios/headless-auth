@@ -17,6 +17,7 @@ import type {
   RecoveryCodeRow,
   RegistrationInviteRow,
   RoleRow,
+  TotpCredentialRow,
   TableCounts,
   UserRow,
   WebauthnCredentialRow,
@@ -538,6 +539,69 @@ export function parseTransports(row: Pick<WebauthnCredentialRow, "transports">):
   } catch {
     return [];
   }
+}
+
+// ── TOTP credentials ────────────────────────────────────────────────────────
+
+export async function getTotpCredential(
+  db: Db,
+  userId: string,
+): Promise<TotpCredentialRow | undefined> {
+  return db.get<TotpCredentialRow>(
+    `SELECT user_id, secret, confirmed_at, last_used_step, created_at
+     FROM totp_credentials WHERE user_id = ?`,
+    userId,
+  );
+}
+
+/** Store an unconfirmed secret; false when a confirmed one must not be replaced. */
+export async function upsertPendingTotpCredential(
+  db: Db,
+  input: { userId: string; secret: string; createdAt?: number },
+): Promise<boolean> {
+  const result = await db.run(
+    `INSERT INTO totp_credentials (user_id, secret, created_at) VALUES (?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE
+       SET secret = excluded.secret, created_at = excluded.created_at
+       WHERE totp_credentials.confirmed_at IS NULL`,
+    input.userId,
+    input.secret,
+    input.createdAt ?? now(),
+  );
+  return result.changes === 1;
+}
+
+export async function confirmTotpCredential(
+  db: Db,
+  userId: string,
+  step: number,
+  at = now(),
+): Promise<boolean> {
+  const result = await db.run(
+    `UPDATE totp_credentials SET confirmed_at = ?, last_used_step = ?
+     WHERE user_id = ? AND confirmed_at IS NULL`,
+    at,
+    step,
+    userId,
+  );
+  return result.changes === 1;
+}
+
+/** Claim a time step; false when it (or a later one) was already used. */
+export async function advanceTotpStep(db: Db, userId: string, step: number): Promise<boolean> {
+  const result = await db.run(
+    `UPDATE totp_credentials SET last_used_step = ?
+     WHERE user_id = ? AND (last_used_step IS NULL OR last_used_step < ?)`,
+    step,
+    userId,
+    step,
+  );
+  return result.changes === 1;
+}
+
+export async function deleteTotpCredential(db: Db, userId: string): Promise<boolean> {
+  const result = await db.run(`DELETE FROM totp_credentials WHERE user_id = ?`, userId);
+  return result.changes === 1;
 }
 
 // ── recovery codes ──────────────────────────────────────────────────────────

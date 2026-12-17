@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import {
+  advanceTotpStep,
+  confirmTotpCredential,
+  createDb,
+  deleteTotpCredential,
+  deleteUser,
+  getTotpCredential,
+  insertUser,
+  upsertPendingTotpCredential,
+} from "../src/index.js";
+
+describe("TOTP credential storage", () => {
+  it("replaces an unconfirmed secret but never a confirmed one", async () => {
+    const db = await createDb(":memory:");
+    try {
+      await insertUser(db, { id: "u" });
+      expect(await upsertPendingTotpCredential(db, { userId: "u", secret: "one" })).toBe(true);
+      expect(await upsertPendingTotpCredential(db, { userId: "u", secret: "two" })).toBe(true);
+      expect((await getTotpCredential(db, "u"))?.secret).toBe("two");
+      expect((await getTotpCredential(db, "u"))?.confirmed_at).toBeNull();
+
+      expect(await confirmTotpCredential(db, "u", 100, 5000)).toBe(true);
+      expect(await confirmTotpCredential(db, "u", 101, 6000)).toBe(false);
+      expect(await upsertPendingTotpCredential(db, { userId: "u", secret: "three" })).toBe(false);
+      const row = await getTotpCredential(db, "u");
+      expect(row?.secret).toBe("two");
+      expect(row?.confirmed_at).toBe(5000);
+      expect(row?.last_used_step).toBe(100);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("only ever moves the used step forward", async () => {
+    const db = await createDb(":memory:");
+    try {
+      await insertUser(db, { id: "u" });
+      await upsertPendingTotpCredential(db, { userId: "u", secret: "s" });
+      await confirmTotpCredential(db, "u", 100);
+      expect(await advanceTotpStep(db, "u", 100)).toBe(false);
+      expect(await advanceTotpStep(db, "u", 99)).toBe(false);
+      expect(await advanceTotpStep(db, "u", 101)).toBe(true);
+      expect(await advanceTotpStep(db, "u", 101)).toBe(false);
+      expect(await advanceTotpStep(db, "nobody", 500)).toBe(false);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("is removed on delete and with its user", async () => {
+    const db = await createDb(":memory:");
+    try {
+      await insertUser(db, { id: "u" });
+      await upsertPendingTotpCredential(db, { userId: "u", secret: "s" });
+      expect(await deleteTotpCredential(db, "u")).toBe(true);
+      expect(await deleteTotpCredential(db, "u")).toBe(false);
+
+      await upsertPendingTotpCredential(db, { userId: "u", secret: "s" });
+      await deleteUser(db, "u");
+      expect(await getTotpCredential(db, "u")).toBeUndefined();
+    } finally {
+      await db.close();
+    }
+  });
+});
