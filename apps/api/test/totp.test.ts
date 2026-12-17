@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { openSecret, signAssertion, totpCode, totpStep, uuidv7 } from "@headless-auth/crypto";
 import { getTotpCredential, getUserByUsername, updateUserEmail } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
@@ -439,6 +439,30 @@ describe("TOTP at sign-in", () => {
       statuses.push((await verifyStep(limited, totpToken, { code: await codeFor(h, "ann", 5) })).status);
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
+  it("caps a user's guesses per day, not only per five minutes", async () => {
+    const h = await harness();
+    await challenged(h);
+    const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const base = Date.now();
+      const statuses: number[] = [];
+      // 4 guesses every 6 minutes stays under the short limit throughout.
+      for (let round = 0; round < 26; round++) {
+        vi.setSystemTime(base + round * 360_000);
+        const totpToken = await reopen(h);
+        for (let i = 0; i < 4; i++) {
+          const res = await verifyStep(limited, totpToken, { code: await codeFor(h, "ann", 5) });
+          statuses.push(res.status);
+        }
+      }
+      expect(statuses.slice(0, 100)).toEqual(Array(100).fill(401));
+      expect(statuses.slice(100)).toEqual(Array(4).fill(429));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not let a recovery code alone replace password and TOTP", async () => {

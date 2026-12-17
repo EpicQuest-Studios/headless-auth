@@ -333,8 +333,8 @@ curl -X POST http://localhost:3000/v1/inline/totp/verify \
 ```
 
 The id_token keeps its `acr`; `amr` becomes `["pwd","otp","mfa"]` or
-`["otp","mfa"]`. A code is accepted once, and guessing is limited to 5 attempts
-per user per 5 minutes.
+`["otp","mfa"]`. A code is accepted once, and attempts are limited to 5 per user
+per 5 minutes and 100 per 24 hours.
 
 **Lost authenticator.** In order of preference:
 

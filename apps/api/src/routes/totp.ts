@@ -76,8 +76,8 @@ export function totpRoutes(deps: AppDeps) {
     if (!("redirectOrigin" in validation)) {
       return c.json(err(validation.error, "request rejected"), validation.status);
     }
-    const limited = () => {
-      c.header("retry-after", "300");
+    const limited = (retryAfter = "300") => {
+      c.header("retry-after", retryAfter);
       return c.json(err("rate_limited", "too many requests"), 429);
     };
     if (
@@ -112,6 +112,14 @@ export function totpRoutes(deps: AppDeps) {
       ])
     ) {
       return limited();
+    }
+    // The short window alone would still allow ~1,400 guesses a day.
+    if (
+      await rateLimitExceeded(deps, c, [
+        { key: `totp-verify-day:${userId}`, limit: 100, windowSeconds: 86_400, perIp: false },
+      ])
+    ) {
+      return limited("86400");
     }
 
     const result = await transact(deps.db, async (tx) => {
