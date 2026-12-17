@@ -10,15 +10,15 @@ import (
 
 func TestSaveLoadPermissionsAndRedaction(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "komisarctl", "config.json")
+	path := filepath.Join(dir, "headlessauthctl", "config.json")
 	file := NewFile()
 	file.ActiveProfile = "local"
 	file.Profiles["local"] = Profile{
 		URL:              "http://localhost:3000",
 		ClientID:         "default",
-		ClientSecretEnv:  "KOMISAR_CLIENT_SECRET",
+		ClientSecretEnv:  "HEADLESS_AUTH_CLIENT_SECRET",
 		ClientSecret:     "stored-secret",
-		OperatorTokenEnv: "KOMISAR_OPERATOR_TOKEN",
+		OperatorTokenEnv: "HEADLESS_AUTH_OPERATOR_TOKEN",
 		OperatorToken:    "stored-token",
 		Theme:            "dark",
 		DefaultLimit:     25,
@@ -51,10 +51,10 @@ func TestSaveLoadPermissionsAndRedaction(t *testing.T) {
 	if strings.Contains(string(data), "stored-secret") || strings.Contains(string(data), "stored-token") {
 		t.Fatalf("redacted JSON leaks secret: %s", data)
 	}
-	if SecretSource(loaded.Profiles["local"]) != "env:KOMISAR_CLIENT_SECRET" {
+	if SecretSource(loaded.Profiles["local"]) != "env:HEADLESS_AUTH_CLIENT_SECRET" {
 		t.Fatalf("unexpected secret source: %s", SecretSource(loaded.Profiles["local"]))
 	}
-	if OperatorTokenSource(loaded.Profiles["local"]) != "env:KOMISAR_OPERATOR_TOKEN" {
+	if OperatorTokenSource(loaded.Profiles["local"]) != "env:HEADLESS_AUTH_OPERATOR_TOKEN" {
 		t.Fatalf("unexpected token source: %s", OperatorTokenSource(loaded.Profiles["local"]))
 	}
 }
@@ -66,7 +66,7 @@ func TestDefaultPathUsesXDGConfigHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultPath: %v", err)
 	}
-	want := filepath.Join(dir, "komisarctl", "config.json")
+	want := filepath.Join(dir, "headlessauthctl", "config.json")
 	if path != want {
 		t.Fatalf("DefaultPath = %q, want %q", path, want)
 	}
@@ -101,12 +101,12 @@ func TestResolvePrecedenceFlagEnvProfileDefaults(t *testing.T) {
 		DefaultLimit:     25,
 	}
 	env := map[string]string{
-		"PROFILE_SECRET":        "secret-from-profile-env",
-		"PROFILE_TOKEN":         "token-from-profile-env",
-		"KOMISAR_URL":           "https://env.example.com/",
-		"KOMISAR_CLIENT_ID":     "env-id",
-		"KOMISAR_THEME":         "dark",
-		"KOMISAR_DEFAULT_LIMIT": "75",
+		"PROFILE_SECRET":              "secret-from-profile-env",
+		"PROFILE_TOKEN":               "token-from-profile-env",
+		"HEADLESS_AUTH_URL":           "https://env.example.com/",
+		"HEADLESS_AUTH_CLIENT_ID":     "env-id",
+		"HEADLESS_AUTH_THEME":         "dark",
+		"HEADLESS_AUTH_DEFAULT_LIMIT": "75",
 	}
 	getenv := func(name string) string { return env[name] }
 
@@ -177,11 +177,11 @@ func TestResolveEnvironmentProfileSelectionAndGenericFallbacks(t *testing.T) {
 	file.Profiles["one"] = Profile{URL: "http://one.example.com", ClientID: "one"}
 	file.Profiles["two"] = Profile{URL: "http://two.example.com", ClientID: "two"}
 	env := map[string]string{
-		"KOMISAR_PROFILE": "two",
-		"KOMISAR_URL":     "http://env.example.com",
-		"CLIENT_ID":       "generic-id",
-		"CLIENT_SECRET":   "generic-secret",
-		"OPERATOR_TOKEN":  "generic-token",
+		"HEADLESS_AUTH_PROFILE": "two",
+		"HEADLESS_AUTH_URL":     "http://env.example.com",
+		"CLIENT_ID":             "generic-id",
+		"CLIENT_SECRET":         "generic-secret",
+		"OPERATOR_TOKEN":        "generic-token",
 	}
 	resolved, err := Resolve(file, Flags{}, func(name string) string { return env[name] })
 	if err != nil {
@@ -199,13 +199,13 @@ func TestResolveIgnoresDemoAPIURLVariable(t *testing.T) {
 	file := NewFile()
 	file.ActiveProfile = "one"
 	file.Profiles["one"] = Profile{URL: "http://one.example.com", ClientID: "one"}
-	env := map[string]string{"KOMISAR_API_URL": "http://demo-only.example.com"}
+	env := map[string]string{"HEADLESS_AUTH_API_URL": "http://demo-only.example.com"}
 	resolved, err := Resolve(file, Flags{}, func(name string) string { return env[name] })
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 	if resolved.URL != "http://one.example.com" {
-		t.Fatalf("KOMISAR_API_URL must not configure the CLI; URL = %q", resolved.URL)
+		t.Fatalf("HEADLESS_AUTH_API_URL must not configure the CLI; URL = %q", resolved.URL)
 	}
 }
 

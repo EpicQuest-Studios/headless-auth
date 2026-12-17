@@ -22,8 +22,8 @@ const base = {
 
 describe("password and email contracts", () => {
   it("defines the password and email ACRs plus required error codes", () => {
-    expect(ACR_PASSWORD).toBe("urn:komisar:acr:password");
-    expect(ACR_EMAIL).toBe("urn:komisar:acr:email");
+    expect(ACR_PASSWORD).toBe("urn:headless-auth:acr:password");
+    expect(ACR_EMAIL).toBe("urn:headless-auth:acr:email");
     for (const code of [
       "invalid_credentials",
       "email_not_verified",
@@ -114,7 +114,7 @@ describe("RBAC contracts", () => {
       iat: 1,
       exp: 2,
       auth_time: 1,
-      acr: "urn:komisar:acr:passkey",
+      acr: "urn:headless-auth:acr:passkey",
       rid: "018f0000-0000-7000-8000-000000000001",
     };
     expect(IdTokenClaimsSchema.safeParse(baseClaims).success).toBe(true);

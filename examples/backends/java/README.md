@@ -1,4 +1,4 @@
-# Komisar backend example — Java
+# headless-auth backend example — Java
 
 `java.net.http.HttpClient` for the `POST /v1/token` code exchange and
 [`com.nimbusds:nimbus-jose-jwt`](https://connect2id.com/products/nimbus-jose-jwt)
@@ -12,19 +12,19 @@ flow and the OIDC auto-discovery warning.
 Requires JDK 17+ and Maven.
 
 ```bash
-KOMISAR_CLIENT_SECRET=your-secret mvn compile exec:java
+HEADLESS_AUTH_CLIENT_SECRET=your-secret mvn compile exec:java
 ```
 
-Environment: `KOMISAR_API_URL` (default `http://localhost:3000`),
-`KOMISAR_CLIENT_ID` (default `default`), `KOMISAR_CLIENT_SECRET` (default
-`dev-client-secret-change-me`), `KOMISAR_REDIRECT_URI` (default
+Environment: `HEADLESS_AUTH_API_URL` (default `http://localhost:3000`),
+`HEADLESS_AUTH_CLIENT_ID` (default `default`), `HEADLESS_AUTH_CLIENT_SECRET` (default
+`dev-client-secret-change-me`), `HEADLESS_AUTH_REDIRECT_URI` (default
 `http://localhost:4000/callback`), `PORT` (default `4000`).
 
 ## Endpoints
 
 - `POST /api/exchange` — body `{ "code", "codeVerifier", "nonce" }` from the
   browser callback; returns `{ ok, claims }` and sets an `HttpOnly`
-  `komisar_session` cookie.
+  `headless_auth_session` cookie.
 - `GET /api/me` — returns the verified claims for the session cookie.
 - `POST /api/logout` — clears the session.
 

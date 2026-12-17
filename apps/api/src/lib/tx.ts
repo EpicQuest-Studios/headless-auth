@@ -1,4 +1,4 @@
-import { withTx, type Db } from "@komisar/db";
+import { withTx, type Db } from "@headless-auth/db";
 
 class TxDomainError extends Error {
   constructor(readonly code: string) {

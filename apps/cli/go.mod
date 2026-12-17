@@ -1,4 +1,4 @@
-module github.com/EpicQuest-Studios/komisar/apps/cli
+module github.com/EpicQuest-Studios/headless-auth/apps/cli
 
 go 1.26.0
 

@@ -5,7 +5,7 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>com.example</groupId>
-  <artifactId>komisar-backend-example-java</artifactId>
+  <artifactId>headless-auth-backend-example-java</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
 
@@ -34,7 +34,7 @@
         <artifactId>exec-maven-plugin</artifactId>
         <version>3.7.0</version>
         <configuration>
-          <mainClass>com.example.KomisarTokenVerifier</mainClass>
+          <mainClass>com.example.HeadlessAuthTokenVerifier</mainClass>
         </configuration>
       </plugin>
     </plugins>

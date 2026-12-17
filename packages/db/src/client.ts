@@ -284,7 +284,7 @@ async function bootstrapSqliteSchema(connection: DatabaseSync): Promise<void> {
     .reconcile();
 }
 
-const SQLITE_ANCHOR_SENTINEL = "__komisar_anchor__";
+const SQLITE_ANCHOR_SENTINEL = "__headless_auth_anchor__";
 
 function sqliteDesiredScript(): string {
   // SQLite has no session-default schema, so the engine requires the desired
@@ -374,7 +374,7 @@ async function createPostgresDb(
 ): Promise<Db> {
   const sql = postgres(databaseUrl, {
     max: opts.postgresPoolMax ?? 10,
-    connection: { application_name: "komisar" },
+    connection: { application_name: "headless-auth" },
     onnotice: false,
   });
 
@@ -437,7 +437,7 @@ function enqueueSqliteTransaction<T>(db: SqliteDbState, task: () => Promise<T>):
 async function withSqliteTx<T>(db: SqliteDbState, fn: (tx: Db) => T | Promise<T>): Promise<T> {
   const existing = db.txContext.getStore();
   if (existing) {
-    const savepoint = `komisar_tx_${existing.depth}`;
+    const savepoint = `headless_auth_tx_${existing.depth}`;
     await db.exec(`SAVEPOINT ${savepoint}`);
     existing.depth += 1;
     try {

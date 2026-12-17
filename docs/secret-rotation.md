@@ -1,6 +1,6 @@
 # Secret rotation and migration
 
-How to rotate every deployment secret Komisar consumes, ordered from easiest
+How to rotate every deployment secret headless-auth consumes, ordered from easiest
 to most involved: the JWKS encryption key (delete-and-regenerate), the two
 static API credentials (`OPERATOR_TOKEN`, `CLIENT_SECRET`), and the
 pairwise-subject pepper (`APP_SUB_PEPPER`), which requires a coordinated data
@@ -31,7 +31,7 @@ Universal rules:
 
 The ES256 keypair is generated once at first boot. The private JWK is stored
 in `jwks_keys.private_jwk` as an AES-256-GCM envelope whose key-encryption key
-is `SHA-256("komisar-jwks-kek-v1:" + JWKS_ENCRYPTION_KEY)`.
+is `SHA-256("headless-auth-jwks-kek-v1:" + JWKS_ENCRYPTION_KEY)`.
 
 There is no in-place re-wrap: a stored envelope can only be decrypted under
 the KEK it was written with, so changing `JWKS_ENCRYPTION_KEY` while the old
@@ -81,12 +81,12 @@ configuration change plus process restart.
 3. Switch every caller to the new value:
    - **`OPERATOR_TOKEN` consumers**: RP-backend session pollers
      (`/v1/audit`, `/v1/users/resolve`, `/v1/users/{sub}/credentials`), admin
-     tooling, CI jobs, and `komisarctl` profiles
-     (`KOMISAR_OPERATOR_TOKEN` / `operatorTokenEnv` or `--operator-token`).
+     tooling, CI jobs, and `headlessauthctl` profiles
+     (`HEADLESS_AUTH_OPERATOR_TOKEN` / `operatorTokenEnv` or `--operator-token`).
    - **`CLIENT_SECRET` consumers**: the RP backend's `/v1/token` exchange
      (`client_secret` body field or HTTP Basic), RP on-behalf-of calls to
      `/v1/inline/password/set` and `/v1/inline/email/verify/start`, and
-     `komisarctl` profiles (`KOMISAR_CLIENT_SECRET` / `clientSecretEnv`).
+     `headlessauthctl` profiles (`HEADLESS_AUTH_CLIENT_SECRET` / `clientSecretEnv`).
 4. Verify: a `POST /v1/token` exchange succeeds with the new secret, and an
    operator call (e.g. `GET /v1/stats`) succeeds with the new token.
 5. Retire the old value from the secret manager.
@@ -164,7 +164,7 @@ SELECT id, pairwise_sub FROM users;
 ```
 
 Then compute the mapping with the same derivation the service uses
-(`@komisar/crypto`'s `derivePairwiseSub`); shown here as a portable Node
+(`@headless-auth/crypto`'s `derivePairwiseSub`); shown here as a portable Node
 script with no repo dependency:
 
 ```ts
@@ -205,7 +205,7 @@ rollback window).
 
 ### Step 2 — migrate application-side foreign keys
 
-Komisar-side, rewrite the indexed column from the mapping (one `UPDATE` per
+headless-auth-side, rewrite the indexed column from the mapping (one `UPDATE` per
 row; the new values are unique, so the `UNIQUE` constraint is not a hazard):
 
 ```sql

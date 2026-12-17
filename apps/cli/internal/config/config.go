@@ -1,4 +1,4 @@
-// Package config loads and resolves komisarctl's XDG configuration profiles.
+// Package config loads and resolves headlessauthctl's XDG configuration profiles.
 package config
 
 import (
@@ -23,7 +23,7 @@ const (
 	MaxLimit = 500
 )
 
-// Profile describes one named Komisar instance. Client secrets are
+// Profile describes one named headless-auth instance. Client secrets are
 // normally indirections through ClientSecretEnv; ClientSecret exists only as an
 // explicit local-development opt-in and is never rendered by the CLI or TUI.
 // OperatorToken/OperatorTokenEnv mirror that pattern for the operator bearer
@@ -39,7 +39,7 @@ type Profile struct {
 	DefaultLimit     int    `json:"defaultLimit,omitempty"`
 }
 
-// File is the on-disk ~/.config/komisarctl/config.json schema.
+// File is the on-disk ~/.config/headlessauthctl/config.json schema.
 type File struct {
 	ActiveProfile string             `json:"activeProfile,omitempty"`
 	Theme         string             `json:"theme,omitempty"`
@@ -76,17 +76,17 @@ func NewFile() *File {
 	return &File{Profiles: map[string]Profile{}, Theme: "dark", DefaultLimit: DefaultLimit}
 }
 
-// DefaultPath follows XDG: $XDG_CONFIG_HOME/komisarctl/config.json, falling
-// back to ~/.config/komisarctl/config.json.
+// DefaultPath follows XDG: $XDG_CONFIG_HOME/headlessauthctl/config.json, falling
+// back to ~/.config/headlessauthctl/config.json.
 func DefaultPath() (string, error) {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "komisarctl", "config.json"), nil
+		return filepath.Join(xdg, "headlessauthctl", "config.json"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("locate home directory: %w", err)
 	}
-	return filepath.Join(home, ".config", "komisarctl", "config.json"), nil
+	return filepath.Join(home, ".config", "headlessauthctl", "config.json"), nil
 }
 
 // Load reads path. A missing file is not an error; it is a fresh configuration.
@@ -232,7 +232,7 @@ func selectedProfile(file *File, name string) (Profile, error) {
 }
 
 // Resolve applies the precedence chain independently for every setting:
-// explicit CLI flags, then KOMISAR_* environment variables,
+// explicit CLI flags, then HEADLESS_AUTH_* environment variables,
 // then the selected profile, then safe defaults. ClientSecretEnv inside a
 // profile is itself a profile-level indirection and is preferred over an
 // explicitly stored profile secret.
@@ -242,7 +242,7 @@ func Resolve(file *File, flags Flags, getenv func(string) string) (Resolved, err
 	}
 	profileName := flags.Profile
 	if profileName == "" {
-		profileName = firstEnv(getenv, "KOMISAR_PROFILE")
+		profileName = firstEnv(getenv, "HEADLESS_AUTH_PROFILE")
 	}
 	if profileName == "" {
 		profileName = file.ActiveProfile
@@ -289,22 +289,22 @@ func Resolve(file *File, flags Flags, getenv func(string) string) (Resolved, err
 		resolved.OperatorToken = profile.OperatorToken
 	}
 
-	if value := firstEnv(getenv, "KOMISAR_URL"); value != "" {
+	if value := firstEnv(getenv, "HEADLESS_AUTH_URL"); value != "" {
 		resolved.URL = value
 	}
-	if value := firstEnv(getenv, "KOMISAR_CLIENT_ID", "CLIENT_ID"); value != "" {
+	if value := firstEnv(getenv, "HEADLESS_AUTH_CLIENT_ID", "CLIENT_ID"); value != "" {
 		resolved.ClientID = value
 	}
-	if value := firstEnv(getenv, "KOMISAR_CLIENT_SECRET", "CLIENT_SECRET"); value != "" {
+	if value := firstEnv(getenv, "HEADLESS_AUTH_CLIENT_SECRET", "CLIENT_SECRET"); value != "" {
 		resolved.ClientSecret = value
 	}
-	if value := firstEnv(getenv, "KOMISAR_OPERATOR_TOKEN", "OPERATOR_TOKEN"); value != "" {
+	if value := firstEnv(getenv, "HEADLESS_AUTH_OPERATOR_TOKEN", "OPERATOR_TOKEN"); value != "" {
 		resolved.OperatorToken = value
 	}
-	if value := firstEnv(getenv, "KOMISAR_THEME"); value != "" {
+	if value := firstEnv(getenv, "HEADLESS_AUTH_THEME"); value != "" {
 		resolved.Theme = value
 	}
-	if value := firstEnv(getenv, "KOMISAR_DEFAULT_LIMIT"); value != "" {
+	if value := firstEnv(getenv, "HEADLESS_AUTH_DEFAULT_LIMIT"); value != "" {
 		limit, err := parseLimit(value)
 		if err != nil {
 			return Resolved{}, err

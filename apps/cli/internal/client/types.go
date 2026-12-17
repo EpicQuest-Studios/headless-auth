@@ -43,7 +43,7 @@ type Discovery struct {
 }
 
 // JWK is intentionally permissive: public key parameters evolve with the
-// service, and komisarctl must never require private key material.
+// service, and headlessauthctl must never require private key material.
 type JWK map[string]any
 
 type JWKS struct {

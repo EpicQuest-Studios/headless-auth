@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 export const API_VERSION = "v1";
-export const ACR_PASSKEY = "urn:komisar:acr:passkey";
-export const ACR_PASSWORD = "urn:komisar:acr:password";
-export const ACR_EMAIL = "urn:komisar:acr:email";
+export const ACR_PASSKEY = "urn:headless-auth:acr:passkey";
+export const ACR_PASSWORD = "urn:headless-auth:acr:password";
+export const ACR_EMAIL = "urn:headless-auth:acr:email";
 
 export const HealthSchema = z.object({
   status: z.literal("ok"),

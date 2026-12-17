@@ -1,4 +1,4 @@
-// Komisar relying-party backend example: exchange the browser's one-time
+// headless-auth relying-party backend example: exchange the browser's one-time
 // authorization code at POST /v1/token, verify the ES256 id_token against the
 // service JWKS, then establish an application-local session.
 package main
@@ -23,14 +23,14 @@ import (
 )
 
 var (
-	apiURL        = envOr("KOMISAR_API_URL", "http://localhost:3000")
-	clientID      = envOr("KOMISAR_CLIENT_ID", "default")
-	clientSecret  = envOr("KOMISAR_CLIENT_SECRET", "dev-client-secret-change-me")
-	redirectURI   = envOr("KOMISAR_REDIRECT_URI", "http://localhost:4000/callback")
+	apiURL        = envOr("HEADLESS_AUTH_API_URL", "http://localhost:3000")
+	clientID      = envOr("HEADLESS_AUTH_CLIENT_ID", "default")
+	clientSecret  = envOr("HEADLESS_AUTH_CLIENT_SECRET", "dev-client-secret-change-me")
+	redirectURI   = envOr("HEADLESS_AUTH_REDIRECT_URI", "http://localhost:4000/callback")
 	port          = envOr("PORT", "4000")
 	jwksURL       = apiURL + "/.well-known/jwks.json"
 	httpClient    = &http.Client{Timeout: 10 * time.Second}
-	sessionCookie = "komisar_session"
+	sessionCookie = "headless_auth_session"
 )
 
 func envOr(key, fallback string) string {
@@ -215,6 +215,6 @@ func main() {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 
-	log.Printf("komisar go example on http://localhost:%s (api=%s)", port, apiURL)
+	log.Printf("headless-auth go example on http://localhost:%s (api=%s)", port, apiURL)
 	log.Fatal(http.ListenAndServe(":"+port, mux))
 }

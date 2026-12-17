@@ -1,4 +1,4 @@
-import type { Env } from "@komisar/config";
+import type { Env } from "@headless-auth/config";
 import { recordHttpClientRequest } from "./otel.js";
 
 export interface EmailMessage {
@@ -37,7 +37,7 @@ export class ConsoleEmailProvider implements EmailProvider {
       JSON.stringify({
         ts: new Date().toISOString(),
         level: "info",
-        service: "komisar-email",
+        service: "headless-auth-email",
         provider: "console",
         kind,
         message: {

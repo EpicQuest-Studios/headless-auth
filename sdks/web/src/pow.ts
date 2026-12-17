@@ -85,7 +85,7 @@ export interface SolvePowChallengeOptions {
 }
 
 /**
- * Solve a Hashcash-style Komisar proof-of-work challenge: find the decimal nonce
+ * Solve a Hashcash-style headless-auth proof-of-work challenge: find the decimal nonce
  * for which SHA-256("<challenge>.<nonce>") has at least `difficulty` leading
  * zero bits. The loop is time-sliced so the page stays responsive while solving.
  */

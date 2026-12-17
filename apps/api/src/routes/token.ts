@@ -15,7 +15,7 @@ import {
   parseTransports,
   setAuthRequestStatus,
   withTx,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import {
   derivePairwiseSub,
   pkceVerify,
@@ -23,8 +23,8 @@ import {
   signAssertion,
   userIdBytes,
   uuidv7,
-} from "@komisar/crypto";
-import { ACR_EMAIL, ACR_PASSKEY, ACR_PASSWORD } from "@komisar/contracts";
+} from "@headless-auth/crypto";
+import { ACR_EMAIL, ACR_PASSKEY, ACR_PASSWORD } from "@headless-auth/contracts";
 import type { AppDeps } from "../app.js";
 import { ensureSigningKey, loadPublicJwks, loadSigningKey } from "../lib/jwks.js";
 import { audit, reqMeta } from "../lib/audit.js";

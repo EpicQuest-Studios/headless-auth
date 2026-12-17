@@ -1,23 +1,23 @@
-# Komisar
+# headless-auth
 
-**Apache-2.0, single-tenant, API-first authentication service.** Komisar provides inline WebAuthn passkeys, optional username/email + password authentication, passwordless verified-email OTP login, combined multi-method accounts, RBAC roles and groups, keyset-paginated operator inventory and audit, Prometheus metrics, and the `komisarctl` Go TUI/CLI. It runs on Node.js 26+ with zero-config embedded SQLite by default, or as stateless multi-pod replicas on shared PostgreSQL 18 — with no Redis, worker fleet, hosted redirect pages, broker cookies, or multi-tenant control plane.
+**Apache-2.0, single-tenant, API-first authentication service.** headless-auth provides inline WebAuthn passkeys, optional username/email + password authentication, passwordless verified-email OTP login, combined multi-method accounts, RBAC roles and groups, keyset-paginated operator inventory and audit, Prometheus metrics, and the `headlessauthctl` Go TUI/CLI. It runs on Node.js 26+ with zero-config embedded SQLite by default, or as stateless multi-pod replicas on shared PostgreSQL 18 — with no Redis, worker fleet, hosted redirect pages, broker cookies, or multi-tenant control plane.
 
 - **Multi-method and hybrid authentication.** Supports **WebAuthn passkeys**, **username / verified-email + password (`argon2id`)**, **passwordless verified-email OTP login**, **email verification**, and **10 single-use recovery codes**. Accounts can start with passkeys or passwords, cross-enroll either factor later, and sign in with **a passkey, a password, or a verified email code** under the same pairwise `sub`.
 - **Origin-native, API-first flows.** Ceremonies and auth endpoints run directly on your relying-party origin (`RP_ID_MODE=origin` by default, or `configured` for parent-domain `*.example.com` SaaS subdomains) with no hosted `/authorize` redirects or broker cookies.
 - **Registration & invite gating.** `REGISTRATION_MODE=open|invite|closed` gates new-user registration for both passkey and password flows; invite mode uses atomically consumed single-use `pki_…` tokens.
-- **RBAC roles, groups, and `komisarctl`.** Canonical roles and groups with group-to-role inheritance, effective `roles` + `groups` claims in `id_token`, keyset-paginated `/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, and the `komisarctl` operator TUI/CLI.
+- **RBAC roles, groups, and `headlessauthctl`.** Canonical roles and groups with group-to-role inheritance, effective `roles` + `groups` claims in `id_token`, keyset-paginated `/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, and the `headlessauthctl` operator TUI/CLI.
 - **Scales with you.** One SQLite file for a single node, or stateless replicas on shared PostgreSQL 18 (`postgres://`, `DB_POOL_MAX`, advisory-lock JWKS/janitor coordination, shared rate-limit counters). Same API, same schema semantics, both backends.
 - **Apache-2.0.** No usage limits, no hosted control plane, no proprietary tiers.
 
-Komisar is a **headless backend authentication service** for one relying-party client (`CLIENT_ID`/`CLIENT_SECRET`) and one operator credential (`OPERATOR_TOKEN`) per deployment: passkeys and zero-profile-PII accounts work out of the box — a passkey-only account requires no email, username, or other identifying profile data — while `PASSWORD_AUTH_ENABLED` and `EMAIL_AUTH_ENABLED` opt into full username, email, password, and passwordless email OTP workflows alongside passkeys. The deliberate exception is the security audit trail: `audit_events` rows retain the client IP address, User-Agent, pairwise `sub`, actor, and action for 90 days (and are not deleted on account erasure) for security auditing and compliance — see [Audit retention and account erasure](#audit-retention-and-account-erasure).
+headless-auth is a **headless backend authentication service** for one relying-party client (`CLIENT_ID`/`CLIENT_SECRET`) and one operator credential (`OPERATOR_TOKEN`) per deployment: passkeys and zero-profile-PII accounts work out of the box — a passkey-only account requires no email, username, or other identifying profile data — while `PASSWORD_AUTH_ENABLED` and `EMAIL_AUTH_ENABLED` opt into full username, email, password, and passwordless email OTP workflows alongside passkeys. The deliberate exception is the security audit trail: `audit_events` rows retain the client IP address, User-Agent, pairwise `sub`, actor, and action for 90 days (and are not deleted on account erasure) for security auditing and compliance — see [Audit retention and account erasure](#audit-retention-and-account-erasure).
 
 ## Protocol positioning
 
-Komisar implements **its own inline authorization-code/PKCE protocol**, not a general-purpose OpenID Connect Provider. Browser ceremonies run on your origin through `/v1/inline/*` and the `<komisar-login>` element; your backend exchanges the resulting one-time code at `POST /v1/token` for a **120-second ES256 `id_token`**. There is deliberately no hosted `/authorize` page, no redirect-based ceremony, no broker/OP session cookie, and one relying-party client per deployment — so **drop-in redirect-based OIDC relying-party clients are not supported**: there is no `authorization_endpoint` to send the browser to.
+headless-auth implements **its own inline authorization-code/PKCE protocol**, not a general-purpose OpenID Connect Provider. Browser ceremonies run on your origin through `/v1/inline/*` and the `<headless-auth-login>` element; your backend exchanges the resulting one-time code at `POST /v1/token` for a **120-second ES256 `id_token`**. There is deliberately no hosted `/authorize` page, no redirect-based ceremony, no broker/OP session cookie, and one relying-party client per deployment — so **drop-in redirect-based OIDC relying-party clients are not supported**: there is no `authorization_endpoint` to send the browser to.
 
 The emitted artifacts are OIDC-*compatible*: `iss`/`aud`/pairwise `sub`/`exp`/`jti`/`auth_time`/`nonce`/`acr`/`amr` claims verifiable against `/.well-known/jwks.json` with any standard JWT library. `/.well-known/openid-configuration` exists purely for **metadata and JWKS discovery** — it advertises the issuer, token endpoint, JWKS URI, and `inline_*` extension endpoints while intentionally omitting `authorization_endpoint`. Treat it as a machine-readable endpoint map, not an OIDC OP conformance claim.
 
-After token verification your backend owns the session entirely: Komisar stores no application sessions, so revoking a passkey or erasing a user cannot reach into your session store. See [docs/architecture-and-sessions.md](docs/architecture-and-sessions.md) for the five-step ownership boundary and recommended session-invalidation patterns (short-lived sessions, operator re-checks, `auth_time`/`jti`/`acr` claims checks, `/v1/audit` polling), [docs/account-management.md](docs/account-management.md) for account lifecycle operations, and [examples/backends/README.md](examples/backends/README.md) for a reference backend integration.
+After token verification your backend owns the session entirely: headless-auth stores no application sessions, so revoking a passkey or erasing a user cannot reach into your session store. See [docs/architecture-and-sessions.md](docs/architecture-and-sessions.md) for the five-step ownership boundary and recommended session-invalidation patterns (short-lived sessions, operator re-checks, `auth_time`/`jti`/`acr` claims checks, `/v1/audit` polling), [docs/account-management.md](docs/account-management.md) for account lifecycle operations, and [examples/backends/README.md](examples/backends/README.md) for a reference backend integration.
 
 ## Contents
 
@@ -30,7 +30,7 @@ After token verification your backend owns the session entirely: Komisar stores 
 - [Backend token exchange](#backend-token-exchange)
 - [Optional username, email, password, and email OTP accounts](#optional-username-email-password-and-email-otp-accounts)
 - [Registration modes and invites](#registration-modes-and-invites)
-- [RBAC roles, groups, and `komisarctl`](#rbac-roles-groups-and-komisarctl)
+- [RBAC roles, groups, and `headlessauthctl`](#rbac-roles-groups-and-headlessauthctl)
 - [Credential lifecycle](#credential-lifecycle)
 - [Account & credential management](docs/account-management.md)
 - [Secret rotation & migration](docs/secret-rotation.md)
@@ -44,7 +44,7 @@ After token verification your backend owns the session entirely: Komisar stores 
 - License: [Apache-2.0](LICENSE)
 - Runtime: Node.js 26+
 - Database: embedded SQLite file by default (`:memory:` supported for tests); shared PostgreSQL 18 for multi-pod deployments
-- Browser integration: inline-only `<komisar-login>` Web Component
+- Browser integration: inline-only `<headless-auth-login>` Web Component
 - Backend integration: one-time authorization code + PKCE S256 -> ES256 `id_token`
 
 ## Five-minute Docker Compose quickstart (SQLite, single node)
@@ -61,7 +61,7 @@ curl http://localhost:3000/.well-known/openid-configuration
 curl http://localhost:3000/.well-known/jwks.json
 ```
 
-SQLite lives in the `komisar_data` volume at `/data/komisar.db`. The default compose file uses development credentials so it starts locally; **never use those values in production** — production startup rejects them.
+SQLite lives in the `headless_auth_data` volume at `/data/headless-auth.db`. The default compose file uses development credentials so it starts locally; **never use those values in production** — production startup rejects them.
 
 
 ## Multi-pod PostgreSQL example
@@ -111,11 +111,11 @@ Serve the element bundle from the authentication service and place the component
 
 ```html
 <script type="module" src="http://localhost:3000/v1/elements.js"></script>
-<komisar-login
+<headless-auth-login
   api-url="http://localhost:3000"
   client-id="default"
   redirect-uri="http://localhost:4000/callback">
-</komisar-login>
+</headless-auth-login>
 ```
 
 Inline mode is intrinsic and default: registration, sign-in, and recovery all run WebAuthn directly on your relying-party origin (`rpId = redirect_uri` hostname). There is no hosted `/authorize` page and no broker session cookie.
@@ -123,13 +123,13 @@ Inline mode is intrinsic and default: registration, sign-in, and recovery all ru
 When `REGISTRATION_MODE=invite`, pass the RP-minted token with the `invite-token` attribute (or let the element reveal its invite input after an `invite_required` response):
 
 ```html
-<komisar-login invite-token="pki_..." ...></komisar-login>
+<headless-auth-login invite-token="pki_..." ...></headless-auth-login>
 ```
 
 By default the element is unbranded. To display the optional attribution badge, add `show-badge`:
 
 ```html
-<komisar-login show-badge ...></komisar-login>
+<headless-auth-login show-badge ...></headless-auth-login>
 ```
 
 Headless exports are available from the same module:
@@ -187,8 +187,8 @@ const tokenResponse = await fetch("http://localhost:3000/v1/token", {
   body: JSON.stringify({
     grant_type: "authorization_code",
     code,
-    client_id: process.env.KOMISAR_CLIENT_ID,
-    client_secret: process.env.KOMISAR_CLIENT_SECRET,
+    client_id: process.env.HEADLESS_AUTH_CLIENT_ID,
+    client_secret: process.env.HEADLESS_AUTH_CLIENT_SECRET,
     redirect_uri: "http://localhost:4000/callback",
     code_verifier: codeVerifier,
   }),
@@ -196,7 +196,7 @@ const tokenResponse = await fetch("http://localhost:3000/v1/token", {
 const { id_token } = await tokenResponse.json();
 ```
 
-Verify the token with `/.well-known/jwks.json`, issuer `API_ORIGIN`, audience `CLIENT_ID`, algorithm `ES256`. The subject is a pairwise HMAC-derived `sub`; it is stable for this service/client pair and unlinkable across other deployments. If the local user row has an email address, the token can include `email` and `email_verified`; users with a username emit `preferred_username`. Users with RBAC assignments emit non-empty `roles` (the sorted, deduplicated union of direct roles and roles inherited through groups) and `groups` (direct memberships); empty arrays are omitted. Password-issued tokens carry `acr=urn:komisar:acr:password` and `amr=["pwd"]`, email-OTP tokens carry `acr=urn:komisar:acr:email` and `amr=["otp"]`, while passkey-issued tokens retain the passkey ACR/AMR.
+Verify the token with `/.well-known/jwks.json`, issuer `API_ORIGIN`, audience `CLIENT_ID`, algorithm `ES256`. The subject is a pairwise HMAC-derived `sub`; it is stable for this service/client pair and unlinkable across other deployments. If the local user row has an email address, the token can include `email` and `email_verified`; users with a username emit `preferred_username`. Users with RBAC assignments emit non-empty `roles` (the sorted, deduplicated union of direct roles and roles inherited through groups) and `groups` (direct memberships); empty arrays are omitted. Password-issued tokens carry `acr=urn:headless-auth:acr:password` and `amr=["pwd"]`, email-OTP tokens carry `acr=urn:headless-auth:acr:email` and `amr=["otp"]`, while passkey-issued tokens retain the passkey ACR/AMR.
 
 Optional transaction/delegation claims: pass `action_context` at ceremony init and its base64url SHA-256 comes back as `ctx_hash` (bind a payment/action payload to the assertion); pass `actor` and it is minted as `act.sub` (RFC 8693-style delegation).
 
@@ -221,7 +221,7 @@ EMAIL_VERIFICATION_TTL_SECONDS=900
 
 `POST /v1/inline/password/login` resolves a username or a **verified** email. Unknown users, unverified email, inactive accounts, and wrong passwords all return generic `401 invalid_credentials`; dummy argon2id work is performed on missing credentials to reduce enumeration timing. `POST /v1/inline/password/reset/start` always returns 202 and sends a one-time `prt_…` email token only when an active verified-email account exists; `/reset/confirm` atomically consumes it.
 
-Passwordless email login uses the same verified-email trust boundary. `POST /v1/inline/email/login/start` accepts `{ email, redirect_uri, code_challenge, state?, nonce? }`, validates the allowlisted redirect/Origin pair, rate-limits by IP and normalized email hash, and always returns `202 { "ok": true }` for well-formed requests. A one-time `eml_…` code is dispatched only when an active user already has that **verified** email. `POST /v1/inline/email/login/confirm` consumes that code atomically and returns the usual authorization-code payload; exchange it at `/v1/token` with the same `code_verifier`. The resulting ES256 token uses `acr=urn:komisar:acr:email`, `amr=["otp"]`, and the account's unchanged pairwise `sub`.
+Passwordless email login uses the same verified-email trust boundary. `POST /v1/inline/email/login/start` accepts `{ email, redirect_uri, code_challenge, state?, nonce? }`, validates the allowlisted redirect/Origin pair, rate-limits by IP and normalized email hash, and always returns `202 { "ok": true }` for well-formed requests. A one-time `eml_…` code is dispatched only when an active user already has that **verified** email. `POST /v1/inline/email/login/confirm` consumes that code atomically and returns the usual authorization-code payload; exchange it at `/v1/token` with the same `code_verifier`. The resulting ES256 token uses `acr=urn:headless-auth:acr:email`, `amr=["otp"]`, and the account's unchanged pairwise `sub`.
 
 Combined accounts are supported in both directions:
 
@@ -255,7 +255,7 @@ curl -H "Authorization: Bearer $OPERATOR_TOKEN" -X DELETE \
 
 The invite is not consumed at options time. It is consumed atomically in the same database transaction that completes `/v1/inline/register/verify`, so concurrent registration attempts on both SQLite and multi-pod PostgreSQL can produce only one successful user enrollment per token. Expired and old consumed invites are removed by the janitor.
 
-## RBAC roles, groups, and `komisarctl`
+## RBAC roles, groups, and `headlessauthctl`
 
 Roles represent capabilities (`admin`, `billing:read`); groups represent teams or organizational units (`engineering`, `finance`). Users can have direct roles and direct group memberships, and groups can hold roles. A user's effective roles are the sorted, deduplicated union of direct roles and roles inherited through every group membership. Role and group names are canonical lowercase slugs matching `^[a-z0-9][a-z0-9_.:-]{0,63}$`.
 
@@ -265,7 +265,7 @@ Management inventory endpoints use deterministic keyset pagination rather than o
 
 ### Interactive operator TUI + scriptable CLI
 
-`komisarctl` in `apps/cli` is a Go 1.26 binary built with Bubble Tea v2 and Lip Gloss v2. It talks only to the HTTP API — it works the same against single-node SQLite and multi-pod PostgreSQL without direct database access. Build it with `pnpm -F @komisar/cli build` (writes `apps/cli/dist/komisarctl`) or `go install ./apps/cli/cmd/komisarctl`. Running `komisarctl` with no arguments in a terminal opens the full-screen TUI; `komisarctl tui` is the explicit alias. In a pipe or other non-TTY, no-argument invocation prints help for automation.
+`headlessauthctl` in `apps/cli` is a Go 1.26 binary built with Bubble Tea v2 and Lip Gloss v2. It talks only to the HTTP API — it works the same against single-node SQLite and multi-pod PostgreSQL without direct database access. Build it with `pnpm -F @headless-auth/cli build` (writes `apps/cli/dist/headlessauthctl`) or `go install ./apps/cli/cmd/headlessauthctl`. Running `headlessauthctl` with no arguments in a terminal opens the full-screen TUI; `headlessauthctl tui` is the explicit alias. In a pipe or other non-TTY, no-argument invocation prints help for automation.
 
 TUI views:
 
@@ -280,20 +280,20 @@ Shared keys: `1`-`6`/`tab` switch views, `j`/`k` or arrows move, `n`/`b` walk ke
 
 ### Profiles and configuration
 
-Profiles live at `$XDG_CONFIG_HOME/komisarctl/config.json` (fallback `~/.config/komisarctl/config.json`) and are written atomically with `0600` permissions. A profile contains `url`, `clientId`, normally `clientSecretEnv` rather than plaintext secret material, optional explicit local-development `clientSecret`, the same `operatorTokenEnv`/`operatorToken` pair for the operator bearer token, `theme`, and `defaultLimit`:
+Profiles live at `$XDG_CONFIG_HOME/headlessauthctl/config.json` (fallback `~/.config/headlessauthctl/config.json`) and are written atomically with `0600` permissions. A profile contains `url`, `clientId`, normally `clientSecretEnv` rather than plaintext secret material, optional explicit local-development `clientSecret`, the same `operatorTokenEnv`/`operatorToken` pair for the operator bearer token, `theme`, and `defaultLimit`:
 
 ```bash
-komisarctl config init --name local --url http://localhost:3000 --client-id default --client-secret-env KOMISAR_CLIENT_SECRET --operator-token-env KOMISAR_OPERATOR_TOKEN
-export KOMISAR_CLIENT_SECRET="$CLIENT_SECRET"
-export KOMISAR_OPERATOR_TOKEN="$OPERATOR_TOKEN"
+headlessauthctl config init --name local --url http://localhost:3000 --client-id default --client-secret-env HEADLESS_AUTH_CLIENT_SECRET --operator-token-env HEADLESS_AUTH_OPERATOR_TOKEN
+export HEADLESS_AUTH_CLIENT_SECRET="$CLIENT_SECRET"
+export HEADLESS_AUTH_OPERATOR_TOKEN="$OPERATOR_TOKEN"
 
-komisarctl config list
-komisarctl config show
-komisarctl config use local
-komisarctl config set profile.local.defaultLimit 100
+headlessauthctl config list
+headlessauthctl config show
+headlessauthctl config use local
+headlessauthctl config set profile.local.defaultLimit 100
 ```
 
-Effective configuration precedence is **CLI flags** (`--profile`, `--url`, `--client-id`, `--client-secret`, `--operator-token`) > **environment** (`KOMISAR_*`, plus generic `CLIENT_ID`/`CLIENT_SECRET`/`OPERATOR_TOKEN` fallbacks) > **active profile** > **defaults** (`http://localhost:3000`, dark theme, limit 50). The operator token is sent as `Authorization: Bearer` on every management endpoint while the RP client credentials stay on the `/v1/inline/*` surface (`users set-password`); secrets are never printed in CLI output, TUI screens, or error messages, and config display shows only `env:NAME` or `stored:••••`.
+Effective configuration precedence is **CLI flags** (`--profile`, `--url`, `--client-id`, `--client-secret`, `--operator-token`) > **environment** (`HEADLESS_AUTH_*`, plus generic `CLIENT_ID`/`CLIENT_SECRET`/`OPERATOR_TOKEN` fallbacks) > **active profile** > **defaults** (`http://localhost:3000`, dark theme, limit 50). The operator token is sent as `Authorization: Bearer` on every management endpoint while the RP client credentials stay on the `/v1/inline/*` surface (`users set-password`); secrets are never printed in CLI output, TUI screens, or error messages, and config display shows only `env:NAME` or `stored:••••`.
 
 ### CLI commands for automation
 
@@ -301,51 +301,51 @@ Every non-interactive command accepts `--profile`, `--json`, and the global conn
 
 ```bash
 # System, discovery, keys, and metrics
-komisarctl status
-komisarctl discovery
-komisarctl jwks
-komisarctl metrics        # raw Prometheus text; use --json to wrap it in JSON
-komisarctl stats          # authenticated /v1/stats JSON summary
+headlessauthctl status
+headlessauthctl discovery
+headlessauthctl jwks
+headlessauthctl metrics        # raw Prometheus text; use --json to wrap it in JSON
+headlessauthctl stats          # authenticated /v1/stats JSON summary
 
 # Users, credentials, passwords, email verification, and GDPR erasure
-komisarctl users list --limit 50 --sort created_at --order desc --status active --q alice
-komisarctl users resolve alice
-komisarctl users get SUB                          # descriptor: status, hasPassword, passkeyCount, createdAt
-komisarctl users credentials alice
-komisarctl users revoke-credential alice CREDENTIAL_ID
-komisarctl users set-password alice --username alice --password "$NEW_PASSWORD"
-komisarctl users verify-email --sub SUB --email alice@example.com  # RP-credentialed /v1/inline/email/verify/start
-komisarctl users erase alice
+headlessauthctl users list --limit 50 --sort created_at --order desc --status active --q alice
+headlessauthctl users resolve alice
+headlessauthctl users get SUB                          # descriptor: status, hasPassword, passkeyCount, createdAt
+headlessauthctl users credentials alice
+headlessauthctl users revoke-credential alice CREDENTIAL_ID
+headlessauthctl users set-password alice --username alice --password "$NEW_PASSWORD"
+headlessauthctl users verify-email --sub SUB --email alice@example.com  # RP-credentialed /v1/inline/email/verify/start
+headlessauthctl users erase alice
 
-# End-user self-service — bearer id_token via --id-token or KOMISAR_ID_TOKEN
-komisarctl account credentials --id-token "$ID_TOKEN"
-komisarctl account revoke CREDENTIAL_ID --id-token "$ID_TOKEN"
-komisarctl account rotate-recovery-codes --id-token "$ID_TOKEN"
-komisarctl account delete --id-token "$ID_TOKEN"
+# End-user self-service — bearer id_token via --id-token or HEADLESS_AUTH_ID_TOKEN
+headlessauthctl account credentials --id-token "$ID_TOKEN"
+headlessauthctl account revoke CREDENTIAL_ID --id-token "$ID_TOKEN"
+headlessauthctl account rotate-recovery-codes --id-token "$ID_TOKEN"
+headlessauthctl account delete --id-token "$ID_TOKEN"
 
 # Roles and groups
-komisarctl roles list --q billing --limit 25
-komisarctl roles create admin --description "Administrators"
-komisarctl roles assign admin alice
-komisarctl roles revoke admin alice
-komisarctl roles user alice
-komisarctl roles delete admin
+headlessauthctl roles list --q billing --limit 25
+headlessauthctl roles create admin --description "Administrators"
+headlessauthctl roles assign admin alice
+headlessauthctl roles revoke admin alice
+headlessauthctl roles user alice
+headlessauthctl roles delete admin
 
-komisarctl groups list --sort name --order asc
-komisarctl groups create engineering
-komisarctl groups roles engineering
-komisarctl groups add-role engineering admin
-komisarctl groups remove-role engineering admin
-komisarctl groups add-user engineering alice
-komisarctl groups remove-user engineering alice
-komisarctl groups user alice
-komisarctl groups delete engineering
+headlessauthctl groups list --sort name --order asc
+headlessauthctl groups create engineering
+headlessauthctl groups roles engineering
+headlessauthctl groups add-role engineering admin
+headlessauthctl groups remove-role engineering admin
+headlessauthctl groups add-user engineering alice
+headlessauthctl groups remove-user engineering alice
+headlessauthctl groups user alice
+headlessauthctl groups delete engineering
 
 # Invites and audit
-komisarctl invites create --label "launch cohort" --expires-in 86400
-komisarctl invites list --status active --order asc
-komisarctl invites revoke INVITE_ID
-komisarctl audit list --action role.created --actor operator --target role:admin --from 1700000000000 --to 1700001000000 --order desc
+headlessauthctl invites create --label "launch cohort" --expires-in 86400
+headlessauthctl invites list --status active --order asc
+headlessauthctl invites revoke INVITE_ID
+headlessauthctl audit list --action role.created --actor operator --target role:admin --from 1700000000000 --to 1700001000000 --order desc
 ```
 
 User arguments may be a pairwise sub, username, or verified email (`users get` and `users verify-email --sub` take the literal pairwise sub). The Go client covers the complete operator/RP-management surface: health, readiness, OIDC discovery, public JWKS, Prometheus metrics, stats, paginated users, user resolution and per-sub descriptors, credential list/revoke, RP-authenticated password set and email verification start, GDPR erasure, all role/group/user assignment endpoints, invites, audit search, and the `/v1/inline/account/*` self-service endpoints via `account` (bearer `id_token`).
@@ -398,12 +398,12 @@ See [.env.example](.env.example). Important values:
 | `NODE_ENV` | `development` | Node environment; `production` rejects development secrets |
 | `PORT` | `3000` | API listen port |
 | `CLIENT_IP_HEADER` | unset | single header your proxy overwrites (e.g. `x-real-ip`, `cf-connecting-ip`) trusted for rate-limit/audit client IPs; all other forwarded headers are ignored and unset means direct connections only |
-| `DATABASE_URL` | `./data/komisar.db` | SQLite path, `file:` URI, `:memory:`, or `postgres://` / `postgresql://` URL |
+| `DATABASE_URL` | `./data/headless-auth.db` | SQLite path, `file:` URI, `:memory:`, or `postgres://` / `postgresql://` URL |
 | `DB_POOL_MAX` | `10` | PostgreSQL pool size per pod (1-100; unused for SQLite) |
 | `DB_SCHEMA` | `public` | required PostgreSQL `current_schema()` at bootstrap; startup refuses when the database user's search_path resolves elsewhere. The role also needs `CREATE ON DATABASE` for the reconciler's scratch schema |
 | `RP_ID` | `localhost` | configured-mode WebAuthn relying-party ID / parent domain |
 | `RP_ID_MODE` | `origin` | `origin` derives rpId from `redirect_uri`; `configured` validates against `RP_ID` |
-| `RP_NAME` | `Komisar` | relying-party display name in WebAuthn registration options |
+| `RP_NAME` | `headless-auth` | relying-party display name in WebAuthn registration options |
 | `API_ORIGIN` | `http://localhost:3000` | JWT issuer and public API origin |
 | `ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:4000,http://localhost:5173` | exact comma-separated relying-party origins |
 | `REGISTRATION_MODE` | `open` | `open`, `invite`, or `closed` new-user registration policy |
@@ -424,8 +424,8 @@ See [.env.example](.env.example). Important values:
 | `EMAIL_FROM` | unset | optional sender identity included in provider payloads |
 | `EMAIL_WEBHOOK_URL` | unset | required when `EMAIL_PROVIDER=webhook`; must use https in production (http allowed elsewhere, e.g. localhost) |
 | `EVENT_WEBHOOK_URL` | unset | optional signed security-event push target; lifecycle events (`user.erased`, `credential.revoked`, `account.recovered`, `password.reset`, role/group revocations) are POSTed as JSON; requires `EVENT_WEBHOOK_SECRET` and, in production, an https URL |
-| `EVENT_WEBHOOK_SECRET` | unset | HMAC-SHA256 secret for the `X-Komisar-Signature` header (`t=<unix>,v1=<hex>` over `"<t>.<raw body>"`); 16+ chars, 24+ in production |
-| `KOMISAR_OTEL` | `disabled` | `enabled` exports metrics over OTLP/HTTP via standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES` |
+| `EVENT_WEBHOOK_SECRET` | unset | HMAC-SHA256 secret for the `X-Headless-Auth-Signature` header (`t=<unix>,v1=<hex>` over `"<t>.<raw body>"`); 16+ chars, 24+ in production |
+| `HEADLESS_AUTH_OTEL` | `disabled` | `enabled` exports metrics over OTLP/HTTP via standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
 
 Schema bootstrap converges declaratively on both backends: SQLite reconciles its `main` namespace to `SQLITE_SCHEMA_DDL` (`packages/db/schema.sql`) via `@epicquest-studios/schema-reconciler-sqlite`, and PostgreSQL reconciles the `DB_SCHEMA` namespace to `POSTGRES_SCHEMA_DDL` via `@epicquest-studios/schema-reconciler-postgresql`. In both cases the desired script replays in a temporary scratch namespace, the catalog diff applies additively under the reconciler's namespace lock (a `BEGIN IMMEDIATE` transaction on SQLite, an advisory lock on PostgreSQL), and destructive or unsupported changes fail startup rather than dropping data.
@@ -474,7 +474,7 @@ The authoritative machine-readable contract is [openapi/openapi.yaml](openapi/op
 | `password` | `/v1/inline/password/login`, `/v1/inline/password/reset/start` |
 | `email` | `/v1/inline/email/login/start`, `/v1/inline/email/verify/start` (unauthenticated resend path only; bearer/RP-authenticated starts are exempt) |
 
-Verify/confirm endpoints are not gated because they require prior state that itself costs proof-of-work to obtain. When a solution is missing or invalid, protected endpoints return `403` with `pow_required`/`pow_invalid` and embed a fresh single-use challenge in the error envelope, so clients solve and retry without an extra roundtrip; `POST /v1/pow/challenge` exists for prefetching and non-SDK clients. Challenges are single-use, expire after `POW_CHALLENGE_TTL_SECONDS`, and are purged by the janitor. The browser SDK solves challenges transparently with a time-sliced solver (the UI never freezes) and `<komisar-login>` shows a "Verifying your browser…" status while solving; `onPowProgress` is available for custom progress UI.
+Verify/confirm endpoints are not gated because they require prior state that itself costs proof-of-work to obtain. When a solution is missing or invalid, protected endpoints return `403` with `pow_required`/`pow_invalid` and embed a fresh single-use challenge in the error envelope, so clients solve and retry without an extra roundtrip; `POST /v1/pow/challenge` exists for prefetching and non-SDK clients. Challenges are single-use, expire after `POW_CHALLENGE_TTL_SECONDS`, and are purged by the janitor. The browser SDK solves challenges transparently with a time-sliced solver (the UI never freezes) and `<headless-auth-login>` shows a "Verifying your browser…" status while solving; `onPowProgress` is available for custom progress UI.
 
 Difficulty tuning: each additional bit doubles client cost. 16 bits is a light deterrent (~65k hashes), 18 is the balanced default, 20+ is heavy and noticeably slow on old phones.
 

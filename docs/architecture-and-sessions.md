@@ -1,28 +1,28 @@
 # Architecture and application sessions
 
-This document describes the ownership boundary between Komisar and your
-application backend — what Komisar authenticates, what it hands back, and what
+This document describes the ownership boundary between headless-auth and your
+application backend — what headless-auth authenticates, what it hands back, and what
 it deliberately does *not* manage — and the session-invalidation patterns that
 follow from that boundary.
 
 ## Protocol positioning
 
-Komisar implements **its own inline authorization-code + PKCE (S256)
+headless-auth implements **its own inline authorization-code + PKCE (S256)
 protocol**. It is deliberately *not* a general-purpose OpenID Connect
 Provider:
 
 - There is **no hosted `/authorize` endpoint** and no redirect-based ceremony.
   Every credential check — WebAuthn passkey assertion, password verification,
   or verified-email OTP — runs inline on your relying-party origin through the
-  `/v1/inline/*` JSON endpoints (via the `<komisar-login>` element or the
+  `/v1/inline/*` JSON endpoints (via the `<headless-auth-login>` element or the
   headless SDK exports).
-- There is **no broker or OP session cookie**. Komisar never sees, sets, or
+- There is **no broker or OP session cookie**. headless-auth never sees, sets, or
   owns a browser session for your application.
 - There is **one relying-party client per deployment**
   (`CLIENT_ID`/`CLIENT_SECRET`) — no dynamic client registration, no
   third-party client model, no per-client redirect registry.
 
-What Komisar *does* emit is OIDC-*compatible* output: a signed **ES256
+What headless-auth *does* emit is OIDC-*compatible* output: a signed **ES256
 `id_token`** carrying `iss`, `aud`, pairwise `sub`, `iat`, `exp`, `auth_time`,
 `jti`, `nonce`, `acr`, `amr`, and optional profile/RBAC claims, verifiable
 against the public JWKS at `/.well-known/jwks.json` with standard JWT
@@ -40,26 +40,26 @@ element/SDK on the frontend and `POST /v1/token` on the backend instead.
 
 ## The five-step ownership boundary
 
-The boundary is explicit and short. Komisar owns steps 1–3; your backend owns
+The boundary is explicit and short. headless-auth owns steps 1–3; your backend owns
 steps 4–5.
 
-1. **Komisar authenticates.** The browser runs an inline ceremony on your
+1. **headless-auth authenticates.** The browser runs an inline ceremony on your
    origin (`/v1/inline/auth`, `/register`, `/recover`, `/credentials/add`,
-   `/password/*`, `/email/*`). Komisar verifies the authenticator, binds the
+   `/password/*`, `/email/*`). headless-auth verifies the authenticator, binds the
    PKCE `code_challenge`/`redirect_uri`/`state`/`nonce` to a pending
    `auth_request`, and marks it approved.
-2. **Komisar returns a one-time authorization code.** A single-use code with a
+2. **headless-auth returns a one-time authorization code.** A single-use code with a
    five-minute lifetime is minted and returned to the browser (the SDK hands
-   your frontend `{ code, codeVerifier, state, nonce, redirect }`). Komisar
+   your frontend `{ code, codeVerifier, state, nonce, redirect }`). headless-auth
    stores only the code's SHA-256 hash.
 3. **Your backend exchanges the code.** `POST /v1/token` with
    `grant_type=authorization_code`, the code, `redirect_uri`, the PKCE
    `code_verifier`, and your `CLIENT_ID`/`CLIENT_SECRET` (body or HTTP Basic).
-   Komisar atomically consumes the code — it cannot be replayed — checks that
+   headless-auth atomically consumes the code — it cannot be replayed — checks that
    the user is still `active`, records a unique `jti` in the `assertions`
    table, audits `token.exchanged`, and returns a **120-second ES256
    `id_token`**.
-4. **Your backend verifies the token.** Locally, with no callback to Komisar:
+4. **Your backend verifies the token.** Locally, with no callback to headless-auth:
    ES256 signature against `/.well-known/jwks.json`, `iss` = `API_ORIGIN`,
    `aud` = `CLIENT_ID`, unexpired `exp`, and your echoed `nonce`.
 5. **Your backend establishes its own application session.** An httpOnly
@@ -68,16 +68,16 @@ steps 4–5.
    relying party (`apps/demo`) does exactly this: verified claims are stored
    in a server-side map keyed by a random cookie.
 
-**Komisar intentionally holds no application sessions.** After step 3 the
+**headless-auth intentionally holds no application sessions.** After step 3 the
 `id_token` is evidence of an authentication event, not a session token:
-Komisar never validates it again and does not track which sessions your
+headless-auth never validates it again and does not track which sessions your
 backend derived from it. (Two narrow exceptions accept it as a bearer token
 for *enrollment* authorization — `/v1/inline/credentials/add/options` and
 `/v1/inline/password/set` — never as a session check.)
 
-### What Komisar stores vs. what you own
+### What headless-auth stores vs. what you own
 
-| Komisar holds | Your application holds |
+| headless-auth holds | Your application holds |
 | --- | --- |
 | users (pairwise sub, username, verified email, `status`) | session records keyed to `sub` |
 | WebAuthn credentials, password hashes, recovery codes | session cookies / tokens it issued |
@@ -92,21 +92,21 @@ which retains the client IP address, User-Agent, pairwise `sub`, actor, and
 action for 90 days — including after account erasure — for security auditing
 and compliance.
 
-## Why revocation in Komisar does not invalidate existing sessions
+## Why revocation in headless-auth does not invalidate existing sessions
 
-Because Komisar holds no application sessions, there is nothing on the
-Komisar side to revoke. `DELETE /v1/users/:sub` (GDPR erasure) and
+Because headless-auth holds no application sessions, there is nothing on the
+headless-auth side to revoke. `DELETE /v1/users/:sub` (GDPR erasure) and
 `DELETE /v1/users/:sub/credentials/:credentialId` (passkey revocation) remove
 the *ability to authenticate in the future* — every sign-in path and the code
 exchange require an `active` user — but they cannot reach into your backend's
 session store. A session your backend established at step 5 remains valid
-until **your** expiry or eviction removes it, even if the underlying Komisar
+until **your** expiry or eviction removes it, even if the underlying headless-auth
 account no longer exists.
 
 This is the same session-invalidation gap every assertion-based protocol has
 (SAML, OIDC code flow): the assertion is a point-in-time proof, and the
 session derived from it outlives the authority that minted it. The difference
-is only that Komisar is explicit about owning nothing past step 3.
+is only that headless-auth is explicit about owning nothing past step 3.
 
 Closing that gap is the application's responsibility. The recommended
 patterns below are complementary; combine them to taste.
@@ -157,8 +157,8 @@ Mine the assertion before trusting it for high-value operations:
   session's assertion is older, run a fresh inline sign-in to mint a new
   token. There is no `max_age` parameter; a new ceremony is the refresh.
 - **`acr`/`amr` strength** — passkey ceremonies carry the passkey ACR
-  (`amr` = `["pop","uv"]`), password issues `acr=urn:komisar:acr:password` /
-  `amr=["pwd"]`, email OTP `acr=urn:komisar:acr:email` / `amr=["otp"]`.
+  (`amr` = `["pop","uv"]`), password issues `acr=urn:headless-auth:acr:password` /
+  `amr=["pwd"]`, email OTP `acr=urn:headless-auth:acr:email` / `amr=["otp"]`.
   Require the passkey ACR for the strongest binding.
 - **`jti` replay awareness** — every token gets a unique `uuidv7` `jti`
   recorded server-side. Keeping a short-lived `jti` set on your side lets you
@@ -200,7 +200,7 @@ Note the two `target` shapes: account-level events carry the bare pairwise
 
 ### 5. Disabled vs. erased users
 
-Komisar's offboarding primitive is **`DELETE /v1/users/:sub`** (operator) —
+headless-auth's offboarding primitive is **`DELETE /v1/users/:sub`** (operator) —
 `DELETE /v1/inline/account` runs the same erasure for the signed-in user with
 `Authorization: Bearer <id_token>` and a fresh `auth_time`. In one transaction
 the user row is deleted and the schema cascades to `webauthn_credentials`,
@@ -221,7 +221,7 @@ Lookups for the erased sub return `404` thereafter from `resolve`,
 `credentials`, `roles`, and `groups`. In your application, treat a `404`
 re-check or a `user.erased` event — from either feed — as a hard eviction:
 destroy the session and delete or anonymize local account state according to
-your own retention policy. Do not keep serving a "profile" for a sub Komisar
+your own retention policy. Do not keep serving a "profile" for a sub headless-auth
 reports as gone.
 
 The `users.status` lifecycle column (`active` by default) gates every sign-in
@@ -234,7 +234,7 @@ endpoint; `resolve` intentionally omits it), so an application that needs to
 honor disabled accounts should either page `GET /v1/users?status=active` and
 diff against its session subjects, or treat any non-`active`/`404` re-check
 result as an eviction signal. The practical rule is the same in both cases:
-**Komisar state changes bound future authentication; your re-check/audit
+**headless-auth state changes bound future authentication; your re-check/audit
 pipeline bounds existing sessions.**
 
 ## Putting it together
@@ -257,7 +257,7 @@ A defensible default for a new integration:
 
 The checklist above is policy; this section is the concrete machinery. Every
 relying-party backend implements the same four phases around its own session
-store — creation, expiration, logout, and revocation. Komisar is contacted
+store — creation, expiration, logout, and revocation. headless-auth is contacted
 only twice: at exchange time (`POST /v1/token`) and by the server-to-server
 revocation pollers. Everything else is local.
 
@@ -266,7 +266,7 @@ sequenceDiagram
     participant UA as Browser
     participant RP as Your backend
     participant SS as Session store
-    participant K as Komisar
+    participant K as headless-auth
 
     Note over RP,SS: Phase 1 — session creation
     UA->>RP: POST /api/exchange { code, codeVerifier, nonce }
@@ -317,7 +317,7 @@ interface SessionRecord {
   sessionId: string;         // >=256-bit opaque id — the cookie value itself
   sub: string;               // pairwise subject from the verified id_token
   authTime: number;          // id_token auth_time (epoch ms) — step-up checks
-  issuedJti: string;         // id_token jti — correlates to Komisar assertions
+  issuedJti: string;         // id_token jti — correlates to headless-auth assertions
   createdAt: number;         // epoch ms
   lastSeenAt: number;        // epoch ms of last authenticated request
   expiresAt: number;         // sliding idle deadline, touched per request
@@ -446,7 +446,7 @@ async function handleExchange(req, res) {
   }
 
   // jti replay check: each assertion may mint at most one session. The set
-  // only needs to outlive the token (~10 min); Komisar records the same jti
+  // only needs to outlive the token (~10 min); headless-auth records the same jti
   // in its assertions table.
   if (typeof payload.jti !== "string" || usedJti.has(payload.jti)) {
     return sendJson(res, 409, { error: "assertion already used" });
@@ -553,7 +553,7 @@ function handleLogoutAll(req, res) {
 }
 ```
 
-**There is no Komisar logout call to make.** Komisar holds no application
+**There is no headless-auth logout call to make.** headless-auth holds no application
 session and minted only a 120-second assertion that is already dead by the
 time logout matters — there is no `/v1/logout` and nothing server-side to
 invalidate. Deleting local records *is* the logout.
@@ -617,7 +617,7 @@ async function pollAuditEvents(): Promise<void> {
 setInterval(pollAuditEvents, 60_000).unref();
 ```
 
-**(b) Periodic subject re-check.** The audit feed only carries what Komisar
+**(b) Periodic subject re-check.** The audit feed only carries what headless-auth
 recorded as an event; a slower reconciler re-resolves each live `sub` so that
 anything missed — and hard states like erasure — still bound existing
 sessions:
@@ -663,7 +663,7 @@ password" flow — revoke immediately rather than waiting for the next audit
 poll:
 
 ```typescript
-// Admin/user "remove this passkey": DELETE the credential in Komisar, then
+// Admin/user "remove this passkey": DELETE the credential in headless-auth, then
 // drop the subject's sessions in the same handler.
 async function handleLocalCredentialRevoke(sub: string, credentialId: string) {
   const res = await fetch(
@@ -683,7 +683,7 @@ async function handleLocalCredentialRevoke(sub: string, credentialId: string) {
 
 Wire the same function into `DELETE /v1/users/{sub}` proxying (erasure must
 evict everything immediately) and any local "deactivate account" path. With
-all three triggers sharing `revokeSessionsForSub`, Komisar-side state changes
+all three triggers sharing `revokeSessionsForSub`, headless-auth-side state changes
 and local policy decisions converge on one code path — which is the whole
 point of keeping the sub index.
 
@@ -691,13 +691,13 @@ point of keeping the sub index.
 
 The audit poller in phase 4 is pull-based. `EVENT_WEBHOOK_URL` +
 `EVENT_WEBHOOK_SECRET` add the complementary **push** channel: when both are
-set, Komisar POSTs a signed JSON event to the configured endpoint as session-
+set, headless-auth POSTs a signed JSON event to the configured endpoint as session-
 relevant security events occur. Setting the URL without the secret fails
 startup validation; the secret must be at least 16 characters (24 in
 production).
 
 Each delivery is a `POST` with `content-type: application/json` and an
-`X-Komisar-Signature` header. The body is a single event object:
+`X-Headless-Auth-Signature` header. The body is a single event object:
 
 ```json
 {
@@ -710,7 +710,7 @@ Each delivery is a `POST` with `content-type: application/json` and an
 }
 ```
 
-The `X-Komisar-Signature` header has the form `t=<unix_seconds>,v1=<hex>`
+The `X-Headless-Auth-Signature` header has the form `t=<unix_seconds>,v1=<hex>`
 where `v1` is the HMAC-SHA256 (hex) of the string `"<t>.<raw_request_body>"`
 keyed with `EVENT_WEBHOOK_SECRET`. Receivers must recompute the MAC over the
 **raw** body — do not re-serialize a parsed JSON object, since key order and
@@ -720,7 +720,7 @@ freshness window on `t` (e.g. ±5 minutes) to bound replays:
 ```typescript
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-function verifyKomisarSignature(
+function verifyHeadlessAuthSignature(
   header: string | undefined,
   rawBody: string,
   secret: string,
@@ -750,18 +750,18 @@ Delivery properties to design around:
 - **At-most-once, fire-and-forget.** Each event is delivered at most once,
   asynchronously off the request path, with a 5-second timeout and no
   redirects (`redirect: "error"`). There are no retries in this foundation —
-  a failed delivery is logged on the Komisar side and lost. Keep the audit
+  a failed delivery is logged on the headless-auth side and lost. Keep the audit
   poller as the durable channel and treat webhook events as latency wins, or
   reconcile gaps by falling back to `GET /v1/audit`.
 - **Dedupe by `id`.** Combine webhook events with audit-poll events in the
   same eviction path; both feeds describe the same underlying occurrences.
 - **Never log the secret.** `EVENT_WEBHOOK_SECRET` is a shared symmetric
   credential — rotate it like `OPERATOR_TOKEN`, and keep it out of receiver
-  logs just as Komisar keeps it out of its own.
+  logs just as headless-auth keeps it out of its own.
 
 ## Data retention and the janitor
 
-Komisar self-cleans with `pruneExpired` — a sweep that runs at boot and on a
+headless-auth self-cleans with `pruneExpired` — a sweep that runs at boot and on a
 60-second timer. On PostgreSQL deployments the sweep takes a `pg_try_advisory_lock`
 so only one pod prunes per pass, and it additionally reaps expired
 `ratelimit_counters` rows. Retentions:

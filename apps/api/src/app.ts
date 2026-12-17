@@ -6,13 +6,13 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { Env } from "@komisar/config";
-import { InvalidCursorError, InvalidQueryError, type Db } from "@komisar/db";
+import type { Env } from "@headless-auth/config";
+import { InvalidCursorError, InvalidQueryError, type Db } from "@headless-auth/db";
 import {
   createMemoryRateLimiter,
   createPostgresRateLimiter,
   type RateLimiter,
-} from "@komisar/ratelimit";
+} from "@headless-auth/ratelimit";
 import { healthRoutes } from "./routes/health.js";
 import { accountRoutes } from "./routes/account.js";
 import { inlineRoutes } from "./routes/inline.js";
@@ -37,7 +37,7 @@ export interface AppDeps {
   isDraining?: () => boolean;
 }
 
-const LLMS_TXT = `# Komisar — open-source single-tenant API-first authentication service
+const LLMS_TXT = `# headless-auth — open-source single-tenant API-first authentication service
 > Out-of-the-box passkey authentication with optional username/email/password and passwordless verified-email OTP login, combined accounts, RBAC roles/groups, operator inventory/audit/stats, and an OIDC-shaped token/JWKS surface. SQLite is the zero-config single-node default; PostgreSQL enables horizontally scaled multi-pod deployments with shared state, coordinated JWKS bootstrap/janitor work, and shared rate limiting. Browser ceremonies run inline on the relying-party origin; the backend exchanges a one-time authorization code for a short-lived ES256 id_token verified against public JWKS.
 
 ## Deployment modes
@@ -57,11 +57,11 @@ const LLMS_TXT = `# Komisar — open-source single-tenant API-first authenticati
 ## Frontend integration (inline-first)
 \`\`\`html
 <script type="module" src="http://localhost:3000/v1/elements.js"></script>
-<komisar-login
+<headless-auth-login
   api-url="http://localhost:3000"
   client-id="default"
   redirect-uri="http://localhost:4000/callback">
-</komisar-login>
+</headless-auth-login>
 \`\`\`
 
 Inline mode is intrinsic. There is no hosted /authorize redirect page and no
@@ -69,7 +69,7 @@ broker cookie ceremony. With RP_ID_MODE=origin (the default), the WebAuthn promp
 runs on the relying-party origin (\`rpId = redirect_uri hostname\`). With
 RP_ID_MODE=configured, RP_ID is validated as the exact host or a parent domain
 of that host while ALLOWED_ORIGINS remains an exact-origin allowlist. Intercept
-the cancelable \`komisar-success\`
+the cancelable \`headless-auth-success\`
 event to receive \`{ code, codeVerifier, state, nonce, recoveryCodes }\` in-page,
 or allow the default navigation to \`redirect_uri?code=…&state=…\`.
 
@@ -99,8 +99,8 @@ rows; auth_requests.user_id and registration_invites.consumed_by_user_id
 become NULL, a user.erased audit event is committed in the same transaction,
 and prior audit_events rows are intentionally retained (purged after 90 days
 by the janitor). EVENT_WEBHOOK_URL+SECRET enable signed security-event
-webhooks (X-Komisar-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>");
-KOMISAR_OTEL=enabled exports metrics over OTLP/HTTP.
+webhooks (X-Headless-Auth-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>");
+HEADLESS_AUTH_OTEL=enabled exports metrics over OTLP/HTTP.
 RBAC management uses /v1/roles, /v1/groups, and /v1/users/:sub/roles|groups.
 Groups inherit roles through /v1/groups/:name/roles/:role; user effective roles
 are the deduplicated union of direct and inherited roles. GET /v1/users/resolve
@@ -110,7 +110,7 @@ safe metadata. Management inventory uses keyset pagination on GET /v1/users,
 nextCursor with unchanged filters; sort fields are allowlisted and invalid
 cursors/query parameters return 400. GET /v1/users returns pairwise safe
 descriptors with hasPassword/passkeyCount but never password hashes; GET
-/v1/stats returns JSON table counts. The komisarctl CLI in apps/cli drives the
+/v1/stats returns JSON table counts. The headlessauthctl CLI in apps/cli drives the
 same HTTP surface (users get/list/resolve/credentials/revoke-credential/
 set-password/verify-email/erase, roles/groups/invites/audit listing, invite
 mint/revoke, account self-service via id_token, and metrics).
@@ -122,7 +122,7 @@ invite mode operators mint single-use pki_… tokens with POST /v1/invites
 expires_in_seconds and label; raw token returned once), inspects metadata with
 GET /v1/invites, and revokes unused tokens with DELETE /v1/invites/:inviteId.
 Browser registration passes invite_token (or inviteToken in the headless SDK);
-the <komisar-login invite-token="pki_…"> attribute is also supported. The
+the <headless-auth-login invite-token="pki_…"> attribute is also supported. The
 service stores SHA-256 token hashes and consumes invites atomically inside the
 registration verify transaction as the credential is enrolled. closed mode returns 403
 registration_closed; missing/invalid invites return invite_required/invalid_invite.
@@ -137,8 +137,8 @@ EMAIL_AUTH_ENABLED=true exposes POST /v1/inline/email/verify/start and confirm p
 POST /v1/inline/email/login/start and confirm. Unverified email never signs in or
 links identities; passwordless email login dispatches a one-time eml_… code only
 for active users with verified email while the start endpoint returns generic 202
-responses. Password-issued id_tokens use acr urn:komisar:acr:password and amr
-["pwd"], email-OTP id_tokens use acr urn:komisar:acr:email and amr ["otp"];
+responses. Password-issued id_tokens use acr urn:headless-auth:acr:password and amr
+["pwd"], email-OTP id_tokens use acr urn:headless-auth:acr:email and amr ["otp"];
 username-bearing users also emit preferred_username. Passkey users can set a
 password at /password/set with a recent bearer id_token or RP credentials+sub.
 Password users can add a passkey by sending that bearer id_token to
@@ -154,7 +154,7 @@ const res = await fetch("http://localhost:3000/v1/token", {
     grant_type: "authorization_code",
     code,
     client_id: "default",
-    client_secret: process.env.KOMISAR_CLIENT_SECRET,
+    client_secret: process.env.HEADLESS_AUTH_CLIENT_SECRET,
     redirect_uri: "http://localhost:4000/callback",
     code_verifier: pending.codeVerifier,
   }),
@@ -247,7 +247,7 @@ function registerErrorHandlers(app: Hono<{ Variables: { requestId: string } }>) 
       JSON.stringify({
         ts: new Date().toISOString(),
         level: "error",
-        service: "komisar-api",
+        service: "headless-auth-api",
         requestId: reqId,
         method: c.req.method,
         path: c.req.path,
@@ -291,7 +291,7 @@ function structuredLogger(env: Env) {
         JSON.stringify({
           ts: new Date().toISOString(),
           level,
-          service: "komisar-api",
+          service: "headless-auth-api",
           requestId: c.get("requestId"),
           method: c.req.method,
           path: c.req.path,
@@ -391,8 +391,8 @@ export function buildApp(
   const loadElementsBundle = async () => {
     if (elementsCache) return elementsCache;
     const candidates = [
-      process.env.KOMISAR_ELEMENTS_PATH,
-      fileURLToPath(new URL("../../../sdks/web/dist/komisar.mjs", import.meta.url)),
+      process.env.HEADLESS_AUTH_ELEMENTS_PATH,
+      fileURLToPath(new URL("../../../sdks/web/dist/headless-auth.mjs", import.meta.url)),
       "/app/elements.js",
     ].filter((candidate): candidate is string => Boolean(candidate));
     for (const candidate of candidates) {
@@ -428,7 +428,7 @@ export function buildApp(
   const loadOpenapiSpec = async (): Promise<Buffer | null> => {
     if (openapiCache) return openapiCache;
     const candidates = [
-      process.env.KOMISAR_OPENAPI_PATH,
+      process.env.HEADLESS_AUTH_OPENAPI_PATH,
       fileURLToPath(new URL("../../../openapi/openapi.yaml", import.meta.url)),
       "/app/openapi/openapi.yaml",
     ].filter((candidate): candidate is string => Boolean(candidate));
@@ -460,7 +460,7 @@ export function buildApp(
 
   app.get("/", (c) =>
     c.json({
-      service: "komisar",
+      service: "headless-auth",
       mode: "single-tenant-authentication-service",
       apiVersion: "v1",
       rpId: deps.env.RP_ID,

@@ -1,25 +1,25 @@
 {
-  "name": "@komisar/cli",
+  "name": "@headless-auth/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "komisarctl operator TUI and CLI",
+  "description": "headlessauthctl operator TUI and CLI",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EpicQuest-Studios/komisar.git",
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
     "directory": "apps/cli"
   },
   "bin": {
-    "komisarctl": "./dist/komisarctl"
+    "headlessauthctl": "./dist/headlessauthctl"
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "dev": "go run ./cmd/komisarctl",
-    "build": "go build -o dist/komisarctl ./cmd/komisarctl",
-    "start": "./dist/komisarctl",
+    "dev": "go run ./cmd/headlessauthctl",
+    "build": "go build -o dist/headlessauthctl ./cmd/headlessauthctl",
+    "start": "./dist/headlessauthctl",
     "typecheck": "go vet ./...",
     "test": "go test -race ./..."
   }

@@ -100,12 +100,12 @@ export const envSchema = z
       .max(63)
       .regex(/^[a-z_][a-z0-9_]*$/, "DB_SCHEMA must be a lowercase PostgreSQL identifier")
       .default("public"),
-    DATABASE_URL: z.string().min(1).default("./data/komisar.db"),
+    DATABASE_URL: z.string().min(1).default("./data/headless-auth.db"),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
 
     RP_ID: z.string().min(1).default("localhost"),
     RP_ID_MODE: z.enum(["origin", "configured"]).default("origin"),
-    RP_NAME: z.string().min(1).default("Komisar"),
+    RP_NAME: z.string().min(1).default("headless-auth"),
     API_ORIGIN: z.url().default("http://localhost:3000"),
     ALLOWED_ORIGINS: z.string().min(1).default(DEFAULT_ALLOWED_ORIGINS),
     REGISTRATION_MODE: z.enum(["open", "invite", "closed"]).default("open"),
@@ -133,7 +133,7 @@ export const envSchema = z
     EVENT_WEBHOOK_SECRET: z.string().min(16).optional(),
 
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
-    KOMISAR_OTEL: z
+    HEADLESS_AUTH_OTEL: z
       .preprocess(
         (value) => (typeof value === "string" ? value.trim().toLowerCase() : value),
         z.enum(["disabled", "enabled"]),

@@ -7,8 +7,8 @@ import {
   listCredentialsForUser,
   listUsers,
   updateUserEmail,
-} from "@komisar/db";
-import { envSchema } from "@komisar/config";
+} from "@headless-auth/db";
+import { envSchema } from "@headless-auth/config";
 import { buildApp } from "../src/app.js";
 import { createTestHarness, jsonRequest, operatorAuth, pkcePair, type TestHarness } from "./helpers.js";
 
@@ -286,7 +286,7 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     const login = await signInPasskey(h, registration.credentialId);
     const claims = await exchangeAndVerify(h, login.code, login.verifier);
     expect(claims.sub).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(claims.acr).toBe("urn:komisar:acr:passkey");
+    expect(claims.acr).toBe("urn:headless-auth:acr:passkey");
     expect(claims.nonce).toBe(login.nonce);
     expect(claims.email).toBeUndefined();
     expect(claims.email_verified).toBeUndefined();

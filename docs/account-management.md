@@ -1,7 +1,7 @@
 # Account & credential management
 
 How end users and the relying party (RP) manage sign-in methods on an existing
-Komisar account: enrolling additional passkeys, setting or resetting passwords,
+headless-auth account: enrolling additional passkeys, setting or resetting passwords,
 verifying an email address, passwordless email sign-in, recovering an account,
 revoking passkeys, and erasing an account.
 
@@ -107,7 +107,7 @@ with the `navigator.credentials.create()` attestation JSON and the rotated
 `bindToken`. On success (`200`):
 
 ```json
-{ "ok": true, "stage": "complete", "acr": "urn:komisar:acr:passkey", "code": "…", "state": "…", "redirect": "…" }
+{ "ok": true, "stage": "complete", "acr": "urn:headless-auth:acr:passkey", "code": "…", "state": "…", "redirect": "…" }
 ```
 
 The minted `code` doubles as a fresh sign-in on the same pairwise `sub` —
@@ -285,11 +285,11 @@ the user. Consumes the challenge atomically and mints the usual authorization
 code:
 
 ```json
-{ "ok": true, "acr": "urn:komisar:acr:email", "code": "…", "state": "…", "redirect": "…", "redirect_uri": "…" }
+{ "ok": true, "acr": "urn:headless-auth:acr:email", "code": "…", "state": "…", "redirect": "…", "redirect_uri": "…" }
 ```
 
 Exchange the `code` at `/v1/token` with the matching `code_verifier` and
-`redirect_uri`. The resulting id_token carries `acr=urn:komisar:acr:email` and
+`redirect_uri`. The resulting id_token carries `acr=urn:headless-auth:acr:email` and
 `amr=["otp"]` on the account's unchanged pairwise `sub`.
 
 ## 4. Account recovery with recovery codes
@@ -326,7 +326,7 @@ response }` with the new attestation. One transaction then:
 5. mints the one-time authorization `code`.
 
 ```json
-{ "ok": true, "acr": "urn:komisar:acr:passkey", "code": "…", "state": "…",
+{ "ok": true, "acr": "urn:headless-auth:acr:passkey", "code": "…", "state": "…",
   "redirect": "…", "recoveryCodes": ["pkr-…", "… (10 total)"] }
 ```
 
@@ -456,7 +456,7 @@ const { recoveryCodes } = await rotateRecoveryCodes({ apiUrl: API, idToken });
 await deleteAccount({ apiUrl: API, idToken }); // irreversible
 ```
 
-All four methods take `{ apiUrl, idToken }` and throw `KomisarError` carrying
+All four methods take `{ apiUrl, idToken }` and throw `HeadlessAuthError` carrying
 the server's error `code` (`unauthorized`, `reauth_required`,
 `last_credential`, `not_found`).
 
@@ -632,7 +632,7 @@ Operator visibility via `GET /v1/audit` (`action` filter):
 ## Related documents
 
 - [docs/architecture-and-sessions.md](architecture-and-sessions.md) — the
-  Komisar ↔ application ownership boundary: credential changes bound future
+  headless-auth ↔ application ownership boundary: credential changes bound future
   authentication, but invalidating sessions your backend already issued is
   your responsibility (step-up, re-check, and audit-polling patterns).
 - [examples/backends/README.md](../examples/backends/README.md) — reference

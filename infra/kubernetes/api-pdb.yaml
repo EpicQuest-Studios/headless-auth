@@ -1,16 +1,16 @@
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: komisar-api
-  namespace: komisar
+  name: headless-auth-api
+  namespace: headless-auth
   labels:
-    app.kubernetes.io/name: komisar-api
-    app.kubernetes.io/instance: komisar
+    app.kubernetes.io/name: headless-auth-api
+    app.kubernetes.io/instance: headless-auth
     app.kubernetes.io/component: api
-    app.kubernetes.io/part-of: komisar
+    app.kubernetes.io/part-of: headless-auth
 spec:
   minAvailable: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: komisar-api
-      app.kubernetes.io/instance: komisar
+      app.kubernetes.io/name: headless-auth-api
+      app.kubernetes.io/instance: headless-auth

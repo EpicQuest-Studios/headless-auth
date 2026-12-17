@@ -1,13 +1,13 @@
 {
-  "name": "@komisar/ratelimit",
+  "name": "@headless-auth/ratelimit",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Komisar fixed-window rate limiting",
+  "description": "headless-auth fixed-window rate limiting",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EpicQuest-Studios/komisar.git",
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
     "directory": "packages/ratelimit"
   },
   "exports": {

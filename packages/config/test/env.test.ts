@@ -266,7 +266,7 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
   it("requires EVENT_WEBHOOK_SECRET when EVENT_WEBHOOK_URL is set", () => {
     const missingSecret = envSchema.safeParse({
       ...base,
-      EVENT_WEBHOOK_URL: "https://ops.example.com/hooks/komisar",
+      EVENT_WEBHOOK_URL: "https://ops.example.com/hooks/headless-auth",
     });
     expect(missingSecret.success).toBe(false);
     if (!missingSecret.success) {
@@ -282,10 +282,10 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     ).toBe("sixteen-chars-here");
     const paired = envSchema.parse({
       ...base,
-      EVENT_WEBHOOK_URL: "https://ops.example.com/hooks/komisar",
+      EVENT_WEBHOOK_URL: "https://ops.example.com/hooks/headless-auth",
       EVENT_WEBHOOK_SECRET: "sixteen-chars-here",
     });
-    expect(paired.EVENT_WEBHOOK_URL).toBe("https://ops.example.com/hooks/komisar");
+    expect(paired.EVENT_WEBHOOK_URL).toBe("https://ops.example.com/hooks/headless-auth");
     expect(paired.EVENT_WEBHOOK_SECRET).toBe("sixteen-chars-here");
     // Below the 16-character schema floor or a non-URL endpoint is rejected.
     expect(envSchema.safeParse({ ...base, EVENT_WEBHOOK_SECRET: "short" }).success).toBe(false);
@@ -318,7 +318,7 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     expect(
       envSchema.safeParse({
         ...prod,
-        EVENT_WEBHOOK_URL: "https://ops.example.com/hooks/komisar",
+        EVENT_WEBHOOK_URL: "https://ops.example.com/hooks/headless-auth",
         EVENT_WEBHOOK_SECRET: "production-webhook-secret!",
       }).success,
     ).toBe(true);
@@ -329,7 +329,7 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
   });
 
   it("validates DB_SCHEMA as a lowercase PostgreSQL identifier", () => {
-    expect(envSchema.parse({ ...base, DB_SCHEMA: "komisar" }).DB_SCHEMA).toBe("komisar");
+    expect(envSchema.parse({ ...base, DB_SCHEMA: "headless_auth" }).DB_SCHEMA).toBe("headless_auth");
     expect(envSchema.parse({ ...base, DB_SCHEMA: "app_schema_2" }).DB_SCHEMA).toBe("app_schema_2");
     expect(envSchema.safeParse({ ...base, DB_SCHEMA: "Public" }).success).toBe(false);
     expect(envSchema.safeParse({ ...base, DB_SCHEMA: "2bad" }).success).toBe(false);

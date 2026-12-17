@@ -31,22 +31,22 @@ import net.minidev.json.JSONValue;
 import net.minidev.json.parser.ParseException;
 
 /**
- * Komisar relying-party backend example: exchange the browser's one-time
+ * headless-auth relying-party backend example: exchange the browser's one-time
  * authorization code at POST /v1/token, verify the ES256 id_token against the
  * service JWKS (nimbus-jose-jwt), then establish an application-local session.
  *
  * <p>Run: {@code mvn compile exec:java}
  */
-public final class KomisarTokenVerifier {
+public final class HeadlessAuthTokenVerifier {
 
-  private static final String API_URL = envOr("KOMISAR_API_URL", "http://localhost:3000");
-  private static final String CLIENT_ID = envOr("KOMISAR_CLIENT_ID", "default");
+  private static final String API_URL = envOr("HEADLESS_AUTH_API_URL", "http://localhost:3000");
+  private static final String CLIENT_ID = envOr("HEADLESS_AUTH_CLIENT_ID", "default");
   private static final String CLIENT_SECRET =
-      envOr("KOMISAR_CLIENT_SECRET", "dev-client-secret-change-me");
+      envOr("HEADLESS_AUTH_CLIENT_SECRET", "dev-client-secret-change-me");
   private static final String REDIRECT_URI =
-      envOr("KOMISAR_REDIRECT_URI", "http://localhost:4000/callback");
+      envOr("HEADLESS_AUTH_REDIRECT_URI", "http://localhost:4000/callback");
   private static final int PORT = Integer.parseInt(envOr("PORT", "4000"));
-  private static final String SESSION_COOKIE = "komisar_session";
+  private static final String SESSION_COOKIE = "headless_auth_session";
 
   private static final HttpClient HTTP =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -240,6 +240,6 @@ public final class KomisarTokenVerifier {
 
     server.start();
     System.out.printf(
-        "komisar java example on http://localhost:%d (api=%s)%n", PORT, API_URL);
+        "headless-auth java example on http://localhost:%d (api=%s)%n", PORT, API_URL);
   }
 }

@@ -1,4 +1,4 @@
-"""Komisar relying-party backend example.
+"""headless-auth relying-party backend example.
 
 Exchange the browser's one-time authorization code at POST /v1/token, verify
 the ES256 id_token against the service JWKS (PyJWT PyJWKClient), then establish
@@ -17,12 +17,12 @@ import httpx
 import jwt
 from jwt import PyJWKClient
 
-API_URL = os.environ.get("KOMISAR_API_URL", "http://localhost:3000")
-CLIENT_ID = os.environ.get("KOMISAR_CLIENT_ID", "default")
-CLIENT_SECRET = os.environ.get("KOMISAR_CLIENT_SECRET", "dev-client-secret-change-me")
-REDIRECT_URI = os.environ.get("KOMISAR_REDIRECT_URI", "http://localhost:4000/callback")
+API_URL = os.environ.get("HEADLESS_AUTH_API_URL", "http://localhost:3000")
+CLIENT_ID = os.environ.get("HEADLESS_AUTH_CLIENT_ID", "default")
+CLIENT_SECRET = os.environ.get("HEADLESS_AUTH_CLIENT_SECRET", "dev-client-secret-change-me")
+REDIRECT_URI = os.environ.get("HEADLESS_AUTH_REDIRECT_URI", "http://localhost:4000/callback")
 PORT = int(os.environ.get("PORT", "4000"))
-SESSION_COOKIE = "komisar_session"
+SESSION_COOKIE = "headless_auth_session"
 
 # Caches the JWK set for ~5 minutes; refetches on unknown kid.
 jwks = PyJWKClient(f"{API_URL}/.well-known/jwks.json")
@@ -33,7 +33,7 @@ _sessions: dict[str, dict] = {}
 _sessions_lock = threading.Lock()
 
 
-class KomisarExchangeError(Exception):
+class HeadlessAuthExchangeError(Exception):
     """Raised when POST /v1/token rejects the code exchange."""
 
 
@@ -54,10 +54,10 @@ def exchange_code(code: str, code_verifier: str) -> str:
     try:
         body = resp.json()
     except json.JSONDecodeError as exc:
-        raise KomisarExchangeError(f"token exchange failed ({resp.status_code})") from exc
+        raise HeadlessAuthExchangeError(f"token exchange failed ({resp.status_code})") from exc
     if resp.status_code != 200 or not body.get("id_token"):
         message = (body.get("error") or {}).get("message") or f"token exchange failed ({resp.status_code})"
-        raise KomisarExchangeError(message)
+        raise HeadlessAuthExchangeError(message)
     return body["id_token"]
 
 
@@ -85,7 +85,7 @@ def _session_id(handler: BaseHTTPRequestHandler) -> str | None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "komisar-python-example/0.1"
+    server_version = "headless-auth-python-example/0.1"
 
     def _json(self, status: int, payload: dict, extra_headers: dict | None = None) -> None:
         body = json.dumps(payload).encode()
@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("code, codeVerifier, and nonce are required")
                 id_token = exchange_code(code, verifier)
                 claims = verify_id_token(id_token, nonce)
-            except (ValueError, KomisarExchangeError, jwt.PyJWTError, httpx.HTTPError) as exc:
+            except (ValueError, HeadlessAuthExchangeError, jwt.PyJWTError, httpx.HTTPError) as exc:
                 self._json(400, {"error": str(exc)})
                 return
 
@@ -155,5 +155,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"komisar python example on http://localhost:{PORT} (api={API_URL})")
+    print(f"headless-auth python example on http://localhost:{PORT} (api={API_URL})")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

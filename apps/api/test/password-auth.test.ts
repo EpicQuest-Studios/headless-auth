@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet, type JWTPayload } from "jose";
 import { randomBytes } from "node:crypto";
-import { envSchema, type Env } from "@komisar/config";
+import { envSchema, type Env } from "@headless-auth/config";
 import {
   createDb,
   getUserByEmail,
   getUserByUsername,
   type Db,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
 import { ensureSigningKey } from "../src/lib/jwks.js";
 import type { EmailMessage, EmailProvider } from "../src/lib/email.js";
@@ -230,7 +230,7 @@ describe("username, email, and password authentication foundations", () => {
     expect(discovery.inline_password_register_endpoint).toBeUndefined();
     expect(discovery.inline_email_verify_endpoint).toBeUndefined();
     expect(discovery.inline_email_login_endpoint).toBeUndefined();
-    expect(discovery.acr_values_supported).toEqual(["urn:komisar:acr:passkey"]);
+    expect(discovery.acr_values_supported).toEqual(["urn:headless-auth:acr:passkey"]);
   });
 
   it("registers and logs in by username with password acr, pwd amr, and preferred_username", async () => {
@@ -243,7 +243,7 @@ describe("username, email, and password authentication foundations", () => {
       code: registration.body.code as string,
       verifier: registration.verifier,
     });
-    expect(registered.claims.acr).toBe("urn:komisar:acr:password");
+    expect(registered.claims.acr).toBe("urn:headless-auth:acr:password");
     expect(registered.claims.amr).toEqual(["pwd"]);
     expect(registered.claims.preferred_username).toBe("alice_01");
 
@@ -254,7 +254,7 @@ describe("username, email, and password authentication foundations", () => {
       verifier: login.verifier,
     });
     expect(loggedIn.claims.sub).toBe(registered.claims.sub);
-    expect(loggedIn.claims.acr).toBe("urn:komisar:acr:password");
+    expect(loggedIn.claims.acr).toBe("urn:headless-auth:acr:password");
     const userRow = await getUserByUsername(h.db, "alice_01");
     expect(userRow?.username).toBe("alice_01");
     expect(userRow?.pairwise_sub).toBe(registered.claims.sub);
@@ -436,8 +436,8 @@ describe("username, email, and password authentication foundations", () => {
     expect(login.res.status).toBe(200);
     const passwordToken = await exchangeAndVerify(h, { code: login.body.code as string, verifier: login.verifier });
     expect(passwordToken.claims.sub).toBe(passkeyToken.claims.sub);
-    expect(passwordToken.claims.acr).toBe("urn:komisar:acr:password");
-    expect(passkeyToken.claims.acr).toBe("urn:komisar:acr:passkey");
+    expect(passwordToken.claims.acr).toBe("urn:headless-auth:acr:password");
+    expect(passkeyToken.claims.acr).toBe("urn:headless-auth:acr:passkey");
     expect(passwordToken.claims.amr).toEqual(["pwd"]);
     expect(passwordToken.claims.preferred_username).toBe("combined-passkey");
 
@@ -482,7 +482,7 @@ describe("username, email, and password authentication foundations", () => {
     const passkeyLogin = await signInPasskey(h, credentialId);
     const passkeyToken = await exchangeAndVerify(h, { code: passkeyLogin.code, verifier: passkeyLogin.verifier });
     expect(passkeyToken.claims.sub).toBe(passwordToken.claims.sub);
-    expect(passkeyToken.claims.acr).toBe("urn:komisar:acr:passkey");
+    expect(passkeyToken.claims.acr).toBe("urn:headless-auth:acr:passkey");
     expect(passkeyToken.claims.preferred_username).toBe("password-first");
 
     const passwordLoginAgain = await passwordLogin(h, { identifier: "password-first" });
@@ -528,9 +528,9 @@ describe("username, email, and password authentication foundations", () => {
     expect(discovery.inline_email_verify_endpoint).toBe("http://localhost:3000/v1/inline/email/verify/start");
     expect(discovery.inline_email_login_endpoint).toBe("http://localhost:3000/v1/inline/email/login/start");
     expect(discovery.acr_values_supported).toEqual([
-      "urn:komisar:acr:passkey",
-      "urn:komisar:acr:password",
-      "urn:komisar:acr:email",
+      "urn:headless-auth:acr:passkey",
+      "urn:headless-auth:acr:password",
+      "urn:headless-auth:acr:email",
     ]);
     expect(discovery.claims_supported).toEqual(expect.arrayContaining(["preferred_username"]));
   });

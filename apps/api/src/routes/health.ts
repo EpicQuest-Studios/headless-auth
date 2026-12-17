@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { ping } from "@komisar/db";
+import { ping } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 
 const BUILD_VERSION = process.env.BUILD_VERSION ?? "0.1.0";
@@ -10,7 +10,7 @@ export function healthRoutes(deps: AppDeps) {
   app.get("/healthz", (c) =>
     c.json({
       status: "ok",
-      service: "komisar-api",
+      service: "headless-auth-api",
       version: BUILD_VERSION,
       now: new Date().toISOString(),
     }),
@@ -21,7 +21,7 @@ export function healthRoutes(deps: AppDeps) {
       return c.json(
         {
           status: "draining",
-          service: "komisar-api",
+          service: "headless-auth-api",
           version: BUILD_VERSION,
           db: "draining",
           now: new Date().toISOString(),
@@ -33,7 +33,7 @@ export function healthRoutes(deps: AppDeps) {
     return c.json(
       {
         status: db === "up" ? "ok" : "degraded",
-        service: "komisar-api",
+        service: "headless-auth-api",
         version: BUILD_VERSION,
         db,
         now: new Date().toISOString(),

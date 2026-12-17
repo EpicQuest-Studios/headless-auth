@@ -1,4 +1,4 @@
-// Package cli implements komisarctl's scriptable command-line interface and
+// Package cli implements headlessauthctl's scriptable command-line interface and
 // launches the interactive terminal UI when appropriate.
 package cli
 
@@ -15,73 +15,73 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/client"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/config"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/ui"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/config"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/ui"
 )
 
 const version = "0.1.0"
 
-const usage = `komisarctl — operate and inspect a Komisar deployment
+const usage = `headlessauthctl — operate and inspect a headless-auth deployment
 
 Usage:
-  komisarctl                         open the interactive TUI when attached to a TTY
-  komisarctl tui                     open the interactive TUI
+  headlessauthctl                         open the interactive TUI when attached to a TTY
+  headlessauthctl tui                     open the interactive TUI
 
 System and discovery:
-  komisarctl status
-  komisarctl stats
-  komisarctl discovery
-  komisarctl jwks
-  komisarctl metrics
+  headlessauthctl status
+  headlessauthctl stats
+  headlessauthctl discovery
+  headlessauthctl jwks
+  headlessauthctl metrics
 
 Users:
-  komisarctl users list [--limit n] [--cursor cursor] [--sort created_at|username|email] [--order asc|desc] [--status status] [--q query]
-  komisarctl users resolve <user>
-  komisarctl users get <sub>
-  komisarctl users credentials <user>
-  komisarctl users revoke-credential <user> <credentialId>
-  komisarctl users set-password <user> --password <password> [--username <username>]
-  komisarctl users verify-email --sub <sub> [--email <email>]
-  komisarctl users erase <user>
+  headlessauthctl users list [--limit n] [--cursor cursor] [--sort created_at|username|email] [--order asc|desc] [--status status] [--q query]
+  headlessauthctl users resolve <user>
+  headlessauthctl users get <sub>
+  headlessauthctl users credentials <user>
+  headlessauthctl users revoke-credential <user> <credentialId>
+  headlessauthctl users set-password <user> --password <password> [--username <username>]
+  headlessauthctl users verify-email --sub <sub> [--email <email>]
+  headlessauthctl users erase <user>
 
 Account (end-user self-service, authenticated by the user's id_token):
-  komisarctl account credentials --id-token <token>
-  komisarctl account revoke <credentialId> --id-token <token>
-  komisarctl account rotate-recovery-codes --id-token <token>
-  komisarctl account delete --id-token <token>
+  headlessauthctl account credentials --id-token <token>
+  headlessauthctl account revoke <credentialId> --id-token <token>
+  headlessauthctl account rotate-recovery-codes --id-token <token>
+  headlessauthctl account delete --id-token <token>
 
 Roles:
-  komisarctl roles list [--limit n] [--cursor cursor] [--sort name|created_at] [--order asc|desc] [--q query]
-  komisarctl roles create <role> [--description text]
-  komisarctl roles delete <role>
-  komisarctl roles assign <role> <user>
-  komisarctl roles revoke <role> <user>
-  komisarctl roles user <user>
+  headlessauthctl roles list [--limit n] [--cursor cursor] [--sort name|created_at] [--order asc|desc] [--q query]
+  headlessauthctl roles create <role> [--description text]
+  headlessauthctl roles delete <role>
+  headlessauthctl roles assign <role> <user>
+  headlessauthctl roles revoke <role> <user>
+  headlessauthctl roles user <user>
 
 Groups:
-  komisarctl groups list [--limit n] [--cursor cursor] [--sort name|created_at] [--order asc|desc] [--q query]
-  komisarctl groups create <group> [--description text]
-  komisarctl groups delete <group>
-  komisarctl groups roles <group>
-  komisarctl groups add-role <group> <role>
-  komisarctl groups remove-role <group> <role>
-  komisarctl groups add-user <group> <user>
-  komisarctl groups remove-user <group> <user>
-  komisarctl groups user <user>
+  headlessauthctl groups list [--limit n] [--cursor cursor] [--sort name|created_at] [--order asc|desc] [--q query]
+  headlessauthctl groups create <group> [--description text]
+  headlessauthctl groups delete <group>
+  headlessauthctl groups roles <group>
+  headlessauthctl groups add-role <group> <role>
+  headlessauthctl groups remove-role <group> <role>
+  headlessauthctl groups add-user <group> <user>
+  headlessauthctl groups remove-user <group> <user>
+  headlessauthctl groups user <user>
 
 Invites and audit:
-  komisarctl invites list [--limit n] [--cursor cursor] [--sort created_at|expires_at] [--order asc|desc] [--status active|expired|consumed]
-  komisarctl invites create [--label text] [--expires-in seconds]
-  komisarctl invites revoke <inviteId>
-  komisarctl audit list [--limit n] [--cursor cursor] [--action action] [--actor actor] [--target target] [--from epoch-ms] [--to epoch-ms] [--order asc|desc]
+  headlessauthctl invites list [--limit n] [--cursor cursor] [--sort created_at|expires_at] [--order asc|desc] [--status active|expired|consumed]
+  headlessauthctl invites create [--label text] [--expires-in seconds]
+  headlessauthctl invites revoke <inviteId>
+  headlessauthctl audit list [--limit n] [--cursor cursor] [--action action] [--actor actor] [--target target] [--from epoch-ms] [--to epoch-ms] [--order asc|desc]
 
 Configuration:
-  komisarctl config init [--name local] [--url URL] [--client-id id] [--client-secret-env ENV] [--operator-token-env ENV]
-  komisarctl config list
-  komisarctl config use <profile>
-  komisarctl config set <key> <value>
-  komisarctl config show
+  headlessauthctl config init [--name local] [--url URL] [--client-id id] [--client-secret-env ENV] [--operator-token-env ENV]
+  headlessauthctl config list
+  headlessauthctl config use <profile>
+  headlessauthctl config set <key> <value>
+  headlessauthctl config show
 
 Global options:
   --profile name          use a named configuration profile
@@ -95,9 +95,9 @@ Global options:
   --version               print version
 
 Environment:
-  KOMISAR_URL, KOMISAR_CLIENT_ID, KOMISAR_CLIENT_SECRET, KOMISAR_OPERATOR_TOKEN
-  KOMISAR_PROFILE, KOMISAR_THEME, KOMISAR_DEFAULT_LIMIT, KOMISAR_CONFIG
-  KOMISAR_ID_TOKEN, KOMISAR_USER_PASSWORD
+  HEADLESS_AUTH_URL, HEADLESS_AUTH_CLIENT_ID, HEADLESS_AUTH_CLIENT_SECRET, HEADLESS_AUTH_OPERATOR_TOKEN
+  HEADLESS_AUTH_PROFILE, HEADLESS_AUTH_THEME, HEADLESS_AUTH_DEFAULT_LIMIT, HEADLESS_AUTH_CONFIG
+  HEADLESS_AUTH_ID_TOKEN, HEADLESS_AUTH_USER_PASSWORD
   Generic fallbacks: CLIENT_ID, CLIENT_SECRET, OPERATOR_TOKEN
 
 The operator token authorizes the management surface (/v1/users, /v1/roles,
@@ -105,7 +105,7 @@ The operator token authorizes the management surface (/v1/users, /v1/roles,
 credentials remain in use for "users set-password"
 (POST /v1/inline/password/set) and "users verify-email"
 (POST /v1/inline/email/verify/start). "account" commands authenticate with the
-end user's id_token (--id-token or KOMISAR_ID_TOKEN) instead.
+end user's id_token (--id-token or HEADLESS_AUTH_ID_TOKEN) instead.
 
 User identifiers may be a pairwise sub, username, or verified email address.
 `
@@ -249,7 +249,7 @@ func configPath(runtime *Runtime, getenv func(string) string) (string, error) {
 	if runtime != nil && runtime.ConfigPath != "" {
 		return runtime.ConfigPath, nil
 	}
-	if override := getenv("KOMISAR_CONFIG"); override != "" {
+	if override := getenv("HEADLESS_AUTH_CONFIG"); override != "" {
 		return override, nil
 	}
 	return config.DefaultPath()
@@ -406,7 +406,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 		return 0
 	}
 	if parsed.bools["version"] {
-		fmt.Fprintln(stdout(runtime), "komisarctl", version)
+		fmt.Fprintln(stdout(runtime), "headlessauthctl", version)
 		return 0
 	}
 
@@ -470,7 +470,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	// validated inside accountCommand to keep the missing-token error a usage error.
 	selfService := resource == "account"
 	if !publicResource && !needsRpClient && !selfService && resolved.OperatorToken == "" {
-		fmt.Fprintln(stderr(runtime), "error: missing operator token; configure a profile or use --operator-token / KOMISAR_OPERATOR_TOKEN")
+		fmt.Fprintln(stderr(runtime), "error: missing operator token; configure a profile or use --operator-token / HEADLESS_AUTH_OPERATOR_TOKEN")
 		return 2
 	}
 	if needsRpClient && (resolved.ClientID == "" || resolved.ClientSecret == "") {
@@ -480,7 +480,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	if parsed.values["limit"] == "" {
 		parsed.values["limit"] = strconv.Itoa(resolved.DefaultLimit)
 	}
-	secretValues := []string{resolved.ClientSecret, resolved.OperatorToken, parsed.values["id-token"], envOrDefault(runtime)("KOMISAR_ID_TOKEN")}
+	secretValues := []string{resolved.ClientSecret, resolved.OperatorToken, parsed.values["id-token"], envOrDefault(runtime)("HEADLESS_AUTH_ID_TOKEN")}
 	result, err := execute(ctx, api, parsed, envOrDefault(runtime))
 	if err != nil {
 		var usageErr *usageError

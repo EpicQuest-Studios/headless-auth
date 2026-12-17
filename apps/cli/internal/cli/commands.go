@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/client"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/config"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/config"
 )
 
 type commandResult struct {
@@ -392,10 +392,10 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		}
 		password := values["password"]
 		if password == "" {
-			password = getenv("KOMISAR_USER_PASSWORD")
+			password = getenv("HEADLESS_AUTH_USER_PASSWORD")
 		}
 		if password == "" {
-			return commandResult{}, &usageError{"missing password; use --password or KOMISAR_USER_PASSWORD"}
+			return commandResult{}, &usageError{"missing password; use --password or HEADLESS_AUTH_USER_PASSWORD"}
 		}
 		user, err := resolveUser(ctx, api, args[0])
 		if err != nil {
@@ -452,14 +452,14 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 
 // accountCommand covers the end-user self-service surface. Every action
 // authenticates with the account's id_token (--id-token flag or
-// KOMISAR_ID_TOKEN) sent as the bearer credential — never the operator token.
+// HEADLESS_AUTH_ID_TOKEN) sent as the bearer credential — never the operator token.
 func accountCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, getenv func(string) string) (commandResult, error) {
 	idToken := values["id-token"]
 	if idToken == "" {
-		idToken = getenv("KOMISAR_ID_TOKEN")
+		idToken = getenv("HEADLESS_AUTH_ID_TOKEN")
 	}
 	if idToken == "" {
-		return commandResult{}, &usageError{"missing id token; use --id-token or KOMISAR_ID_TOKEN"}
+		return commandResult{}, &usageError{"missing id token; use --id-token or HEADLESS_AUTH_ID_TOKEN"}
 	}
 	switch action {
 	case "credentials":

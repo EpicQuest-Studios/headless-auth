@@ -181,24 +181,24 @@ importers:
 
   apps/api:
     dependencies:
+      '@headless-auth/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@headless-auth/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@headless-auth/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
+      '@headless-auth/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@headless-auth/ratelimit':
+        specifier: workspace:*
+        version: link:../../packages/ratelimit
       '@hono/node-server':
         specifier: ^2.1.8
         version: 2.1.8(hono@4.13.19)
-      '@komisar/config':
-        specifier: workspace:*
-        version: link:../../packages/config
-      '@komisar/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@komisar/crypto':
-        specifier: workspace:*
-        version: link:../../packages/crypto
-      '@komisar/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@komisar/ratelimit':
-        specifier: workspace:*
-        version: link:../../packages/ratelimit
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0

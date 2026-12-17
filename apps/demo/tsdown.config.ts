@@ -5,7 +5,7 @@ export default defineConfig({
   format: ["esm"],
   clean: true,
   deps: {
-    alwaysBundle: [/^@komisar\//],
+    alwaysBundle: [/^@headless-auth\//],
     onlyBundle: false,
   },
 });

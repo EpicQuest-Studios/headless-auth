@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { getUserById, insertUser } from "@komisar/db";
+import { getUserById, insertUser } from "@headless-auth/db";
 import { pairwiseSubForUser, resolveUserBySub } from "../src/lib/user-resolution.js";
 import { createTestHarness } from "./helpers.js";
 

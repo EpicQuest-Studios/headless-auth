@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	apiclient "github.com/EpicQuest-Studios/komisar/apps/cli/internal/client"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/config"
+	apiclient "github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/config"
 )
 
 const (
@@ -267,18 +267,18 @@ func TestSystemDiscoveryJWKSStatsAndMetricsCommands(t *testing.T) {
 	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/healthz":
-			jsonResponse(t, w, 200, map[string]any{"status": "ok", "service": "komisar-api", "version": "test", "now": "now"})
+			jsonResponse(t, w, 200, map[string]any{"status": "ok", "service": "headless-auth-api", "version": "test", "now": "now"})
 		case "/readyz":
-			jsonResponse(t, w, 200, map[string]any{"status": "ok", "service": "komisar-api", "version": "test", "db": "up", "now": "now"})
+			jsonResponse(t, w, 200, map[string]any{"status": "ok", "service": "headless-auth-api", "version": "test", "db": "up", "now": "now"})
 		case "/v1/stats":
 			jsonResponse(t, w, 200, map[string]any{"counts": map[string]int{"users": 2, "credentials": 3, "auth_requests_24h": 0, "authorization_codes_active": 0, "assertions_24h": 0, "active_jwks_keys": 1, "email_verifications_pending": 0, "audit_events": 4}})
 		case "/.well-known/openid-configuration":
-			jsonResponse(t, w, 200, map[string]any{"issuer": "issuer", "token_endpoint": "token", "jwks_uri": "jwks", "registration_mode": "invite", "rp_id_mode": "origin", "acr_values_supported": []string{"urn:komisar:acr:passkey"}})
+			jsonResponse(t, w, 200, map[string]any{"issuer": "issuer", "token_endpoint": "token", "jwks_uri": "jwks", "registration_mode": "invite", "rp_id_mode": "origin", "acr_values_supported": []string{"urn:headless-auth:acr:passkey"}})
 		case "/.well-known/jwks.json":
 			jsonResponse(t, w, 200, map[string]any{"keys": []map[string]any{{"kid": "kid", "alg": "ES256", "use": "sig"}}})
 		case "/metrics":
 			w.Header().Set("content-type", "text/plain")
-			io.WriteString(w, "komisar_users 2\n")
+			io.WriteString(w, "headless_auth_users 2\n")
 		default:
 			jsonResponse(t, w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "not found"}})
 		}
@@ -301,7 +301,7 @@ func TestSystemDiscoveryJWKSStatsAndMetricsCommands(t *testing.T) {
 		t.Fatalf("metrics without operator token: code=%d stderr=%q", metricsDenied.code, metricsDenied.stderr)
 	}
 	metrics := runTestCLI(t, h, []string{"--url", h.server.URL, "--operator-token", testOperatorToken, "metrics"}, nil, configPath)
-	if metrics.code != 0 || strings.TrimSpace(metrics.stdout) != "komisar_users 2" {
+	if metrics.code != 0 || strings.TrimSpace(metrics.stdout) != "headless_auth_users 2" {
 		t.Fatalf("metrics output: code=%d stdout=%q stderr=%q", metrics.code, metrics.stdout, metrics.stderr)
 	}
 }
@@ -429,8 +429,8 @@ func TestAccountSelfServiceCommandsUseIdToken(t *testing.T) {
 	if got := h.requests[0].auth; got != "Bearer "+idToken {
 		t.Fatalf("account credentials auth = %q, want bearer id_token", got)
 	}
-	// KOMISAR_ID_TOKEN supplies the credential when --id-token is omitted.
-	envCreds := runTestCLI(t, h, append(baseArgs(h), "account", "credentials"), map[string]string{"KOMISAR_ID_TOKEN": "env-token"}, configPath)
+	// HEADLESS_AUTH_ID_TOKEN supplies the credential when --id-token is omitted.
+	envCreds := runTestCLI(t, h, append(baseArgs(h), "account", "credentials"), map[string]string{"HEADLESS_AUTH_ID_TOKEN": "env-token"}, configPath)
 	if envCreds.code != 0 {
 		t.Fatalf("account credentials via env: code=%d stderr=%q", envCreds.code, envCreds.stderr)
 	}
@@ -467,7 +467,7 @@ func TestAccountSelfServiceCommandsUseIdToken(t *testing.T) {
 	}
 
 	missing := runTestCLI(t, h, append(baseArgs(h), "account", "credentials"), nil, configPath)
-	if missing.code != 2 || !strings.Contains(missing.stderr, "KOMISAR_ID_TOKEN") {
+	if missing.code != 2 || !strings.Contains(missing.stderr, "HEADLESS_AUTH_ID_TOKEN") {
 		t.Fatalf("account without token: code=%d stderr=%q", missing.code, missing.stderr)
 	}
 	unknown := runTestCLI(t, h, append(baseArgs(h), "account", "explode", "--id-token", idToken), nil, configPath)
@@ -494,7 +494,7 @@ func TestAccountErrorOutputRedactsIdToken(t *testing.T) {
 }
 
 func TestConfigCommandsAndProfilePrecedence(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "komisarctl", "config.json")
+	configPath := filepath.Join(t.TempDir(), "headlessauthctl", "config.json")
 	rtEnv := map[string]string{}
 	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(t, w, 200, map[string]any{"roles": []map[string]any{}, "nextCursor": nil})
@@ -577,7 +577,7 @@ func TestNoArgsNonTTYPrintsHelpAndTUICommandLaunches(t *testing.T) {
 	if code := Run(context.Background(), nil, rt); code != 0 {
 		t.Fatalf("no args code=%d stderr=%q", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "komisarctl — operate") {
+	if !strings.Contains(stdout.String(), "headlessauthctl — operate") {
 		t.Fatalf("no-arg non-TTY did not print help: %q", stdout.String())
 	}
 

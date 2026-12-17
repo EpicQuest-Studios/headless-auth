@@ -15,7 +15,7 @@ import {
   MetricReader,
   PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
-import { tableCounts, type Db } from "@komisar/db";
+import { tableCounts, type Db } from "@headless-auth/db";
 
 const HTTP_DURATION_BUCKETS = [
   0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10,
@@ -50,7 +50,7 @@ export interface InitOtelMetricsOptions {
 export function isOtelMetricsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.NODE_ENV === "test") return false;
   if (env.OTEL_SDK_DISABLED?.trim().toLowerCase() === "true") return false;
-  return env.KOMISAR_OTEL?.trim().toLowerCase() === "enabled";
+  return env.HEADLESS_AUTH_OTEL?.trim().toLowerCase() === "enabled";
 }
 
 function parseExportIntervalMs(env: NodeJS.ProcessEnv): number {
@@ -108,7 +108,7 @@ function registerRuntimeAndDbGauges(
     let lastCheckedAt = 0;
     let lastDbUp = 0;
     meter
-      .createObservableGauge("komisar.db.up", {
+      .createObservableGauge("headless_auth.db.up", {
         description: "Whether the configured database is readable (1 = up, 0 = down).",
         unit: "1",
       })
@@ -129,7 +129,7 @@ function registerRuntimeAndDbGauges(
 
   if (isDraining) {
     meter
-      .createObservableGauge("komisar.draining", {
+      .createObservableGauge("headless_auth.draining", {
         description: "Whether the API process is draining for graceful shutdown.",
         unit: "1",
       })
@@ -167,11 +167,11 @@ export async function initOtelMetrics(
     });
 
   const resource = defaultResource()
-    .merge(resourceFromAttributes({ "service.name": "komisar-api" }))
+    .merge(resourceFromAttributes({ "service.name": "headless-auth-api" }))
     .merge(detectResources({ detectors: [envDetector] }));
 
   const provider = new MeterProvider({ resource, readers: [reader] });
-  const meter = provider.getMeter("komisar-api");
+  const meter = provider.getMeter("headless-auth-api");
 
   const httpServerDuration = meter.createHistogram("http.server.request.duration", {
     description: "Duration of HTTP server requests.",

@@ -1,5 +1,5 @@
 {
-  "name": "@komisar/demo",
+  "name": "@headless-auth/demo",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -23,10 +23,10 @@
     "typescript": "^7.0.2"
   },
   "license": "Apache-2.0",
-  "description": "Komisar demo relying-party application",
+  "description": "headless-auth demo relying-party application",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EpicQuest-Studios/komisar.git",
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
     "directory": "apps/demo"
   }
 }

@@ -12,7 +12,7 @@ import {
   envSchema,
   isOriginAllowed,
   parseAllowedOrigins,
-} from "@komisar/config";
+} from "@headless-auth/config";
 import {
   SQLITE_SCHEMA_DDL,
   consumeEmailVerification,
@@ -27,10 +27,10 @@ import {
   insertUser,
   ping,
   pruneExpired,
-} from "@komisar/db";
-import { sha256 } from "@komisar/crypto";
-import { DiscoveryDocumentSchema } from "@komisar/contracts";
-import { createMemoryRateLimiter } from "@komisar/ratelimit";
+} from "@headless-auth/db";
+import { sha256 } from "@headless-auth/crypto";
+import { DiscoveryDocumentSchema } from "@headless-auth/contracts";
+import { createMemoryRateLimiter } from "@headless-auth/ratelimit";
 import {
   ConsoleEmailProvider,
   DisabledEmailProvider,
@@ -235,9 +235,9 @@ describe("SQLite zero-config database and janitor", () => {
       SQLITE_SCHEMA_DDL,
     );
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "komisar-db-"));
+    const dir = mkdtempSync(path.join(os.tmpdir(), "headless-auth-db-"));
     try {
-      const filename = path.join(dir, "nested", "komisar.db");
+      const filename = path.join(dir, "nested", "headless-auth.db");
       const db = await createDb(filename);
       expect(await ping(db)).toBe(true);
       await insertUser(db, { id: randomBytes(16).toString("base64url") });
@@ -454,7 +454,7 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
     expect(elements.status).toBe(200);
     expect(elements.headers.get("access-control-allow-origin")).toBe("*");
     const elementsText = await elements.text();
-    expect(elementsText).toContain("komisar-login");
+    expect(elementsText).toContain("headless-auth-login");
     expect(elementsText).toContain("invite-token");
 
     const noMetricsAuth = await h.app.request("http://test.local/metrics");
@@ -472,8 +472,8 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
     });
     expect(metrics.status).toBe(200);
     const text = await metrics.text();
-    expect(text).toContain("komisar_users_total");
-    expect(text).toContain("komisar_db_up 1");
+    expect(text).toContain("headless_auth_users_total");
+    expect(text).toContain("headless_auth_db_up 1");
     expect(text).not.toContain("tenants");
 
     const badMetricsAuth = await h.app.request("http://test.local/metrics", {
@@ -493,7 +493,7 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
       return [
         ...Object.keys(pkg.dependencies ?? {}),
         ...Object.keys(pkg.devDependencies ?? {}),
-      ].filter((dep) => dep.startsWith("@komisar/"));
+      ].filter((dep) => dep.startsWith("@headless-auth/"));
     };
 
     for (const dir of readdirSync(path.join(repoRoot, "packages"))) {
@@ -501,11 +501,11 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
     }
     for (const dir of readdirSync(path.join(repoRoot, "sdks"))) {
       for (const dep of readDeps(path.join(repoRoot, "sdks", dir, "package.json"))) {
-        expect(dep).toBe("@komisar/contracts");
+        expect(dep).toBe("@headless-auth/contracts");
       }
     }
     const allowed = new Set(
-      readdirSync(path.join(repoRoot, "packages")).map((dir) => `@komisar/${dir}`),
+      readdirSync(path.join(repoRoot, "packages")).map((dir) => `@headless-auth/${dir}`),
     );
     for (const dir of readdirSync(path.join(repoRoot, "apps"))) {
       for (const dep of readDeps(path.join(repoRoot, "apps", dir, "package.json"))) {

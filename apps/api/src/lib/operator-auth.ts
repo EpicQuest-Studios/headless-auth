@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { safeEqual } from "@komisar/crypto";
+import { safeEqual } from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
 
 export interface OperatorAuthentication {

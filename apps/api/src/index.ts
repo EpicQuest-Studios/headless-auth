@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
-import { loadEnv } from "@komisar/config";
-import { createDb, pruneExpired } from "@komisar/db";
+import { loadEnv } from "@headless-auth/config";
+import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
 import { ensureSigningKey } from "./lib/jwks.js";
 import { initOtelMetrics } from "./lib/otel.js";
@@ -25,7 +25,7 @@ const runJanitor = () => {
         JSON.stringify({
           ts: new Date().toISOString(),
           level: "warn",
-          service: "komisar-api",
+          service: "headless-auth-api",
           msg: "janitor_failed",
           error: error instanceof Error ? error.message : String(error),
         }),
@@ -46,7 +46,7 @@ const server = serve(
       JSON.stringify({
         ts: new Date().toISOString(),
         level: "info",
-        service: "komisar-api",
+        service: "headless-auth-api",
         msg: "listening",
         port: info.port,
         databaseDialect: db.dialect,
@@ -71,7 +71,7 @@ const shutdown = async (signal: string) => {
     JSON.stringify({
       ts: new Date().toISOString(),
       level: "info",
-      service: "komisar-api",
+      service: "headless-auth-api",
       msg: "shutting_down",
       signal,
     }),

@@ -1,5 +1,5 @@
-import type { Env } from "@komisar/config";
-import { hmacSha256, uuidv7 } from "@komisar/crypto";
+import type { Env } from "@headless-auth/config";
+import { hmacSha256, uuidv7 } from "@headless-auth/crypto";
 import { recordHttpClientRequest } from "./otel.js";
 
 export interface WebhookDeps {
@@ -27,7 +27,7 @@ export interface SecurityEventPayload {
 }
 
 /**
- * Build the X-Komisar-Signature header value for a webhook delivery:
+ * Build the X-Headless-Auth-Signature header value for a webhook delivery:
  * `t=<unix_seconds>,v1=<hex HMAC-SHA256 of "<t>.<rawBody>" under secret>`.
  * Receivers recompute the HMAC over the same timestamp + raw body and compare
  * with a timing-safe equality check.
@@ -49,7 +49,7 @@ function logDeliveryFailure(eventType: string, webhookHost: string | null, err: 
     JSON.stringify({
       ts: new Date().toISOString(),
       level: "error",
-      service: "komisar-api",
+      service: "headless-auth-api",
       msg: "security event webhook delivery failed",
       eventType,
       webhookHost,
@@ -74,7 +74,7 @@ async function deliverSecurityEvent(
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-komisar-signature": signature,
+        "x-headless-auth-signature": signature,
       },
       body: rawBody,
       redirect: "error",

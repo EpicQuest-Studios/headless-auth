@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { derivePairwiseSub, userIdBytes } from "@komisar/crypto";
+import { derivePairwiseSub, userIdBytes } from "@headless-auth/crypto";
 import {
   queryAuditEvents,
   queryUsers,
   tableCounts,
   type AuditEventRow,
   type UserQueryRow,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
 import { cursorQueryParam, limitQueryParam, orderQueryParam } from "../lib/list-query.js";

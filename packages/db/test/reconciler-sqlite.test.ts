@@ -7,7 +7,7 @@ import { PolicyViolationException } from "@epicquest-studios/schema-reconciler-c
 import { createDb, NonClosingSqliteDataSource } from "../src/index.js";
 
 function tmpFile(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "komisar-reconciler-sqlite-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "headless-auth-reconciler-sqlite-"));
   return path.join(dir, "test.db");
 }
 

@@ -1,18 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet, type JWTPayload } from "jose";
-import { envSchema, type Env } from "@komisar/config";
+import { envSchema, type Env } from "@headless-auth/config";
 import {
   createDb,
   insertUser,
   updateUserEmail,
   type Db,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import {
   derivePairwiseSub,
   normalizeEmail,
   userIdBytes,
   uuidv7,
-} from "@komisar/crypto";
+} from "@headless-auth/crypto";
 import { buildApp } from "../src/app.js";
 import { ensureSigningKey } from "../src/lib/jwks.js";
 import type { EmailMessage, EmailProvider } from "../src/lib/email.js";
@@ -190,7 +190,7 @@ describe("passwordless email login", () => {
 
     const discovery = await (await h.app.request("http://test.local/.well-known/openid-configuration")).json() as Record<string, unknown>;
     expect(discovery.inline_email_login_endpoint).toBeUndefined();
-    expect(discovery.acr_values_supported).toEqual(["urn:komisar:acr:passkey"]);
+    expect(discovery.acr_values_supported).toEqual(["urn:headless-auth:acr:passkey"]);
   });
 
   it("always accepts start requests without dispatching tokens for unknown, unverified, or inactive email", async () => {
@@ -239,7 +239,7 @@ describe("passwordless email login", () => {
     });
     expect(confirm.res.status).toBe(200);
     expect(confirm.body.ok).toBe(true);
-    expect(confirm.body.acr).toBe("urn:komisar:acr:email");
+    expect(confirm.body.acr).toBe("urn:headless-auth:acr:email");
     expect(confirm.body.state).toBe(start.state);
     expect(confirm.body.redirect_uri).toBe(REDIRECT_URI);
     expect(String(confirm.body.code)).toMatch(/^pkc_/);
@@ -252,7 +252,7 @@ describe("passwordless email login", () => {
       verifier: start.verifier,
     });
     expect(token.claims.sub).toBe(user.sub);
-    expect(token.claims.acr).toBe("urn:komisar:acr:email");
+    expect(token.claims.acr).toBe("urn:headless-auth:acr:email");
     expect(token.claims.amr).toEqual(["otp"]);
     expect(token.claims.nonce).toBe(start.nonce);
     expect(token.claims.email).toBe("person@example.com");
@@ -384,8 +384,8 @@ describe("passwordless email login", () => {
     const discovery = await (await h.app.request("http://test.local/.well-known/oauth-authorization-server")).json() as Record<string, unknown>;
     expect(discovery.inline_email_login_endpoint).toBe("http://localhost:3000/v1/inline/email/login/start");
     expect(discovery.acr_values_supported).toEqual([
-      "urn:komisar:acr:passkey",
-      "urn:komisar:acr:email",
+      "urn:headless-auth:acr:passkey",
+      "urn:headless-auth:acr:email",
     ]);
   });
 });

@@ -3,4 +3,4 @@
 .venv/
 __pycache__/
 target/
-komisar-backend-example-go
+headless-auth-backend-example-go

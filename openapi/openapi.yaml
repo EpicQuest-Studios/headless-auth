@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Komisar authentication API
+  title: headless-auth authentication API
   version: 0.1.0
   description: >
     Open-source out-of-the-box single-tenant passkey authentication service.
-    Komisar implements its own inline authorization-code/PKCE protocol that
+    headless-auth implements its own inline authorization-code/PKCE protocol that
     emits OIDC-compatible ES256 id_tokens — it is not a general-purpose OIDC
     Provider: there is deliberately no hosted /authorize endpoint, no
     redirect-based ceremony, and no broker/OP session cookie, so drop-in
@@ -15,7 +15,7 @@ info:
     credential-add, or enabled password/email authentication mints a one-time authorization
     code which the relying-party backend exchanges at /v1/token for a 120-second ES256
     id_token verified against /.well-known/jwks.json. The id_token is a short-lived
-    authentication assertion: Komisar holds no application sessions, so session
+    authentication assertion: headless-auth holds no application sessions, so session
     establishment and invalidation belong to the relying-party backend.
     Existing users can enroll additional
     passkeys via the passkey-gated /v1/inline/credentials/add/* ceremony, and
@@ -25,7 +25,7 @@ info:
     operator-authenticated /v1/invites surface. Operator-authenticated RBAC endpoints
     manage canonical roles, groups, direct assignments, and group-to-role inheritance;
     effective roles and group memberships are minted as non-empty id_token claims,
-    and the HTTP-only komisarctl operator CLI consumes this same API surface.
+    and the HTTP-only headlessauthctl operator CLI consumes this same API surface.
     Optional Hashcash-style proof-of-work abuse protection (POW_ENABLED) can gate
     unauthenticated login, registration, recovery, password, and email flows with
     single-use SHA-256 challenges.
@@ -456,7 +456,7 @@ paths:
         authorization code. The user must still exist, be active, and retain the
         verified email address. The returned code is exchanged at /v1/token with
         the same mandatory PKCE S256 flow used by passkey and password login;
-        resulting id_tokens use acr=urn:komisar:acr:email and amr=[otp].
+        resulting id_tokens use acr=urn:headless-auth:acr:email and amr=[otp].
       requestBody:
         required: true
         content:
@@ -566,9 +566,9 @@ paths:
             an email), roles (sorted effective direct plus group-inherited RBAC
             roles), and groups (direct group memberships). Empty roles/groups
             arrays are omitted. Passkey, password, and email-OTP authorization
-            codes respectively mint urn:komisar:acr:passkey,
-            urn:komisar:acr:password (amr=[pwd]), and
-            urn:komisar:acr:email (amr=[otp]).
+            codes respectively mint urn:headless-auth:acr:passkey,
+            urn:headless-auth:acr:password (amr=[pwd]), and
+            urn:headless-auth:acr:email (amr=[otp]).
           content:
             application/json:
               schema:
@@ -904,7 +904,7 @@ paths:
       summary: database table-count summary — server side only
       description: >
         Returns the same database object counts exposed in Prometheus form at
-        /metrics, but as authenticated JSON for operators and komisarctl.
+        /metrics, but as authenticated JSON for operators and headlessauthctl.
       security: [{ operatorBearerAuth: [] }]
       responses:
         '200':
@@ -1183,7 +1183,7 @@ paths:
   /v1/elements.js:
     get:
       tags: [operations]
-      summary: CORS-open browser bundle defining <komisar-login> and headless inline helpers
+      summary: CORS-open browser bundle defining <headless-auth-login> and headless inline helpers
       responses:
         '200': { description: JavaScript module }
   /openapi.yaml:
@@ -1304,7 +1304,7 @@ components:
       required: [ok, code, redirect, redirect_uri]
       properties:
         ok: { type: boolean, enum: [true] }
-        acr: { type: string, enum: ['urn:komisar:acr:password'] }
+        acr: { type: string, enum: ['urn:headless-auth:acr:password'] }
         code: { type: string, description: one-time authorization code for POST /v1/token }
         state: { type: string }
         redirect: { type: string, format: uri, description: redirect_uri with code/state query parameters }
@@ -1396,7 +1396,7 @@ components:
       required: [ok, acr, code, redirect, redirect_uri]
       properties:
         ok: { type: boolean, enum: [true] }
-        acr: { type: string, enum: ['urn:komisar:acr:email'] }
+        acr: { type: string, enum: ['urn:headless-auth:acr:email'] }
         code: { type: string, description: one-time authorization code for POST /v1/token }
         state: { type: string }
         redirect: { type: string, format: uri, description: redirect_uri with code/state query parameters }

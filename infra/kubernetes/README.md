@@ -3,16 +3,16 @@
 This directory contains a self-contained **development/example** Kubernetes deployment mirroring `../docker/docker-compose.multipod.yml`:
 
 - one single-instance PostgreSQL 18 StatefulSet backed by a persistent volume claim;
-- two stateless Komisar API replicas sharing that PostgreSQL database with a `PodDisruptionBudget` (`minAvailable: 1`);
+- two stateless headless-auth API replicas sharing that PostgreSQL database with a `PodDisruptionBudget` (`minAvailable: 1`);
 - a ClusterIP Service for the API;
-- `NetworkPolicy` isolation (limiting PostgreSQL `:5432` ingress strictly to `komisar-api` pods and denying outbound database egress) and `restricted` Pod Security Standards enforcement on the `komisar` namespace; and
+- `NetworkPolicy` isolation (limiting PostgreSQL `:5432` ingress strictly to `headless-auth-api` pods and denying outbound database egress) and `restricted` Pod Security Standards enforcement on the `headless-auth` namespace; and
 - an optional, intentionally unreferenced HTTPS ingress template.
 
 It is not a production chart. In particular, it does not provide highly available PostgreSQL, backups, TLS, DNS, or external secret management.
 
 ## Why PostgreSQL?
 
-SQLite is the zero-config embedded default for one Komisar node. It is not a shared multi-writer database, so do not run multiple SQLite API replicas against one volume. This example uses PostgreSQL because Kubernetes deployments are normally horizontally scaled and restarted independently. Komisar coordinates schema bootstrap, JWKS initialization, janitor cleanup, and shared rate-limit counters across those replicas through PostgreSQL.
+SQLite is the zero-config embedded default for one headless-auth node. It is not a shared multi-writer database, so do not run multiple SQLite API replicas against one volume. This example uses PostgreSQL because Kubernetes deployments are normally horizontally scaled and restarted independently. headless-auth coordinates schema bootstrap, JWKS initialization, janitor cleanup, and shared rate-limit counters across those replicas through PostgreSQL.
 
 ## Quick start with a local cluster
 
@@ -21,17 +21,17 @@ Prerequisites: `docker`, `kubectl`, and a local cluster such as kind, minikube, 
 Build the image from the repository root:
 
 ```bash
-docker build -f infra/docker/Dockerfile -t komisar:local .
+docker build -f infra/docker/Dockerfile -t headless-auth:local .
 ```
 
 Load it into your local cluster if needed:
 
 ```bash
 # kind
-kind load docker-image komisar:local
+kind load docker-image headless-auth:local
 
 # or minikube
-minikube image load komisar:local
+minikube image load headless-auth:local
 ```
 
 If you use a remote cluster, push the image to your registry instead and update `image:` in `api-deployment.yaml`.
@@ -40,14 +40,14 @@ Apply the manifests with Kustomize:
 
 ```bash
 kubectl apply -k infra/kubernetes
-kubectl -n komisar rollout status statefulset/postgres
-kubectl -n komisar rollout status deployment/komisar-api
+kubectl -n headless-auth rollout status statefulset/postgres
+kubectl -n headless-auth rollout status deployment/headless-auth-api
 ```
 
 Expose the API locally with port-forwarding:
 
 ```bash
-kubectl -n komisar port-forward svc/komisar-api 3000:80
+kubectl -n headless-auth port-forward svc/headless-auth-api 3000:80
 ```
 
 Then verify it from another terminal:
@@ -61,7 +61,7 @@ curl http://localhost:3000/.well-known/openid-configuration
 Remove the example when finished:
 
 ```bash
-kubectl delete namespace komisar
+kubectl delete namespace headless-auth
 ```
 
 Deleting the namespace also deletes the example PostgreSQL persistent volume claims. Whether the backing volumes are removed depends on the storage class reclaim policy.

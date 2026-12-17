@@ -1,18 +1,18 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: komisar-api
-  namespace: komisar
+  name: headless-auth-api
+  namespace: headless-auth
   labels:
-    app.kubernetes.io/name: komisar-api
-    app.kubernetes.io/instance: komisar
+    app.kubernetes.io/name: headless-auth-api
+    app.kubernetes.io/instance: headless-auth
     app.kubernetes.io/component: api
-    app.kubernetes.io/part-of: komisar
+    app.kubernetes.io/part-of: headless-auth
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: komisar-api
-    app.kubernetes.io/instance: komisar
+    app.kubernetes.io/name: headless-auth-api
+    app.kubernetes.io/instance: headless-auth
   ports:
     - name: http
       port: 80

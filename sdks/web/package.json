@@ -1,5 +1,5 @@
 {
-  "name": "@komisar/sdk-web",
+  "name": "@headless-auth/sdk-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,7 +8,7 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
-    "./komisar.js": "./dist/komisar.mjs"
+    "./headless-auth.js": "./dist/headless-auth.mjs"
   },
   "scripts": {
     "build": "tsdown",
@@ -21,10 +21,10 @@
     "vitest": "^5.1.0"
   },
   "license": "Apache-2.0",
-  "description": "Komisar browser SDK and login element",
+  "description": "headless-auth browser SDK and login element",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EpicQuest-Studios/komisar.git",
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
     "directory": "sdks/web"
   }
 }

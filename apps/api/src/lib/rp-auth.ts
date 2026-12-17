@@ -1,4 +1,4 @@
-import { safeEqual } from "@komisar/crypto";
+import { safeEqual } from "@headless-auth/crypto";
 
 export function parseBasicAuth(header?: string | undefined): {
   clientId?: string | undefined;

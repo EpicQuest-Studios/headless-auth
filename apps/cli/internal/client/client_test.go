@@ -315,18 +315,18 @@ func TestInvitesAuditSystemAndMetricsEndpoints(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/healthz":
-			writeJSON(t, w, 200, map[string]any{"status": "ok", "service": "komisar-api", "version": "test", "now": "now"})
+			writeJSON(t, w, 200, map[string]any{"status": "ok", "service": "headless-auth-api", "version": "test", "now": "now"})
 		case "/readyz":
-			writeJSON(t, w, 503, map[string]any{"status": "degraded", "service": "komisar-api", "version": "test", "db": "down", "now": "now"})
+			writeJSON(t, w, 503, map[string]any{"status": "degraded", "service": "headless-auth-api", "version": "test", "db": "down", "now": "now"})
 		case "/.well-known/openid-configuration":
-			writeJSON(t, w, 200, map[string]any{"issuer": "issuer", "token_endpoint": "token", "jwks_uri": "jwks", "registration_mode": "invite", "acr_values_supported": []string{"urn:komisar:acr:passkey"}})
+			writeJSON(t, w, 200, map[string]any{"issuer": "issuer", "token_endpoint": "token", "jwks_uri": "jwks", "registration_mode": "invite", "acr_values_supported": []string{"urn:headless-auth:acr:passkey"}})
 		case "/.well-known/jwks.json":
 			writeJSON(t, w, 200, map[string]any{"keys": []map[string]any{{"kid": "kid", "alg": "ES256", "use": "sig"}}})
 		case "/v1/stats":
 			writeJSON(t, w, 200, map[string]any{"counts": map[string]int{"users": 2, "credentials": 3, "auth_requests_24h": 4, "authorization_codes_active": 5, "assertions_24h": 6, "active_jwks_keys": 1, "email_verifications_pending": 0, "audit_events": 7}})
 		case "/metrics":
 			w.Header().Set("content-type", "text/plain")
-			fmt.Fprint(w, "komisar_users 2\n")
+			fmt.Fprint(w, "headless_auth_users 2\n")
 		case "/v1/invites":
 			if r.Method == http.MethodPost {
 				writeJSON(t, w, 201, map[string]any{"inviteId": "invite-1", "inviteToken": "pki_test", "expiresAt": 2})
@@ -358,7 +358,7 @@ func TestInvitesAuditSystemAndMetricsEndpoints(t *testing.T) {
 	if stats, err := h.client.Stats(ctx); err != nil || stats.Counts.Users != 2 {
 		t.Fatalf("Stats: %+v %v", stats, err)
 	}
-	if metrics, err := h.client.Metrics(ctx); err != nil || !strings.Contains(metrics, "komisar_users") {
+	if metrics, err := h.client.Metrics(ctx); err != nil || !strings.Contains(metrics, "headless_auth_users") {
 		t.Fatalf("Metrics: %q %v", metrics, err)
 	}
 	if invites, err := h.client.ListInvites(ctx, PageOptions{Status: "active", Order: "asc"}); err != nil || len(invites.Invites) != 1 {

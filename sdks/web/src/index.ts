@@ -1,4 +1,4 @@
-const PENDING_KEY = "komisar.pending";
+const PENDING_KEY = "headless_auth.pending";
 
 function b64url(bytes: Uint8Array): string {
   let s = "";
@@ -178,12 +178,12 @@ function credentialToJSON(cred: Credential | null): Record<string, unknown> {
 
 // ── Headless Programmatic Inline SDK (Login, Registration, Recovery) ───────
 
-export class KomisarError extends Error {
+export class HeadlessAuthError extends Error {
   readonly code?: string | undefined;
 
   constructor(message: string, code?: string | undefined) {
     super(message);
-    this.name = "KomisarError";
+    this.name = "HeadlessAuthError";
     this.code = code;
   }
 }
@@ -191,8 +191,8 @@ export class KomisarError extends Error {
 function apiError(
   json: { error?: { message?: string | undefined; code?: string | undefined } | undefined },
   fallback: string,
-): KomisarError {
-  return new KomisarError(json.error?.message || fallback, json.error?.code);
+): HeadlessAuthError {
+  return new HeadlessAuthError(json.error?.message || fallback, json.error?.code);
 }
 
 interface PowErrorEnvelope {
@@ -717,7 +717,7 @@ export async function deleteAccount(
   return json;
 }
 
-// ── <komisar-login> Inline-First Custom Element ────────────────────────
+// ── <headless-auth-login> Inline-First Custom Element ────────────────────────
 
 // Shield mark used only when integrators opt into the show-badge attribution.
 const BRAND_MARK =
@@ -726,15 +726,15 @@ const BRAND_MARK =
 const COMPONENT_CSS = `
 :host {
   display: inline-block;
-  --_bg: var(--komisar-bg, #18181b);
-  --_bg-hover: var(--komisar-bg-hover, #27272a);
-  --_fg: var(--komisar-fg, #fafafa);
-  --_muted: var(--komisar-muted, #71717a);
-  --_border: var(--komisar-border, 1px solid rgba(255, 255, 255, 0.12));
-  --_radius: var(--komisar-radius, 8px);
-  --_padding: var(--komisar-padding, 11px 18px);
-  --_font-size: var(--komisar-font-size, 14px);
-  --_font-weight: var(--komisar-font-weight, 600);
+  --_bg: var(--headless-auth-bg, #18181b);
+  --_bg-hover: var(--headless-auth-bg-hover, #27272a);
+  --_fg: var(--headless-auth-fg, #fafafa);
+  --_muted: var(--headless-auth-muted, #71717a);
+  --_border: var(--headless-auth-border, 1px solid rgba(255, 255, 255, 0.12));
+  --_radius: var(--headless-auth-radius, 8px);
+  --_padding: var(--headless-auth-padding, 11px 18px);
+  --_font-size: var(--headless-auth-font-size, 14px);
+  --_font-weight: var(--headless-auth-font-weight, 600);
 }
 :host([hidden]) {
   display: none;
@@ -743,7 +743,7 @@ const COMPONENT_CSS = `
   opacity: 0.55;
   pointer-events: none;
 }
-.komisar-wrap {
+.headless-auth-wrap {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -878,7 +878,7 @@ input.rc-input {
   flex: none;
   width: 12px;
   height: 12px;
-  color: var(--komisar-brand, #6d49f0);
+  color: var(--headless-auth-brand, #6d49f0);
 }
 `;
 
@@ -897,7 +897,7 @@ function getSharedSheet(): CSSStyleSheet | null {
   return null;
 }
 
-export class KomisarLogin extends HTMLElement {
+export class HeadlessAuthLogin extends HTMLElement {
   static get observedAttributes() {
     return [
       "api-url",
@@ -938,7 +938,7 @@ export class KomisarLogin extends HTMLElement {
     }
 
     const wrap = document.createElement("div");
-    wrap.className = "komisar-wrap";
+    wrap.className = "headless-auth-wrap";
 
     const rcInput = document.createElement("input");
     rcInput.type = "text";
@@ -1014,10 +1014,10 @@ export class KomisarLogin extends HTMLElement {
     // unbranded by default; add the show-badge boolean attribute to render it.
     const brand = document.createElement("a");
     brand.className = "brand";
-    brand.href = "https://github.com/EpicQuest-Studios/komisar";
+    brand.href = "https://github.com/EpicQuest-Studios/headless-auth";
     brand.target = "_blank";
     brand.rel = "noopener noreferrer";
-    brand.innerHTML = `${BRAND_MARK}<span>Passkeys by Komisar</span>`;
+    brand.innerHTML = `${BRAND_MARK}<span>Passkeys by headless-auth</span>`;
     brand.style.display = "none";
     wrap.appendChild(brand);
     this.#brand = brand;
@@ -1154,10 +1154,10 @@ export class KomisarLogin extends HTMLElement {
   }
 
   #emitError(message: string, code?: string | undefined) {
-    console.error(`<komisar-login>: ${message}`);
+    console.error(`<headless-auth-login>: ${message}`);
     this.#setStatus(message, "err");
     this.dispatchEvent(
-      new CustomEvent("komisar-error", {
+      new CustomEvent("headless-auth-error", {
         detail: { message, ...(code ? { code } : {}) },
         bubbles: true,
         composed: true,
@@ -1166,7 +1166,7 @@ export class KomisarLogin extends HTMLElement {
   }
 
   #completeInline(result: InlineAuthResult) {
-    const ev = new CustomEvent("komisar-success", {
+    const ev = new CustomEvent("headless-auth-success", {
       detail: result,
       bubbles: true,
       composed: true,
@@ -1234,7 +1234,7 @@ export class KomisarLogin extends HTMLElement {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "komisar-recovery-codes.txt";
+      a.download = "headless-auth-recovery-codes.txt";
       a.click();
       URL.revokeObjectURL(url);
     });
@@ -1326,7 +1326,7 @@ export class KomisarLogin extends HTMLElement {
         this.#completeInline(result);
       }
     } catch (error) {
-      const code = error instanceof KomisarError ? error.code : undefined;
+      const code = error instanceof HeadlessAuthError ? error.code : undefined;
       const message = error instanceof Error ? error.message : "Passkey operation failed";
       if (
         this.#inlineMode === "register" &&
@@ -1357,6 +1357,6 @@ export class KomisarLogin extends HTMLElement {
 
 }
 
-if (typeof customElements !== "undefined" && !customElements.get("komisar-login")) {
-  customElements.define("komisar-login", KomisarLogin);
+if (typeof customElements !== "undefined" && !customElements.get("headless-auth-login")) {
+  customElements.define("headless-auth-login", HeadlessAuthLogin);
 }

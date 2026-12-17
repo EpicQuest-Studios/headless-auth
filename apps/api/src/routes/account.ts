@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { JWTPayload } from "jose";
-import { isOriginAllowed, normalizeOrigin } from "@komisar/config";
+import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import {
   consumeActiveRecoveryCodesForUser,
   deleteCredentialForUser,
@@ -9,8 +9,8 @@ import {
   getUserById,
   insertRecoveryCodes,
   listCredentialsForUser,
-} from "@komisar/db";
-import { hmacSha256, newRecoveryCode, uuidv7 } from "@komisar/crypto";
+} from "@headless-auth/db";
+import { hmacSha256, newRecoveryCode, uuidv7 } from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";

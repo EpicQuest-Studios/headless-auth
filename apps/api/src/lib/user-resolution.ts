@@ -1,11 +1,11 @@
-import { derivePairwiseSub, userIdBytes } from "@komisar/crypto";
+import { derivePairwiseSub, userIdBytes } from "@headless-auth/crypto";
 import {
   getUserByPairwiseSub,
   listUsers,
   updateUserPairwiseSub,
   type Db,
   type UserRow,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 
 export function pairwiseSubForUser(deps: AppDeps, userId: string): string {

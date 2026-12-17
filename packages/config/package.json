@@ -1,5 +1,5 @@
 {
-  "name": "@komisar/config",
+  "name": "@headless-auth/config",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -21,10 +21,10 @@
     "vitest": "^5.1.0"
   },
   "license": "Apache-2.0",
-  "description": "Komisar environment and origin configuration",
+  "description": "headless-auth environment and origin configuration",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EpicQuest-Studios/komisar.git",
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
     "directory": "packages/config"
   }
 }

@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/client"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/config"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/config"
 	"github.com/charmbracelet/x/ansi"
 )
 

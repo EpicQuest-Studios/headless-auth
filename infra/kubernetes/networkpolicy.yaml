@@ -2,17 +2,17 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: postgres-isolation
-  namespace: komisar
+  namespace: headless-auth
   labels:
-    app.kubernetes.io/name: komisar-postgres
-    app.kubernetes.io/instance: komisar
+    app.kubernetes.io/name: headless-auth-postgres
+    app.kubernetes.io/instance: headless-auth
     app.kubernetes.io/component: database
-    app.kubernetes.io/part-of: komisar
+    app.kubernetes.io/part-of: headless-auth
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: komisar-postgres
-      app.kubernetes.io/instance: komisar
+      app.kubernetes.io/name: headless-auth-postgres
+      app.kubernetes.io/instance: headless-auth
   policyTypes:
     - Ingress
     - Egress
@@ -20,8 +20,8 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: komisar-api
-              app.kubernetes.io/instance: komisar
+              app.kubernetes.io/name: headless-auth-api
+              app.kubernetes.io/instance: headless-auth
       ports:
         - protocol: TCP
           port: 5432
@@ -30,18 +30,18 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: komisar-api-ingress
-  namespace: komisar
+  name: headless-auth-api-ingress
+  namespace: headless-auth
   labels:
-    app.kubernetes.io/name: komisar-api
-    app.kubernetes.io/instance: komisar
+    app.kubernetes.io/name: headless-auth-api
+    app.kubernetes.io/instance: headless-auth
     app.kubernetes.io/component: api
-    app.kubernetes.io/part-of: komisar
+    app.kubernetes.io/part-of: headless-auth
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: komisar-api
-      app.kubernetes.io/instance: komisar
+      app.kubernetes.io/name: headless-auth-api
+      app.kubernetes.io/instance: headless-auth
   policyTypes:
     - Ingress
   ingress:

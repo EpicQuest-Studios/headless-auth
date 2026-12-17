@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { insertUser } from "@komisar/db";
+import { insertUser } from "@headless-auth/db";
 import { pairwiseSubForUser } from "../src/lib/user-resolution.js";
 import { createTestHarness, jsonRequest, operatorAuth, type TestHarness } from "./helpers.js";
 

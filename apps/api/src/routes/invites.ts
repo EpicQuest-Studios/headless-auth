@@ -1,13 +1,13 @@
 import { Hono } from "hono";
-import { InviteCreateRequestSchema } from "@komisar/contracts";
-import { randomBytesBase64url, sha256, uuidv7 } from "@komisar/crypto";
+import { InviteCreateRequestSchema } from "@headless-auth/contracts";
+import { randomBytesBase64url, sha256, uuidv7 } from "@headless-auth/crypto";
 import {
   deleteRegistrationInvite,
   getRegistrationInviteById,
   insertRegistrationInvite,
   queryRegistrationInvites,
   type RegistrationInviteRow,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { cursorQueryParam, limitQueryParam, orderQueryParam } from "../lib/list-query.js";

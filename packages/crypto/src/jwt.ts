@@ -30,7 +30,7 @@ export interface EncryptedJwkEnvelope {
 
 function deriveKek(secret: string): Buffer {
   return createHash("sha256")
-    .update("komisar-jwks-kek-v1:")
+    .update("headless-auth-jwks-kek-v1:")
     .update(secret)
     .digest();
 }

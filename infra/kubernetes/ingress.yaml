@@ -4,13 +4,13 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: komisar-api
-  namespace: komisar
+  name: headless-auth-api
+  namespace: headless-auth
   labels:
-    app.kubernetes.io/name: komisar-api
-    app.kubernetes.io/instance: komisar
+    app.kubernetes.io/name: headless-auth-api
+    app.kubernetes.io/instance: headless-auth
     app.kubernetes.io/component: api
-    app.kubernetes.io/part-of: komisar
+    app.kubernetes.io/part-of: headless-auth
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
 spec:
@@ -18,7 +18,7 @@ spec:
   tls:
     - hosts:
         - auth.example.com
-      secretName: komisar-api-tls
+      secretName: headless-auth-api-tls
   rules:
     - host: auth.example.com
       http:
@@ -27,6 +27,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: komisar-api
+                name: headless-auth-api
                 port:
                   number: 80

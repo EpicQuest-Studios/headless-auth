@@ -1,4 +1,4 @@
-// komisarctl is the operator CLI and interactive terminal UI for Komisar.
+// headlessauthctl is the operator CLI and interactive terminal UI for headless-auth.
 package main
 
 import (
@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/cli"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/cli"
 )
 
 func main() {

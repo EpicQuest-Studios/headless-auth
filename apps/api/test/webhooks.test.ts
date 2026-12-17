@@ -1,13 +1,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { derivePairwiseSub, signAssertion, userIdBytes, uuidv7 } from "@komisar/crypto";
-import { insertUser } from "@komisar/db";
+import { derivePairwiseSub, signAssertion, userIdBytes, uuidv7 } from "@headless-auth/crypto";
+import { insertUser } from "@headless-auth/db";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import { emitSecurityEvent, signWebhookPayload } from "../src/lib/webhooks.js";
 import { createTestHarness, operatorAuth, type TestHarness } from "./helpers.js";
 
 const SECRET = "test-webhook-secret-at-least-24c";
-const HOOK_URL = "https://ops.example.com/hooks/komisar";
+const HOOK_URL = "https://ops.example.com/hooks/headless-auth";
 
 const deps = (env: { EVENT_WEBHOOK_URL?: string; EVENT_WEBHOOK_SECRET?: string }) => ({ env });
 
@@ -81,7 +81,7 @@ describe("emitSecurityEvent", () => {
 
     const headers = new Headers(init.headers);
     expect(headers.get("content-type")).toBe("application/json");
-    const signature = headers.get("x-komisar-signature");
+    const signature = headers.get("x-headless-auth-signature");
     expect(signature).toBeTruthy();
 
     const rawBody = String(init.body);
@@ -166,7 +166,7 @@ async function freshIdToken(h: TestHarness, sub: string): Promise<string> {
     aud: h.env.CLIENT_ID,
     sub,
     jti: uuidv7(),
-    acr: "urn:komisar:acr:passkey",
+    acr: "urn:headless-auth:acr:passkey",
     authRequestId: uuidv7(),
     authTime: Math.floor(Date.now() / 1000),
   });
@@ -198,7 +198,7 @@ describe("route-level security event emission", () => {
     expect(url).toBe(HOOK_URL);
     expect(init.method).toBe("POST");
 
-    const signature = new Headers(init.headers).get("x-komisar-signature");
+    const signature = new Headers(init.headers).get("x-headless-auth-signature");
     expect(signature).toBeTruthy();
     const rawBody = String(init.body);
     verifySignature(signature!, SECRET, rawBody);
@@ -232,7 +232,7 @@ describe("route-level security event emission", () => {
     expect(url).toBe(HOOK_URL);
     expect(init.method).toBe("POST");
 
-    const signature = new Headers(init.headers).get("x-komisar-signature");
+    const signature = new Headers(init.headers).get("x-headless-auth-signature");
     expect(signature).toBeTruthy();
     const rawBody = String(init.body);
     verifySignature(signature!, SECRET, rawBody);

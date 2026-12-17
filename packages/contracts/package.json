@@ -1,13 +1,13 @@
 {
-  "name": "@komisar/contracts",
+  "name": "@headless-auth/contracts",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Komisar API contracts and validation schemas",
+  "description": "headless-auth API contracts and validation schemas",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EpicQuest-Studios/komisar.git",
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
     "directory": "packages/contracts"
   },
   "exports": {

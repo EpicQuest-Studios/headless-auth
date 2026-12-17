@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { isOriginAllowed, normalizeOrigin } from "@komisar/config";
+import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import {
   InlinePasswordLoginRequestSchema,
   InlinePasswordRegisterRequestSchema,
@@ -7,7 +7,7 @@ import {
   PasswordResetConfirmRequestSchema,
   PasswordResetStartRequestSchema,
   ACR_PASSWORD,
-} from "@komisar/contracts";
+} from "@headless-auth/contracts";
 import {
   hashPassword,
   normalizeEmail,
@@ -17,7 +17,7 @@ import {
   validatePasswordStrength,
   verifyDummyPassword,
   verifyPassword,
-} from "@komisar/crypto";
+} from "@headless-auth/crypto";
 import {
   consumeEmailVerificationByTokenHash,
   consumeRegistrationInvite,
@@ -35,7 +35,7 @@ import {
   upsertPasswordCredential,
   type Db,
   type UserRow,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";

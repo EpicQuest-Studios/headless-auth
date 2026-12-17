@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/client"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/config"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/config"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -33,7 +33,7 @@ func (f *fakeAPI) record(call string) { f.calls = append(f.calls, call) }
 
 func (f *fakeAPI) Health(context.Context) (client.Health, error) {
 	f.record("health")
-	return client.Health{Status: "ok", Service: "komisar-api", Version: "test"}, nil
+	return client.Health{Status: "ok", Service: "headless-auth-api", Version: "test"}, nil
 }
 func (f *fakeAPI) Ready(context.Context) (client.Readiness, error) {
 	f.record("ready")
@@ -53,7 +53,7 @@ func (f *fakeAPI) Stats(context.Context) (client.StatsResponse, error) {
 }
 func (f *fakeAPI) Metrics(context.Context) (string, error) {
 	f.record("metrics")
-	return "komisar_users 2\n", nil
+	return "headless_auth_users 2\n", nil
 }
 func (f *fakeAPI) ListUsers(_ context.Context, opts client.PageOptions) (client.UserList, error) {
 	f.record("users:list")
@@ -207,7 +207,7 @@ func mkKey(s string) tea.KeyPressMsg {
 func newTestModel(api *fakeAPI) Model {
 	cfg := config.Resolved{
 		ProfileName:   "test",
-		URL:           "http://komisar.test",
+		URL:           "http://headless-auth.test",
 		ClientID:      "default",
 		ClientSecret:  "super-secret-do-not-render",
 		OperatorToken: "super-token-do-not-render",

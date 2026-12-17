@@ -14,7 +14,7 @@ describe("OpenTelemetry metrics", () => {
     await shutdownOtelMetrics();
   });
 
-  it("enables OTLP export only when KOMISAR_OTEL=enabled outside test/disabled mode", () => {
+  it("enables OTLP export only when HEADLESS_AUTH_OTEL=enabled outside test/disabled mode", () => {
     expect(isOtelMetricsEnabled({ NODE_ENV: "production" })).toBe(false);
     expect(
       isOtelMetricsEnabled({
@@ -25,34 +25,34 @@ describe("OpenTelemetry metrics", () => {
     expect(
       isOtelMetricsEnabled({
         NODE_ENV: "production",
-        KOMISAR_OTEL: "disabled",
+        HEADLESS_AUTH_OTEL: "disabled",
         OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
       }),
     ).toBe(false);
     expect(
       isOtelMetricsEnabled({
         NODE_ENV: "production",
-        KOMISAR_OTEL: "enabled",
+        HEADLESS_AUTH_OTEL: "enabled",
       }),
     ).toBe(true);
     expect(
       isOtelMetricsEnabled({
         NODE_ENV: "production",
-        KOMISAR_OTEL: "ENABLED",
+        HEADLESS_AUTH_OTEL: "ENABLED",
         OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
       }),
     ).toBe(true);
     expect(
       isOtelMetricsEnabled({
         NODE_ENV: "production",
-        KOMISAR_OTEL: "enabled",
+        HEADLESS_AUTH_OTEL: "enabled",
         OTEL_SDK_DISABLED: "true",
       }),
     ).toBe(false);
     expect(
       isOtelMetricsEnabled({
         NODE_ENV: "test",
-        KOMISAR_OTEL: "enabled",
+        HEADLESS_AUTH_OTEL: "enabled",
       }),
     ).toBe(false);
   });
@@ -79,7 +79,7 @@ describe("OpenTelemetry metrics", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         new Response(null, { status: 202 }),
       );
-      const email = new WebhookEmailProvider("https://mailer.internal/hooks/komisar");
+      const email = new WebhookEmailProvider("https://mailer.internal/hooks/headless-auth");
       await email.sendOtp({
         to: "user@example.com",
         subject: "Code",
@@ -111,7 +111,7 @@ describe("OpenTelemetry metrics", () => {
           (dp) =>
             dp.attributes["http.request.method"] === "POST" &&
             dp.attributes["server.address"] === "mailer.internal" &&
-            dp.attributes["http.route"] === "/hooks/komisar" &&
+            dp.attributes["http.route"] === "/hooks/headless-auth" &&
             dp.attributes["http.response.status_code"] === 202,
         ),
       ).toBe(true);
@@ -120,8 +120,8 @@ describe("OpenTelemetry metrics", () => {
       expect(byName.get("v8js.memory.heap.limit")?.dataPoints.length).toBeGreaterThan(0);
       expect(byName.get("nodejs.eventloop.delay.mean")?.dataPoints.length).toBeGreaterThan(0);
       expect(byName.get("nodejs.eventloop.delay.p99")?.dataPoints.length).toBeGreaterThan(0);
-      expect(byName.get("komisar.db.up")?.dataPoints[0]?.value).toBe(1);
-      expect(byName.get("komisar.draining")?.dataPoints[0]?.value).toBe(0);
+      expect(byName.get("headless_auth.db.up")?.dataPoints[0]?.value).toBe(1);
+      expect(byName.get("headless_auth.draining")?.dataPoints[0]?.value).toBe(0);
     } finally {
       await shutdownOtelMetrics();
       await h.db.close();

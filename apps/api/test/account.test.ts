@@ -11,8 +11,8 @@ import {
   listUsers,
   updateUserEmail,
   upsertPasswordCredential,
-} from "@komisar/db";
-import { hashPassword, sha256, signAssertion, uuidv7 } from "@komisar/crypto";
+} from "@headless-auth/db";
+import { hashPassword, sha256, signAssertion, uuidv7 } from "@headless-auth/crypto";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
 
@@ -165,7 +165,7 @@ async function mintToken(
     aud: h.env.CLIENT_ID,
     sub: input.sub,
     jti: uuidv7(),
-    acr: "urn:komisar:acr:passkey",
+    acr: "urn:headless-auth:acr:passkey",
     authRequestId: uuidv7(),
     authTime: Math.floor(Date.now() / 1000) - (input.authAgeSeconds ?? 0),
   });

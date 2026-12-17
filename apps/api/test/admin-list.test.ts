@@ -7,8 +7,8 @@ import {
   RoleListResponseSchema,
   StatsResponseSchema,
   UserListResponseSchema,
-} from "@komisar/contracts";
-import { derivePairwiseSub, userIdBytes, uuidv7 } from "@komisar/crypto";
+} from "@headless-auth/contracts";
+import { derivePairwiseSub, userIdBytes, uuidv7 } from "@headless-auth/crypto";
 import {
   consumeRegistrationInvite,
   insertAuditEvent,
@@ -18,7 +18,7 @@ import {
   insertRole,
   insertUser,
   upsertPasswordCredential,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import { createTestHarness, operatorAuth, type TestHarness } from "./helpers.js";
 
 function operatorRequest(

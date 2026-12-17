@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
-import { listUsers } from "@komisar/db";
+import { listUsers } from "@headless-auth/db";
 import { pairwiseSubForUser } from "../src/lib/user-resolution.js";
 import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
 

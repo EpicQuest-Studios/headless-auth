@@ -1,13 +1,13 @@
 {
-  "name": "komisar",
+  "name": "headless-auth",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Komisar authentication service monorepo",
+  "description": "headless-auth authentication service monorepo",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/EpicQuest-Studios/komisar.git"
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git"
   },
   "packageManager": "pnpm@12.15.0",
   "engines": {

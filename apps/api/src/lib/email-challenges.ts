@@ -1,4 +1,4 @@
-import { randomBytesBase64url, sha256, uuidv7 } from "@komisar/crypto";
+import { randomBytesBase64url, sha256, uuidv7 } from "@headless-auth/crypto";
 import type { EmailProvider } from "./email.js";
 
 export interface EmailChallenge {

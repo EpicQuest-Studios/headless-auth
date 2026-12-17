@@ -1,4 +1,4 @@
-module example.com/komisar-backend-example-go
+module example.com/headless-auth-backend-example-go
 
 go 1.26.0
 

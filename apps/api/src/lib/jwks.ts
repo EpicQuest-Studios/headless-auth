@@ -6,7 +6,7 @@ import {
   uuidv7,
   type JWK,
   type SigningKey,
-} from "@komisar/crypto";
+} from "@headless-auth/crypto";
 import {
   getActiveJwksKey,
   insertJwksKey,
@@ -16,7 +16,7 @@ import {
   withTx,
   type Db,
   type JwksKeyRow,
-} from "@komisar/db";
+} from "@headless-auth/db";
 
 const PUBLIC_CACHE_TTL_MS = 15_000;
 const SIGNING_CACHE_TTL_MS = 15_000;
@@ -55,7 +55,7 @@ export async function ensureSigningKey(
       return { key: parseKeyRow(existing, kekSecret), inserted: false };
     }
 
-    const kid = `komisar-${randomBytesBase64url(8)}`;
+    const kid = `headless-auth-${randomBytesBase64url(8)}`;
     const generated = await generateEs256Key(kid);
     await insertJwksKey(tx, {
       id: uuidv7(),

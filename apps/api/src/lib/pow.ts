@@ -1,7 +1,7 @@
 import type { Context } from "hono";
-import { powProtectsGroup, type PowFlowGroup } from "@komisar/config";
-import { randomBytesBase64url, sha256, uuidv7 } from "@komisar/crypto";
-import { consumePowChallenge, getPowChallenge, insertPowChallenge } from "@komisar/db";
+import { powProtectsGroup, type PowFlowGroup } from "@headless-auth/config";
+import { randomBytesBase64url, sha256, uuidv7 } from "@headless-auth/crypto";
+import { consumePowChallenge, getPowChallenge, insertPowChallenge } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 
 /** Public descriptor of a single-use proof-of-work challenge. */

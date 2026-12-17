@@ -1,6 +1,6 @@
-import type { Env } from "@komisar/config";
-import { uuidv7 } from "@komisar/crypto";
-import { insertAuditEvent, type Db } from "@komisar/db";
+import type { Env } from "@headless-auth/config";
+import { uuidv7 } from "@headless-auth/crypto";
+import { insertAuditEvent, type Db } from "@headless-auth/db";
 
 export interface AuditMeta {
   ip?: string | null | undefined;

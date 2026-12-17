@@ -5,8 +5,8 @@ import {
   EmailVerificationStartRequestSchema,
   InlineEmailLoginConfirmRequestSchema,
   InlineEmailLoginStartRequestSchema,
-} from "@komisar/contracts";
-import { normalizeEmail, sha256, uuidv7 } from "@komisar/crypto";
+} from "@headless-auth/contracts";
+import { normalizeEmail, sha256, uuidv7 } from "@headless-auth/crypto";
 import {
   consumeEmailVerificationByTokenHash,
   findLatestEmailVerificationByEmailAndPurpose,
@@ -16,8 +16,8 @@ import {
   insertAuthorizationCode,
   insertEmailVerification,
   updateUserEmail,
-} from "@komisar/db";
-import { isOriginAllowed, normalizeOrigin } from "@komisar/config";
+} from "@headless-auth/db";
+import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";

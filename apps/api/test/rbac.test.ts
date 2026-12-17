@@ -10,7 +10,7 @@ import {
   UserGroupsResponseSchema,
   UserResolveResponseSchema,
   UserRolesResponseSchema,
-} from "@komisar/contracts";
+} from "@headless-auth/contracts";
 import {
   getGroupByName,
   getRoleByName,
@@ -21,8 +21,8 @@ import {
   assignGroupToUser,
   assignRoleToGroup,
   assignRoleToUser,
-} from "@komisar/db";
-import { uuidv7 } from "@komisar/crypto";
+} from "@headless-auth/db";
+import { uuidv7 } from "@headless-auth/crypto";
 import { createTestHarness, jsonRequest, operatorAuth, pkcePair, type TestHarness } from "./helpers.js";
 import { pairwiseSubForUser } from "../src/lib/user-resolution.js";
 

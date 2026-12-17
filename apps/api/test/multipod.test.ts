@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
-import { envSchema } from "@komisar/config";
+import { envSchema } from "@headless-auth/config";
 import {
   POSTGRES_SCHEMA_DDL,
   consumeAuthorizationCode,
@@ -30,8 +30,8 @@ import {
   updateAuthRequest,
   updateCredentialCounter,
   withTx,
-} from "@komisar/db";
-import { createPostgresRateLimiter } from "@komisar/ratelimit";
+} from "@headless-auth/db";
+import { createPostgresRateLimiter } from "@headless-auth/ratelimit";
 import { ensureSigningKey, loadPublicJwks } from "../src/lib/jwks.js";
 
 const PEPPER = "dev-only-change-me-32-bytes-minimum!!";
@@ -39,8 +39,8 @@ const PEPPER = "dev-only-change-me-32-bytes-minimum!!";
 describe("dual-backend database selection and atomic primitives", () => {
   it("selects sqlite by default and postgres only for postgres URLs", () => {
     expect(databaseDialectForUrl(":memory:")).toBe("sqlite");
-    expect(databaseDialectForUrl("./data/komisar.db")).toBe("sqlite");
-    expect(databaseDialectForUrl("file:./data/komisar.db")).toBe("sqlite");
+    expect(databaseDialectForUrl("./data/headless-auth.db")).toBe("sqlite");
+    expect(databaseDialectForUrl("file:./data/headless-auth.db")).toBe("sqlite");
     expect(databaseDialectForUrl("postgres://user:secret@db:5432/app")).toBe("postgres");
     expect(databaseDialectForUrl("postgresql://user:secret@db:5432/app")).toBe("postgres");
 

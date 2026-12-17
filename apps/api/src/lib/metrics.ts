@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import { routePath } from "hono/route";
-import { tableCounts, type Db, type TableCounts } from "@komisar/db";
+import { tableCounts, type Db, type TableCounts } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { recordHttpServerRequest } from "./otel.js";
 
@@ -59,30 +59,30 @@ export function metricsMiddleware(): MiddlewareHandler {
 
 export async function renderPrometheusMetrics(deps: AppDeps): Promise<string> {
   const lines: string[] = [];
-  lines.push("# HELP komisar_http_requests_total Total HTTP requests handled by the API.");
-  lines.push("# TYPE komisar_http_requests_total counter");
+  lines.push("# HELP headless_auth_http_requests_total Total HTTP requests handled by the API.");
+  lines.push("# TYPE headless_auth_http_requests_total counter");
   for (const [key, count] of requestCounts.entries()) {
     const [method, route, status] = key.split("|");
     lines.push(
-      `komisar_http_requests_total{method="${method}",route="${route}",status="${status}"} ${count}`,
+      `headless_auth_http_requests_total{method="${method}",route="${route}",status="${status}"} ${count}`,
     );
   }
 
-  lines.push("# HELP komisar_http_request_duration_seconds_sum Total HTTP request duration in seconds.");
-  lines.push("# TYPE komisar_http_request_duration_seconds_sum counter");
+  lines.push("# HELP headless_auth_http_request_duration_seconds_sum Total HTTP request duration in seconds.");
+  lines.push("# TYPE headless_auth_http_request_duration_seconds_sum counter");
   for (const [key, sum] of requestDurationSum.entries()) {
     const [method, route] = key.split("|");
     lines.push(
-      `komisar_http_request_duration_seconds_sum{method="${method}",route="${route}"} ${sum.toFixed(6)}`,
+      `headless_auth_http_request_duration_seconds_sum{method="${method}",route="${route}"} ${sum.toFixed(6)}`,
     );
   }
 
-  lines.push("# HELP komisar_http_request_duration_seconds_count Total HTTP request duration observations.");
-  lines.push("# TYPE komisar_http_request_duration_seconds_count counter");
+  lines.push("# HELP headless_auth_http_request_duration_seconds_count Total HTTP request duration observations.");
+  lines.push("# TYPE headless_auth_http_request_duration_seconds_count counter");
   for (const [key, count] of requestDurationCount.entries()) {
     const [method, route] = key.split("|");
     lines.push(
-      `komisar_http_request_duration_seconds_count{method="${method}",route="${route}"} ${count}`,
+      `headless_auth_http_request_duration_seconds_count{method="${method}",route="${route}"} ${count}`,
     );
   }
 
@@ -91,19 +91,19 @@ export async function renderPrometheusMetrics(deps: AppDeps): Promise<string> {
     const counts = await cachedTableCounts(deps.db);
     dbUp = 1;
     for (const [name, value] of Object.entries(counts)) {
-      lines.push(`# HELP komisar_${name}_total Current database count of ${name}.`);
-      lines.push(`# TYPE komisar_${name}_total gauge`);
-      lines.push(`komisar_${name}_total ${value}`);
+      lines.push(`# HELP headless_auth_${name}_total Current database count of ${name}.`);
+      lines.push(`# TYPE headless_auth_${name}_total gauge`);
+      lines.push(`headless_auth_${name}_total ${value}`);
     }
   } catch {
     dbUp = 0;
   }
 
-  lines.push("# HELP komisar_db_up Whether the configured database is readable (1 = up, 0 = down).");
-  lines.push("# TYPE komisar_db_up gauge");
-  lines.push(`komisar_db_up ${dbUp}`);
-  lines.push("# HELP komisar_draining Whether the API process is draining for graceful shutdown.");
-  lines.push("# TYPE komisar_draining gauge");
-  lines.push(`komisar_draining ${deps.isDraining?.() ? 1 : 0}`);
+  lines.push("# HELP headless_auth_db_up Whether the configured database is readable (1 = up, 0 = down).");
+  lines.push("# TYPE headless_auth_db_up gauge");
+  lines.push(`headless_auth_db_up ${dbUp}`);
+  lines.push("# HELP headless_auth_draining Whether the API process is draining for graceful shutdown.");
+  lines.push("# TYPE headless_auth_draining gauge");
+  lines.push(`headless_auth_draining ${deps.isDraining?.() ? 1 : 0}`);
   return `${lines.join("\n")}\n`;
 }

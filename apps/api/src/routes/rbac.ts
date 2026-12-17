@@ -4,8 +4,8 @@ import {
   GroupCreateRequestSchema,
   RbacNameSchema,
   RoleCreateRequestSchema,
-} from "@komisar/contracts";
-import { normalizeEmail, normalizeUsername, uuidv7 } from "@komisar/crypto";
+} from "@headless-auth/contracts";
+import { normalizeEmail, normalizeUsername, uuidv7 } from "@headless-auth/crypto";
 import {
   assignGroupToUser,
   assignRoleToGroup,
@@ -31,7 +31,7 @@ import {
   type GroupRow,
   type RoleRow,
   type UserRow,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { authenticateOperator } from "../lib/operator-auth.js";

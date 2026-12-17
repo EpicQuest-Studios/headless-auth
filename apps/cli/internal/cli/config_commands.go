@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/config"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/config"
 )
 
 func promptLine(runtime *Runtime, reader *bufio.Reader, label, current string) string {
@@ -71,11 +71,11 @@ func runConfigCommand(_ context.Context, runtime *Runtime, parsed parsedArgs) er
 		}
 		secretEnv := parsed.values["client-secret-env"]
 		if secretEnv == "" {
-			secretEnv = promptLine(runtime, reader, "Client secret environment variable", firstNonEmpty(existing.ClientSecretEnv, "KOMISAR_CLIENT_SECRET"))
+			secretEnv = promptLine(runtime, reader, "Client secret environment variable", firstNonEmpty(existing.ClientSecretEnv, "HEADLESS_AUTH_CLIENT_SECRET"))
 		}
 		tokenEnv := parsed.values["operator-token-env"]
 		if tokenEnv == "" {
-			tokenEnv = promptLine(runtime, reader, "Operator token environment variable", firstNonEmpty(existing.OperatorTokenEnv, "KOMISAR_OPERATOR_TOKEN"))
+			tokenEnv = promptLine(runtime, reader, "Operator token environment variable", firstNonEmpty(existing.OperatorTokenEnv, "HEADLESS_AUTH_OPERATOR_TOKEN"))
 		}
 		normalized, err := config.NormalizeURL(urlValue)
 		if err != nil {
@@ -157,7 +157,7 @@ func runConfigCommand(_ context.Context, runtime *Runtime, parsed parsedArgs) er
 			return writeJSON(stdout(runtime), map[string]any{"profiles": rows})
 		}
 		if len(names) == 0 {
-			fmt.Fprintln(stdout(runtime), "no profiles; run: komisarctl config init")
+			fmt.Fprintln(stdout(runtime), "no profiles; run: headlessauthctl config init")
 			return nil
 		}
 		for _, name := range names {

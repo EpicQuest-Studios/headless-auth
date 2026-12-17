@@ -8,7 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/EpicQuest-Studios/komisar/apps/cli/internal/client"
+	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -260,7 +260,7 @@ func (m Model) updateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "p":
 		if len(m.configFile.Profiles) == 0 {
-			m.status = "no profiles; run komisarctl config init"
+			m.status = "no profiles; run headlessauthctl config init"
 			return m, nil
 		}
 		m.modal = modalProfiles
@@ -480,7 +480,7 @@ func (m Model) headerLine() string {
 	if profile == "" {
 		profile = "default"
 	}
-	left := m.st.header.Render(" komisarctl ")
+	left := m.st.header.Render(" headlessauthctl ")
 	left += m.st.headerKey.Render(" " + safe(profile) + " ")
 	right := m.st.header.Render(truncMid(m.cfg.URL, max(10, m.width/2)) + " ")
 	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)

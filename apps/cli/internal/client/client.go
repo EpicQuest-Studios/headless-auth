@@ -1,4 +1,4 @@
-// Package client implements komisarctl's complete HTTP operator and
+// Package client implements headlessauthctl's complete HTTP operator and
 // relying-party-management API client. It talks only to the public HTTP API.
 package client
 
@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const userAgent = "komisarctl/0.1 (+https://github.com/EpicQuest-Studios/komisar)"
+const userAgent = "headlessauthctl/0.1 (+https://github.com/EpicQuest-Studios/headless-auth)"
 
 // OperatorAPI is the complete operator/RP-management surface consumed by both
 // the non-interactive CLI and the interactive TUI.

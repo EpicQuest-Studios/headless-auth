@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { getPowChallenge, insertPowChallenge, pruneExpired } from "@komisar/db";
+import { getPowChallenge, insertPowChallenge, pruneExpired } from "@headless-auth/db";
 import { countLeadingZeroBits, powSolutionHash } from "../src/lib/pow.js";
 import { createTestHarness, jsonRequest, pkcePair } from "./helpers.js";
 

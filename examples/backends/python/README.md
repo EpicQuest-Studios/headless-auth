@@ -1,4 +1,4 @@
-# Komisar backend example — Python
+# headless-auth backend example — Python
 
 `httpx` + [`PyJWT[crypto]`](https://pyjwt.readthedocs.io) (`PyJWKClient`) for the
 `POST /v1/token` code exchange and ES256 `id_token` verification; the demo HTTP
@@ -11,19 +11,19 @@ warning.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-KOMISAR_CLIENT_SECRET=your-secret python app.py
+HEADLESS_AUTH_CLIENT_SECRET=your-secret python app.py
 ```
 
-Environment: `KOMISAR_API_URL` (default `http://localhost:3000`),
-`KOMISAR_CLIENT_ID` (default `default`), `KOMISAR_CLIENT_SECRET` (default
-`dev-client-secret-change-me`), `KOMISAR_REDIRECT_URI` (default
+Environment: `HEADLESS_AUTH_API_URL` (default `http://localhost:3000`),
+`HEADLESS_AUTH_CLIENT_ID` (default `default`), `HEADLESS_AUTH_CLIENT_SECRET` (default
+`dev-client-secret-change-me`), `HEADLESS_AUTH_REDIRECT_URI` (default
 `http://localhost:4000/callback`), `PORT` (default `4000`).
 
 ## Endpoints
 
 - `POST /api/exchange` — body `{ "code", "codeVerifier", "nonce" }` from the
   browser callback; returns `{ ok, claims }` and sets an `HttpOnly`
-  `komisar_session` cookie.
+  `headless_auth_session` cookie.
 - `GET /api/me` — returns the verified claims for the session cookie.
 - `POST /api/logout` — clears the session.
 

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { envSchema, type Env } from "@komisar/config";
-import { createDb, type Db } from "@komisar/db";
+import { envSchema, type Env } from "@headless-auth/config";
+import { createDb, type Db } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
 import { ensureSigningKey } from "../src/lib/jwks.js";
 

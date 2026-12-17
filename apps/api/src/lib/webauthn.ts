@@ -8,8 +8,8 @@ import type {
   RegistrationResponseJSON,
   AuthenticationResponseJSON,
 } from "@simplewebauthn/server";
-import type { Env } from "@komisar/config";
-import { ACR_PASSKEY } from "@komisar/contracts";
+import type { Env } from "@headless-auth/config";
+import { ACR_PASSKEY } from "@headless-auth/contracts";
 
 export { ACR_PASSKEY };
 

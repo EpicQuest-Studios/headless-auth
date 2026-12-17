@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { isOriginAllowed, normalizeOrigin } from "@komisar/config";
+import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import {
   consumeActiveRecoveryCodesForUser,
   consumeRecoveryCode,
@@ -23,7 +23,7 @@ import {
   touchCredential,
   updateAuthRequest,
   updateCredentialCounter,
-} from "@komisar/db";
+} from "@headless-auth/db";
 import {
   derivePairwiseSub,
   hmacSha256,
@@ -34,7 +34,7 @@ import {
   sha256Base64url,
   userIdBytes,
   uuidv7,
-} from "@komisar/crypto";
+} from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
 import {
   ACR_PASSKEY,

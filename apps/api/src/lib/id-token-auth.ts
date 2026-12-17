@@ -1,5 +1,5 @@
 import { createLocalJWKSet, jwtVerify, type JWTPayload } from "jose";
-import type { UserRow } from "@komisar/db";
+import type { UserRow } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { loadPublicJwks } from "./jwks.js";
 import { resolveUserBySub } from "./user-resolution.js";

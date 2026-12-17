@@ -1,21 +1,21 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 
-// Komisar relying-party backend: exchange the browser's one-time authorization
+// headless-auth relying-party backend: exchange the browser's one-time authorization
 // code at POST /v1/token, verify the ES256 id_token against the service JWKS,
 // then establish an application-local session.
 
-const API_URL = process.env.KOMISAR_API_URL ?? "http://localhost:3000";
-const CLIENT_ID = process.env.KOMISAR_CLIENT_ID ?? "default";
-const CLIENT_SECRET = process.env.KOMISAR_CLIENT_SECRET ?? "dev-client-secret-change-me";
-const REDIRECT_URI = process.env.KOMISAR_REDIRECT_URI ?? "http://localhost:4000/callback";
+const API_URL = process.env.HEADLESS_AUTH_API_URL ?? "http://localhost:3000";
+const CLIENT_ID = process.env.HEADLESS_AUTH_CLIENT_ID ?? "default";
+const CLIENT_SECRET = process.env.HEADLESS_AUTH_CLIENT_SECRET ?? "dev-client-secret-change-me";
+const REDIRECT_URI = process.env.HEADLESS_AUTH_REDIRECT_URI ?? "http://localhost:4000/callback";
 const PORT = Number(process.env.PORT ?? 4000);
 
 const JWKS = createRemoteJWKSet(new URL(`${API_URL}/.well-known/jwks.json`));
 
 // Claims minted by POST /v1/token beyond the registered JWT set.
-export type KomisarClaims = JWTPayload & {
-  acr: string; // urn:komisar:acr:passkey | urn:komisar:acr:password | urn:komisar:acr:email
+export type HeadlessAuthClaims = JWTPayload & {
+  acr: string; // urn:headless-auth:acr:passkey | urn:headless-auth:acr:password | urn:headless-auth:acr:email
   rid: string; // auth request id
   amr?: string[]; // ["pop","uv"] passkey | ["pwd"] password | ["otp"] email
   preferred_username?: string;
@@ -38,9 +38,9 @@ interface ErrorEnvelope {
   error?: { code?: string; message?: string };
 }
 
-const sessions = new Map<string, KomisarClaims>();
+const sessions = new Map<string, HeadlessAuthClaims>();
 const MAX_SESSIONS = 1_000;
-const SESSION_COOKIE = "komisar_session";
+const SESSION_COOKIE = "headless_auth_session";
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -85,19 +85,19 @@ async function exchangeCode(code: string, codeVerifier: string): Promise<string>
 }
 
 // Step 4: verify signature (ES256 via remote JWKS), iss, aud, exp, and nonce.
-async function verifyIdToken(idToken: string, nonce: string): Promise<KomisarClaims> {
+async function verifyIdToken(idToken: string, nonce: string): Promise<HeadlessAuthClaims> {
   const { payload } = await jwtVerify(idToken, JWKS, {
     issuer: API_URL,
     audience: CLIENT_ID,
     algorithms: ["ES256"],
   });
   if (payload.nonce !== nonce) throw new Error("nonce mismatch");
-  return payload as KomisarClaims;
+  return payload as HeadlessAuthClaims;
 }
 
 // Step 5: create an application-local session. Replace the in-memory Map with
 // your real session store; the 120-second id_token itself is not a session.
-function createSession(claims: KomisarClaims, secure: boolean): string {
+function createSession(claims: HeadlessAuthClaims, secure: boolean): string {
   while (sessions.size >= MAX_SESSIONS) {
     const oldest = sessions.keys().next().value;
     if (oldest === undefined) break;
@@ -151,5 +151,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`komisar node example on http://localhost:${PORT} (api=${API_URL})`);
+  console.log(`headless-auth node example on http://localhost:${PORT} (api=${API_URL})`);
 });

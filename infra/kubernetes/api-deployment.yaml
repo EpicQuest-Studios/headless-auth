@@ -1,13 +1,13 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: komisar-api
-  namespace: komisar
+  name: headless-auth-api
+  namespace: headless-auth
   labels:
-    app.kubernetes.io/name: komisar-api
-    app.kubernetes.io/instance: komisar
+    app.kubernetes.io/name: headless-auth-api
+    app.kubernetes.io/instance: headless-auth
     app.kubernetes.io/component: api
-    app.kubernetes.io/part-of: komisar
+    app.kubernetes.io/part-of: headless-auth
 spec:
   replicas: 2
   revisionHistoryLimit: 5
@@ -18,15 +18,15 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: komisar-api
-      app.kubernetes.io/instance: komisar
+      app.kubernetes.io/name: headless-auth-api
+      app.kubernetes.io/instance: headless-auth
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: komisar-api
-        app.kubernetes.io/instance: komisar
+        app.kubernetes.io/name: headless-auth-api
+        app.kubernetes.io/instance: headless-auth
         app.kubernetes.io/component: api
-        app.kubernetes.io/part-of: komisar
+        app.kubernetes.io/part-of: headless-auth
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -44,46 +44,46 @@ spec:
               podAffinityTerm:
                 labelSelector:
                   matchLabels:
-                    app.kubernetes.io/name: komisar-api
-                    app.kubernetes.io/instance: komisar
+                    app.kubernetes.io/name: headless-auth-api
+                    app.kubernetes.io/instance: headless-auth
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: api
           # Build locally with:
-          # docker build -f infra/docker/Dockerfile -t komisar:local .
-          image: komisar:local
+          # docker build -f infra/docker/Dockerfile -t headless-auth:local .
+          image: headless-auth:local
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 3000
           envFrom:
             - configMapRef:
-                name: komisar-api-config
+                name: headless-auth-api-config
           env:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: komisar-api
+                  name: headless-auth-api
                   key: DATABASE_URL
             - name: CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: komisar-api
+                  name: headless-auth-api
                   key: CLIENT_SECRET
             - name: OPERATOR_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: komisar-api
+                  name: headless-auth-api
                   key: OPERATOR_TOKEN
             - name: APP_SUB_PEPPER
               valueFrom:
                 secretKeyRef:
-                  name: komisar-api
+                  name: headless-auth-api
                   key: APP_SUB_PEPPER
             - name: JWKS_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
-                  name: komisar-api
+                  name: headless-auth-api
                   key: JWKS_ENCRYPTION_KEY
           startupProbe:
             httpGet:
