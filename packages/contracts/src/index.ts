@@ -230,6 +230,7 @@ export const UserDescriptorSchema = z.object({
   createdAt: z.number().int(),
   hasPassword: z.boolean(),
   passkeyCount: z.number().int().nonnegative(),
+  totpEnabled: z.boolean(),
 });
 export type UserDescriptor = z.infer<typeof UserDescriptorSchema>;
 
@@ -489,3 +490,20 @@ export const DiscoveryDocumentSchema = z.object({
   claims_supported: z.array(z.string()),
 });
 export type DiscoveryDocument = z.infer<typeof DiscoveryDocumentSchema>;
+
+export const TotpEnrollResponseSchema = z.object({
+  secret: z.string(),
+  otpauth_uri: z.string(),
+});
+export type TotpEnrollResponse = z.infer<typeof TotpEnrollResponseSchema>;
+
+export const TotpConfirmRequestSchema = z.object({
+  code: z.string().min(6).max(16),
+});
+export type TotpConfirmRequest = z.infer<typeof TotpConfirmRequestSchema>;
+
+export const TotpConfirmResponseSchema = z.object({
+  ok: z.literal(true),
+  recoveryCodes: z.array(z.string()).length(10).optional(),
+});
+export type TotpConfirmResponse = z.infer<typeof TotpConfirmResponseSchema>;

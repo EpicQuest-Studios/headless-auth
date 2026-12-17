@@ -2,7 +2,12 @@ import { Hono, type Context } from "hono";
 import type { JWTPayload } from "jose";
 import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import {
+  confirmTotpCredential,
   consumeActiveRecoveryCodesForUser,
+  countActiveRecoveryCodesForUser,
+  deleteTotpCredential,
+  getTotpCredential,
+  upsertPendingTotpCredential,
   deleteCredentialForUser,
   deleteUser,
   getPasswordCredentialByUserId,
@@ -10,10 +15,23 @@ import {
   insertRecoveryCodes,
   listCredentialsForUser,
 } from "@headless-auth/db";
-import { hmacSha256, newRecoveryCode, uuidv7 } from "@headless-auth/crypto";
+import { TotpConfirmRequestSchema } from "@headless-auth/contracts";
+import {
+  base32Encode,
+  hmacSha256,
+  matchTotpStep,
+  newRecoveryCode,
+  newTotpSecret,
+  openSecret,
+  otpauthUri,
+  sealSecret,
+  uuidv7,
+} from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
+import { rateLimitExceeded } from "../lib/route-rate-limit.js";
+import { userRequiresTotp } from "../lib/totp.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { emitSecurityEvent } from "../lib/webhooks.js";
 import { credentialDescriptor } from "./token.js";
@@ -84,6 +102,7 @@ export function accountRoutes(deps: AppDeps) {
       email: auth.user.email,
       emailVerified: auth.user.email !== null && auth.user.email_verified_at !== null,
       hasPassword: password !== undefined,
+      totpEnabled: await userRequiresTotp(deps.db, auth.user.id),
       credentials: credentials.map(credentialDescriptor),
     });
   });
@@ -186,6 +205,115 @@ export function accountRoutes(deps: AppDeps) {
       return c.json(err("unauthorized", "a valid bearer id_token is required"), 401);
     }
     return c.json({ recoveryCodes: result.recoveryCodes });
+  });
+
+  // Start TOTP set-up: a fresh secret, not yet enforced until confirmed.
+  app.post("/v1/inline/account/totp/enroll", async (c) => {
+    const auth = await requireAccountUser(deps, c);
+    if ("failure" in auth) return auth.failure;
+    const stale = staleAuthFailure(c, auth.claims);
+    if (stale) return stale;
+    if (!deps.env.TOTP_ENABLED) {
+      return c.json(err("feature_disabled", "TOTP set-up is disabled"), 404);
+    }
+
+    const secret = newTotpSecret();
+    const stored = await upsertPendingTotpCredential(deps.db, {
+      userId: auth.user.id,
+      secret: sealSecret(secret, deps.env.TOTP_ENCRYPTION_KEY),
+    });
+    if (!stored) {
+      return c.json(err("totp_already_enabled", "TOTP is already enabled"), 409);
+    }
+    return c.json({
+      secret: base32Encode(secret),
+      otpauth_uri: otpauthUri({
+        secret,
+        issuer: deps.env.RP_NAME,
+        account: auth.user.username ?? auth.user.email ?? auth.sub,
+      }),
+    });
+  });
+
+  // Proving one code turns TOTP on. Recovery codes are issued only when the
+  // account has none left, so a saved set is never silently voided.
+  app.post("/v1/inline/account/totp/confirm", async (c) => {
+    const auth = await requireAccountUser(deps, c);
+    if ("failure" in auth) return auth.failure;
+    const stale = staleAuthFailure(c, auth.claims);
+    if (stale) return stale;
+    if (!deps.env.TOTP_ENABLED) {
+      return c.json(err("feature_disabled", "TOTP set-up is disabled"), 404);
+    }
+    const body = TotpConfirmRequestSchema.parse(await c.req.json());
+    if (
+      await rateLimitExceeded(deps, c, [
+        { key: "totp-confirm", limit: 10, windowSeconds: 300 },
+        { key: `totp-confirm:${auth.user.id}`, limit: 5, windowSeconds: 300, perIp: false },
+      ])
+    ) {
+      c.header("retry-after", "300");
+      return c.json(err("rate_limited", "too many requests"), 429);
+    }
+
+    const pending = await getTotpCredential(deps.db, auth.user.id);
+    if (pending && pending.confirmed_at !== null) {
+      return c.json(err("totp_already_enabled", "TOTP is already enabled"), 409);
+    }
+    const step = pending
+      ? matchTotpStep(
+          openSecret(pending.secret, deps.env.TOTP_ENCRYPTION_KEY),
+          body.code.replace(/\s+/g, ""),
+          Date.now(),
+          null,
+        )
+      : null;
+    if (step === null) return c.json(err("invalid_code", "code is invalid"), 401);
+
+    const result = await transact(deps.db, async (tx) => {
+      if (!(await confirmTotpCredential(tx, auth.user.id, step))) abortTx("invalid_code");
+      let recoveryCodes: string[] | undefined;
+      if ((await countActiveRecoveryCodesForUser(tx, auth.user.id)) === 0) {
+        recoveryCodes = Array.from({ length: 10 }, () => newRecoveryCode());
+        await insertRecoveryCodes(
+          tx,
+          auth.user.id,
+          recoveryCodes.map((code) => ({
+            id: uuidv7(),
+            codeHmac: hmacSha256(deps.env.APP_SUB_PEPPER, code),
+          })),
+        );
+      }
+      await audit(tx, "totp.enabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
+      return { recoveryCodes };
+    });
+
+    if ("error" in result) return c.json(err("invalid_code", "code is invalid"), 401);
+    return c.json({
+      ok: true,
+      ...(result.recoveryCodes ? { recoveryCodes: result.recoveryCodes } : {}),
+    });
+  });
+
+  app.delete("/v1/inline/account/totp", async (c) => {
+    const auth = await requireAccountUser(deps, c);
+    if ("failure" in auth) return auth.failure;
+    const stale = staleAuthFailure(c, auth.claims);
+    if (stale) return stale;
+
+    const result = await transact(deps.db, async (tx) => {
+      if (!(await userRequiresTotp(tx, auth.user.id))) abortTx("not_found");
+      await deleteTotpCredential(tx, auth.user.id);
+      await audit(tx, "totp.disabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
+      return { ok: true };
+    });
+    if ("error" in result) return c.json(err("not_found", "TOTP is not enabled"), 404);
+    void emitSecurityEvent(deps, {
+      type: "totp.disabled",
+      sub: auth.sub,
+      actor: `user:${auth.sub}`,
+    });
+    return c.json({ ok: true });
   });
 
   // Self-service GDPR Art. 17 erasure. The users-row delete cascades passkeys,

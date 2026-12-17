@@ -54,6 +54,7 @@ function userDescriptor(deps: AppDeps, row: UserQueryRow) {
     createdAt: row.created_at,
     hasPassword: row.hasPassword,
     passkeyCount: row.passkeyCount,
+    totpEnabled: row.totpEnabled,
   };
 }
 

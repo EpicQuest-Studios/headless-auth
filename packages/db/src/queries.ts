@@ -1186,6 +1186,7 @@ export interface AuditQueryOptions {
 export interface UserQueryRow extends UserRow {
   passkeyCount: number;
   hasPassword: boolean;
+  totpEnabled: boolean;
 }
 
 export type RegistrationInviteQueryRow = Pick<
@@ -1387,6 +1388,7 @@ const USER_SORT_SPECS: Record<UserQuerySort, SortSpec> = {
 interface UserQuerySqlRow extends UserRow {
   passkey_count: number | bigint;
   has_password: number | boolean;
+  totp_enabled: number | boolean;
   __sortKey: unknown;
 }
 
@@ -1418,7 +1420,8 @@ export async function queryUsers(
   const rows = await db.all<UserQuerySqlRow>(
     `SELECT u.id, u.username, u.pairwise_sub, u.email, u.email_verified_at, u.status, u.created_at,
             (SELECT CAST(count(*) AS integer) FROM webauthn_credentials wc WHERE wc.user_id = u.id) AS passkey_count,
-            CASE WHEN EXISTS (SELECT 1 FROM password_credentials pc WHERE pc.user_id = u.id) THEN 1 ELSE 0 END AS has_password${keyset.selectSql}
+            CASE WHEN EXISTS (SELECT 1 FROM password_credentials pc WHERE pc.user_id = u.id) THEN 1 ELSE 0 END AS has_password,
+            CASE WHEN EXISTS (SELECT 1 FROM totp_credentials tc WHERE tc.user_id = u.id AND tc.confirmed_at IS NOT NULL) THEN 1 ELSE 0 END AS totp_enabled${keyset.selectSql}
      FROM users u
      ${whereClause([...conditions])}
      ORDER BY ${keyset.orderBySql}
@@ -1439,6 +1442,7 @@ export async function queryUsers(
       created_at: row.created_at,
       passkeyCount: Number(row.passkey_count),
       hasPassword: row.has_password === true || Number(row.has_password) === 1,
+      totpEnabled: row.totp_enabled === true || Number(row.totp_enabled) === 1,
     })),
     nextCursor: page.nextCursor,
   };

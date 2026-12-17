@@ -276,6 +276,80 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ReauthRequired' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/inline/account/totp/enroll:
+    post:
+      tags: [relying-party]
+      summary: start TOTP set-up — user self-service
+      description: >
+        Returns a new base32 secret and otpauth:// URI. Nothing is enforced
+        until /v1/inline/account/totp/confirm accepts a code. Requires a fresh
+        auth_time (at most 900 seconds old). Returns 404 feature_disabled unless
+        TOTP_ENABLED=true and 409 totp_already_enabled when TOTP is already on.
+      security: [{ bearerIdToken: [] }]
+      responses:
+        '200':
+          description: pending authenticator secret
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_uri]
+                properties:
+                  secret: { type: string, description: base32 secret for manual entry }
+                  otpauth_uri: { type: string, description: render as a QR code }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ReauthRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: TOTP already enabled }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/inline/account/totp/confirm:
+    post:
+      tags: [relying-party]
+      summary: confirm TOTP set-up with a code — user self-service
+      description: >
+        Turns TOTP on. Ten single-use recovery codes are returned once, only
+        when the account has no unused ones; existing codes stay valid. Requires
+        a fresh auth_time.
+      security: [{ bearerIdToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties: { code: { type: string } }
+      responses:
+        '200':
+          description: TOTP enabled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  recoveryCodes:
+                    type: array
+                    minItems: 10
+                    maxItems: 10
+                    items: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ReauthRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: TOTP already enabled }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/inline/account/totp:
+    delete:
+      tags: [relying-party]
+      summary: turn TOTP off — user self-service
+      security: [{ bearerIdToken: [] }]
+      responses:
+        '200': { description: TOTP disabled }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ReauthRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/account:
     delete:
       tags: [relying-party]
@@ -1084,6 +1158,18 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/users/{sub}/totp:
+    delete:
+      tags: [operator]
+      summary: reset a user's TOTP after a lost authenticator — server side only
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: sub, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: TOTP removed }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/users/{sub}/credentials:
     get:
       tags: [operator]
@@ -1464,13 +1550,14 @@ components:
           items: { $ref: '#/components/schemas/CredentialDescriptor' }
     AccountCredentials:
       type: object
-      required: [sub, username, email, emailVerified, hasPassword, credentials]
+      required: [sub, username, email, emailVerified, hasPassword, totpEnabled, credentials]
       properties:
         sub: { type: string, description: pairwise subject from the bearer id_token }
         username: { type: string, nullable: true }
         email: { type: string, nullable: true }
         emailVerified: { type: boolean }
         hasPassword: { type: boolean, description: whether a password credential exists; hashes are never exposed }
+        totpEnabled: { type: boolean }
         credentials:
           type: array
           items: { $ref: '#/components/schemas/CredentialDescriptor' }
@@ -1575,7 +1662,7 @@ components:
         emailVerified: { type: boolean }
     UserDescriptor:
       type: object
-      required: [sub, username, email, emailVerified, status, createdAt, hasPassword, passkeyCount]
+      required: [sub, username, email, emailVerified, status, createdAt, hasPassword, passkeyCount, totpEnabled]
       properties:
         sub: { type: string, description: pairwise subject computed for this relying party }
         username: { type: string, nullable: true }
@@ -1585,6 +1672,7 @@ components:
         createdAt: { type: integer, description: epoch milliseconds }
         hasPassword: { type: boolean, description: whether a password credential exists; hashes are never exposed }
         passkeyCount: { type: integer, minimum: 0 }
+        totpEnabled: { type: boolean }
     UserList:
       type: object
       required: [users, nextCursor]

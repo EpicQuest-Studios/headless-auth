@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   consumeAuthorizationCode,
   deleteCredentialForUser,
+  deleteTotpCredential,
   deleteUser,
   getAuthRequest,
   getAuthorizationCodeByHash,
@@ -28,6 +29,7 @@ import { ACR_EMAIL, ACR_PASSKEY, ACR_PASSWORD } from "@headless-auth/contracts";
 import type { AppDeps } from "../app.js";
 import { ensureSigningKey, loadPublicJwks, loadSigningKey } from "../lib/jwks.js";
 import { audit, reqMeta } from "../lib/audit.js";
+import { userRequiresTotp } from "../lib/totp.js";
 import { clientCredentialsValid, parseBasicAuth } from "../lib/rp-auth.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
 import { abortTx, transact } from "../lib/tx.js";
@@ -236,6 +238,7 @@ export function tokenRoutes(deps: AppDeps) {
       createdAt: user.created_at,
       hasPassword: Boolean(passwordCred),
       passkeyCount: credentials.length,
+      totpEnabled: await userRequiresTotp(deps.db, user.id),
     });
   });
 
@@ -336,6 +339,26 @@ export function tokenRoutes(deps: AppDeps) {
       data: { credentialId },
     });
     return c.json({ ok: true, remainingCredentials: result.remaining });
+  });
+
+  // Lost-authenticator escape hatch: the next sign-in asks for no code.
+  app.delete("/v1/users/:sub/totp", async (c) => {
+    const sub = c.req.param("sub");
+    if (!operatorAuthorized(c, deps)) {
+      return c.json(err("unauthorized", "invalid operator token"), 401);
+    }
+    const user = await resolveUserBySub(deps, sub);
+    if (!user) return c.json(err("not_found", "user not found"), 404);
+
+    const reset = await withTx(deps.db, async (tx) => {
+      if (!(await userRequiresTotp(tx, user.id))) return false;
+      await deleteTotpCredential(tx, user.id);
+      await audit(tx, "totp.reset", sub, "operator", reqMeta(c, deps.env));
+      return true;
+    });
+    if (!reset) return c.json(err("not_found", "TOTP is not enabled"), 404);
+    void emitSecurityEvent(deps, { type: "totp.reset", sub, actor: "operator" });
+    return c.json({ ok: true });
   });
 
   app.get("/.well-known/jwks.json", async (c) => {
