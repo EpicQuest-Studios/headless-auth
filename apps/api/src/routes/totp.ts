@@ -106,18 +106,22 @@ export function totpRoutes(deps: AppDeps) {
       return c.json(deadChallenge, 401);
     }
     const userId = request.user_id;
+    // Recovery codes are 96-bit, so they need no daily cap. Their own bucket also
+    // leaves the owner a way in when someone else has used up the day's guesses.
+    const factor = body.recovery_code !== undefined ? "totp-recovery" : "totp-verify";
     if (
       await rateLimitExceeded(deps, c, [
-        { key: `totp-verify:${userId}`, limit: 5, windowSeconds: 300, perIp: false },
+        { key: `${factor}:${userId}`, limit: 5, windowSeconds: 300, perIp: false },
       ])
     ) {
       return limited();
     }
     // The short window alone would still allow ~1,400 guesses a day.
     if (
-      await rateLimitExceeded(deps, c, [
+      body.recovery_code === undefined &&
+      (await rateLimitExceeded(deps, c, [
         { key: `totp-verify-day:${userId}`, limit: 100, windowSeconds: 86_400, perIp: false },
-      ])
+      ]))
     ) {
       return limited("86400");
     }
@@ -147,7 +151,9 @@ export function totpRoutes(deps: AppDeps) {
           Date.now(),
           credential.last_used_step,
         );
-        if (step === null || !(await advanceTotpStep(tx, userId, step))) abortTx("invalid_code");
+        if (step === null || !(await advanceTotpStep(tx, userId, credential.secret, step))) {
+          abortTx("invalid_code");
+        }
         secondFactor = "totp";
       }
 

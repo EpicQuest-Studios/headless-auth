@@ -10,7 +10,7 @@ import {
   listCredentialsForUser,
   listUsers,
   updateUserEmail,
-  upsertPasswordCredential, confirmTotpCredential } from "@headless-auth/db";
+  upsertPasswordCredential, confirmTotpCredential, getTotpCredential } from "@headless-auth/db";
 import { hashPassword, sha256, signAssertion, uuidv7 } from "@headless-auth/crypto";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
@@ -207,7 +207,9 @@ describe("user-scoped self-service account management", () => {
     });
     const { secret } = (await started.json()) as { secret: string };
     expect(secret).toBeTruthy();
-    await confirmTotpCredential(h.db, (await h.db.get<{ id: string }>("SELECT id FROM users"))!.id, 0);
+    const { id } = (await h.db.get<{ id: string }>("SELECT id FROM users"))!;
+    const stored = (await getTotpCredential(h.db, id))!.secret;
+    expect(await confirmTotpCredential(h.db, id, stored, 0)).toBe(true);
 
     const claims = claimsOf(await freshTokenFor(h, credentialId)) as { amr?: string[] };
     expect(claims.amr ?? []).not.toContain("mfa");

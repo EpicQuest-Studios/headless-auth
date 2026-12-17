@@ -651,6 +651,15 @@ export function inlineRoutes(deps: AppDeps) {
         user = await getUserById(tx, ctx.pendingUserId);
       }
       if (!user || user.status !== "active") abortTx("forbidden");
+      // The check at recover/options can be minutes old: TOTP may have been
+      // enabled, or the last passkey revoked, since then.
+      if (
+        req.kind === "recover" &&
+        (await userRequiresTotp(tx, user.id)) &&
+        (await listCredentialsForUser(tx, user.id)).length === 0
+      ) {
+        abortTx("invalid_code");
+      }
 
       if (req.kind === "register" && deps.env.REGISTRATION_MODE === "invite") {
         if (!ctx.inviteId) abortTx("invite_required");

@@ -11,6 +11,20 @@ import {
   type TestHarness,
 } from "./helpers.js";
 
+// Only the recovery ceremony below needs an authenticator.
+vi.mock("@simplewebauthn/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@simplewebauthn/server")>()),
+  verifyRegistrationResponse: vi.fn(async (opts: { response: { id: string } }) => ({
+    verified: true,
+    registrationInfo: {
+      credential: { id: opts.response.id, publicKey: new Uint8Array([4, 1]), counter: 0 },
+      credentialDeviceType: "singleDevice",
+      credentialBackedUp: false,
+      aaguid: "00000000-0000-0000-0000-000000000000",
+    },
+  })),
+}));
+
 const RP_ORIGIN = "http://localhost:4000";
 const REDIRECT_URI = `${RP_ORIGIN}/callback`;
 const PASSWORD = "correct horse battery staple";
@@ -58,10 +72,11 @@ function account(
   path: string,
   token: string,
   body?: unknown,
+  headers: Record<string, string> = {},
 ) {
   return h.app.request(`http://test.local${path}`, {
     method,
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 }
@@ -184,8 +199,8 @@ describe("TOTP set-up", () => {
     }
   });
 
-  it("rate limits confirmation guesses", async () => {
-    const h = await harness();
+  it("rate limits confirmation guesses per user across addresses", async () => {
+    const h = await harness(rotatingIps);
     const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
     const { token } = await register(h, "ann");
     await account(h, "POST", "/v1/inline/account/totp/enroll", token);
@@ -193,7 +208,7 @@ describe("TOTP set-up", () => {
     for (let i = 0; i < 6; i++) {
       const res = await account(limited, "POST", "/v1/inline/account/totp/confirm", token, {
         code: await codeFor(h, "ann", 5),
-      });
+      }, fromIp(i));
       statuses.push(res.status);
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
@@ -259,14 +274,19 @@ function verifyStep(
   token: string,
   factor: { code?: string; recovery_code?: string },
   redirectUri = REDIRECT_URI,
+  headers: Record<string, string> = {},
 ) {
   return jsonRequest(
     h.app,
     "/v1/inline/totp/verify",
     { totp_token: token, redirect_uri: redirectUri, ...factor },
-    { origin: RP_ORIGIN },
+    { origin: RP_ORIGIN, headers },
   );
 }
+
+/** A different client address per request, so only per-user limits can trip. */
+const fromIp = (n: number) => ({ "x-real-ip": `203.0.113.${n + 1}` });
+const rotatingIps = { CLIENT_IP_HEADER: "x-real-ip" } as const;
 
 /** An enrolled password user with a challenge already open. */
 async function challenged(h: TestHarness, username = "ann") {
@@ -334,6 +354,28 @@ describe("TOTP at sign-in", () => {
       verifyStep(h, totpToken, { recovery_code: recoveryCodes[0]! }),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+    const lost = results.findIndex((r) => r.status === 401);
+    expect(await errorCode(results[lost]!)).toBe("invalid_totp_token");
+    const requestId = totpToken.slice("ttc_".length, totpToken.indexOf("."));
+    expect(
+      await h.db.all("SELECT id FROM authorization_codes WHERE auth_request_id = ?", requestId),
+    ).toHaveLength(1);
+    // The losing request spends nothing: at most the winner's recovery code is gone.
+    expect(
+      await h.db.all("SELECT id FROM recovery_codes WHERE consumed_at IS NOT NULL"),
+    ).toHaveLength(lost === 1 ? 0 : 1);
+  });
+
+  it("lets one code finish only one of two challenges verified at once", async () => {
+    const h = await harness();
+    const { totpToken } = await challenged(h);
+    const second = await reopen(h);
+    const code = await codeFor(h, "ann");
+    const results = await Promise.all([
+      verifyStep(h, totpToken, { code }),
+      verifyStep(h, second, { code }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
   });
 
   it("accepts each recovery code once, and only the user's own", async () => {
@@ -369,7 +411,8 @@ describe("TOTP at sign-in", () => {
       expect(await errorCode(res)).toBe("invalid_totp_token");
     };
     await expectDead(await verifyStep(h, "ttc_nope", { code }));
-    await expectDead(await verifyStep(h, `${totpToken}x`, { code }));
+    const forged = totpToken.slice(0, -1) + (totpToken.endsWith("A") ? "B" : "A");
+    await expectDead(await verifyStep(h, forged, { code }));
     await expectDead(await verifyStep(h, totpToken, { code }, `${RP_ORIGIN}/other`));
 
     await h.db.run("UPDATE auth_requests SET expires_at = ? WHERE status = 'pending'", Date.now() - 1);
@@ -430,20 +473,21 @@ describe("TOTP at sign-in", () => {
     expect((await verifyStep(off, step.body.totp_token!, { code: await codeFor(h, "ann") })).status).toBe(200);
   });
 
-  it("limits guessing to five tries per user", async () => {
-    const h = await harness();
+  it("limits guessing to five tries per user across addresses", async () => {
+    const h = await harness(rotatingIps);
     const { totpToken } = await challenged(h);
     const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) {
-      statuses.push((await verifyStep(limited, totpToken, { code: await codeFor(h, "ann", 5) })).status);
+      const code = await codeFor(h, "ann", 5);
+      statuses.push((await verifyStep(limited, totpToken, { code }, REDIRECT_URI, fromIp(i))).status);
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
   });
 
   it("caps a user's guesses per day, not only per five minutes", async () => {
-    const h = await harness();
-    await challenged(h);
+    const h = await harness(rotatingIps);
+    const { recoveryCodes } = await challenged(h);
     const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -454,15 +498,68 @@ describe("TOTP at sign-in", () => {
         vi.setSystemTime(base + round * 360_000);
         const totpToken = await reopen(h);
         for (let i = 0; i < 4; i++) {
-          const res = await verifyStep(limited, totpToken, { code: await codeFor(h, "ann", 5) });
+          const code = await codeFor(h, "ann", 5);
+          const res = await verifyStep(limited, totpToken, { code }, REDIRECT_URI, fromIp(statuses.length));
           statuses.push(res.status);
         }
       }
       expect(statuses.slice(0, 100)).toEqual(Array(100).fill(401));
       expect(statuses.slice(100)).toEqual(Array(4).fill(429));
+      // Someone holding only the password must not be able to lock the owner out
+      // of their recovery codes as well.
+      const totpToken = await reopen(h);
+      const recovered = await verifyStep(limited, totpToken, { recovery_code: recoveryCodes[0]! });
+      expect(recovered.status).toBe(200);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("limits recovery code guesses to five per user", async () => {
+    const h = await harness(rotatingIps);
+    const { totpToken } = await challenged(h);
+    const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const factor = { recovery_code: "pkr-wrong000-wrong000" };
+      statuses.push((await verifyStep(limited, totpToken, factor, REDIRECT_URI, fromIp(i))).status);
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
+  it("refuses a recovery ceremony that was opened before TOTP was enabled", async () => {
+    const h = await harness();
+    const { token } = await register(h, "ann");
+    const rotated = await account(h, "POST", "/v1/inline/account/recovery-codes/rotate", token);
+    const { recoveryCodes } = (await rotated.json()) as { recoveryCodes: string[] };
+    const started = await jsonRequest(
+      h.app,
+      "/v1/inline/recover/options",
+      {
+        client_id: h.env.CLIENT_ID,
+        redirect_uri: REDIRECT_URI,
+        code_challenge: pkcePair().challenge,
+        recovery_code: recoveryCodes[0]!,
+      },
+      { origin: RP_ORIGIN },
+    );
+    expect(started.status).toBe(201);
+    const { requestId, bindToken } = (await started.json()) as {
+      requestId: string;
+      bindToken: string;
+    };
+
+    await enroll(h, "ann", token);
+
+    const finished = await jsonRequest(
+      h.app,
+      "/v1/inline/recover/verify",
+      { requestId, bindToken, response: { id: "attacker-key", rawId: "attacker-key" } },
+      { origin: RP_ORIGIN },
+    );
+    expect(finished.status).toBe(400);
+    expect(await errorCode(finished)).toBe("invalid_code");
+    expect(await h.db.all("SELECT id FROM webauthn_credentials")).toHaveLength(0);
   });
 
   it("does not let a recovery code alone replace password and TOTP", async () => {

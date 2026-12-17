@@ -20,8 +20,8 @@ describe("TOTP credential storage", () => {
       expect((await getTotpCredential(db, "u"))?.secret).toBe("two");
       expect((await getTotpCredential(db, "u"))?.confirmed_at).toBeNull();
 
-      expect(await confirmTotpCredential(db, "u", 100, 5000)).toBe(true);
-      expect(await confirmTotpCredential(db, "u", 101, 6000)).toBe(false);
+      expect(await confirmTotpCredential(db, "u", "two", 100, 5000)).toBe(true);
+      expect(await confirmTotpCredential(db, "u", "two", 101, 6000)).toBe(false);
       expect(await upsertPendingTotpCredential(db, { userId: "u", secret: "three" })).toBe(false);
       const row = await getTotpCredential(db, "u");
       expect(row?.secret).toBe("two");
@@ -37,12 +37,28 @@ describe("TOTP credential storage", () => {
     try {
       await insertUser(db, { id: "u" });
       await upsertPendingTotpCredential(db, { userId: "u", secret: "s" });
-      await confirmTotpCredential(db, "u", 100);
-      expect(await advanceTotpStep(db, "u", 100)).toBe(false);
-      expect(await advanceTotpStep(db, "u", 99)).toBe(false);
-      expect(await advanceTotpStep(db, "u", 101)).toBe(true);
-      expect(await advanceTotpStep(db, "u", 101)).toBe(false);
-      expect(await advanceTotpStep(db, "nobody", 500)).toBe(false);
+      await confirmTotpCredential(db, "u", "s", 100);
+      expect(await advanceTotpStep(db, "u", "s", 100)).toBe(false);
+      expect(await advanceTotpStep(db, "u", "s", 99)).toBe(false);
+      expect(await advanceTotpStep(db, "u", "s", 101)).toBe(true);
+      expect(await advanceTotpStep(db, "u", "s", 101)).toBe(false);
+      expect(await advanceTotpStep(db, "nobody", "s", 500)).toBe(false);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("neither confirms nor spends a step on a replaced or unconfirmed secret", async () => {
+    const db = await createDb(":memory:");
+    try {
+      await insertUser(db, { id: "u" });
+      await upsertPendingTotpCredential(db, { userId: "u", secret: "one" });
+      await upsertPendingTotpCredential(db, { userId: "u", secret: "two" });
+      expect(await confirmTotpCredential(db, "u", "one", 100)).toBe(false);
+      expect(await advanceTotpStep(db, "u", "two", 100)).toBe(false);
+      expect(await confirmTotpCredential(db, "u", "two", 100)).toBe(true);
+      expect(await advanceTotpStep(db, "u", "one", 101)).toBe(false);
+      expect((await getTotpCredential(db, "u"))?.last_used_step).toBe(100);
     } finally {
       await db.close();
     }

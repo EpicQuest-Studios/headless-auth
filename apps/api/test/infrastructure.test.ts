@@ -539,6 +539,13 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
     expect(await limiter.check("acct:user-lockout", 2, 60)).toBe(-1);
   });
 
+  it("does not let short-lived account buckets evict a day-long one", async () => {
+    const limiter = createMemoryRateLimiter({ maxEntries: 5 });
+    expect(await limiter.check("acct:daily-cap", 1, 86_400)).toBe(0);
+    for (let i = 0; i < 20; i++) await limiter.check(`acct:flood-${i}`, 2, 300);
+    expect(await limiter.check("acct:daily-cap", 1, 86_400)).toBe(-1);
+  });
+
   it("trusts only the configured CLIENT_IP_HEADER and falls back to the socket peer", () => {
     const headers: Record<string, string> = {
       "cf-connecting-ip": "198.51.100.99",

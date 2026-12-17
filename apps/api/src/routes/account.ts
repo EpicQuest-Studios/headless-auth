@@ -268,10 +268,12 @@ export function accountRoutes(deps: AppDeps) {
           null,
         )
       : null;
-    if (step === null) return c.json(err("invalid_code", "code is invalid"), 401);
+    if (!pending || step === null) return c.json(err("invalid_code", "code is invalid"), 401);
 
     const result = await transact(deps.db, async (tx) => {
-      if (!(await confirmTotpCredential(tx, auth.user.id, step))) abortTx("invalid_code");
+      if (!(await confirmTotpCredential(tx, auth.user.id, pending.secret, step))) {
+        abortTx("invalid_code");
+      }
       let recoveryCodes: string[] | undefined;
       if ((await countActiveRecoveryCodesForUser(tx, auth.user.id)) === 0) {
         recoveryCodes = Array.from({ length: 10 }, () => newRecoveryCode());

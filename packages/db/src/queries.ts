@@ -571,29 +571,42 @@ export async function upsertPendingTotpCredential(
   return result.changes === 1;
 }
 
+/** Confirm exactly the secret the code was checked against, not a newer one. */
 export async function confirmTotpCredential(
   db: Db,
   userId: string,
+  secret: string,
   step: number,
   at = now(),
 ): Promise<boolean> {
   const result = await db.run(
     `UPDATE totp_credentials SET confirmed_at = ?, last_used_step = ?
-     WHERE user_id = ? AND confirmed_at IS NULL`,
+     WHERE user_id = ? AND secret = ? AND confirmed_at IS NULL`,
     at,
     step,
     userId,
+    secret,
   );
   return result.changes === 1;
 }
 
-/** Claim a time step; false when it (or a later one) was already used. */
-export async function advanceTotpStep(db: Db, userId: string, step: number): Promise<boolean> {
+/**
+ * Claim a time step; false when it (or a later one) was already used, or the
+ * confirmed secret is no longer the one the code was checked against.
+ */
+export async function advanceTotpStep(
+  db: Db,
+  userId: string,
+  secret: string,
+  step: number,
+): Promise<boolean> {
   const result = await db.run(
     `UPDATE totp_credentials SET last_used_step = ?
-     WHERE user_id = ? AND (last_used_step IS NULL OR last_used_step < ?)`,
+     WHERE user_id = ? AND secret = ? AND confirmed_at IS NOT NULL
+       AND (last_used_step IS NULL OR last_used_step < ?)`,
     step,
     userId,
+    secret,
     step,
   );
   return result.changes === 1;

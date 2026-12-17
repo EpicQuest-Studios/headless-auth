@@ -333,8 +333,9 @@ curl -X POST http://localhost:3000/v1/inline/totp/verify \
 ```
 
 The id_token keeps its `acr`; `amr` becomes `["pwd","otp","mfa"]` or
-`["otp","mfa"]`. A code is accepted once, and attempts are limited to 5 per user
-per 5 minutes and 100 per 24 hours.
+`["otp","mfa"]`. A code is accepted once. Authenticator codes are limited to 5
+attempts per user per 5 minutes and 100 per 24 hours; recovery codes have their
+own limit of 5 per 5 minutes, so they still work when the daily cap is used up.
 
 **Lost authenticator.** In order of preference:
 

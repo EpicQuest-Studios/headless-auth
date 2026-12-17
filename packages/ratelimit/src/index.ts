@@ -21,6 +21,9 @@ export function createMemoryRateLimiter(
   const maxEntries = opts.maxEntries ?? 10_000;
   const ipBuckets = new Map<string, { count: number; resetAt: number }>();
   const acctBuckets = new Map<string, { count: number; resetAt: number }>();
+  // Day-long caps get their own map: eviction drops the oldest entry first, so a
+  // flood of short-lived keys would otherwise reset them.
+  const longBuckets = new Map<string, { count: number; resetAt: number }>();
   let ops = 0;
 
   const sweep = (
@@ -40,7 +43,8 @@ export function createMemoryRateLimiter(
   return {
     async check(key, limit, windowSeconds) {
       const now = Date.now();
-      const buckets = key.startsWith("acct:") ? acctBuckets : ipBuckets;
+      const shortBuckets = key.startsWith("acct:") ? acctBuckets : ipBuckets;
+      const buckets = windowSeconds > 3600 ? longBuckets : shortBuckets;
       if (++ops % 256 === 0 || buckets.size >= maxEntries) sweep(buckets, now);
       const bucket = buckets.get(key);
       if (!bucket || bucket.resetAt <= now) {

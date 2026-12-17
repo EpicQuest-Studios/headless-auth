@@ -185,11 +185,9 @@ describe("passwordless email login", () => {
     const h = await createHarness();
     const user = await insertEmailUser(h, { email: "totp@example.com" });
     const secret = Buffer.from("12345678901234567890");
-    await upsertPendingTotpCredential(h.db, {
-      userId: user.id,
-      secret: sealSecret(secret, h.env.TOTP_ENCRYPTION_KEY),
-    });
-    await confirmTotpCredential(h.db, user.id, 0);
+    const sealed = sealSecret(secret, h.env.TOTP_ENCRYPTION_KEY);
+    await upsertPendingTotpCredential(h.db, { userId: user.id, secret: sealed });
+    expect(await confirmTotpCredential(h.db, user.id, sealed, 0)).toBe(true);
 
     const start = await emailLoginStart(h, "totp@example.com");
     const confirm = await emailLoginConfirm(h, {

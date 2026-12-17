@@ -211,7 +211,8 @@ paths:
         authorization code. Send its totp_token here with exactly one of code
         (authenticator app) or recovery_code (single use). The challenge lives
         300 seconds and yields one authorization code. A code is never accepted
-        twice. Attempts are limited to 5 per user per 5 minutes and 100 per 24 hours.
+        twice. Per user, code is limited to 5 attempts per 5 minutes and 100 per
+        24 hours; recovery_code has its own limit of 5 per 5 minutes.
         401 invalid_totp_token means start the sign-in again.
       requestBody:
         required: true
