@@ -145,6 +145,13 @@ password at /password/set with a recent bearer id_token or RP credentials+sub.
 Password users can add a passkey by sending that bearer id_token to
 /v1/inline/credentials/add/options, then verifying the new attestation normally;
 all methods resolve to the same pairwise sub.
+TOTP is an optional second factor for password and email-code sign-in only.
+TOTP_ENABLED=true lets users set it up at POST
+/v1/inline/account/totp/enroll then /confirm with a fresh bearer id_token. For
+enrolled users password/login and email/login/confirm return
+{ totp_required, totp_token } instead of a code; POST /v1/inline/totp/verify
+with totp_token, redirect_uri and code (or recovery_code) returns the code, and
+amr includes "mfa". Operators reset with DELETE /v1/users/:sub/totp.
 
 ## Backend exchange
 \`\`\`ts

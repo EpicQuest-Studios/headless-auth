@@ -354,6 +354,7 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 			fmt.Sprintf("emailVerified: %t", user.EmailVerified),
 			"status: " + user.Status,
 			fmt.Sprintf("hasPassword: %t", user.HasPassword),
+			fmt.Sprintf("totpEnabled: %t", user.TotpEnabled),
 			fmt.Sprintf("passkeyCount: %d", user.PasskeyCount),
 			fmt.Sprintf("createdAt: %d", user.CreatedAt),
 		}, "\n")
@@ -434,6 +435,18 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 			payload: map[string]any{"ok": true, "sub": sub, "email": email},
 			human:   fmt.Sprintf("email verification started: %s -> %s", email, sub),
 		}, nil
+	case "reset-totp":
+		if err := expectArgs(args, 1, "users reset-totp <user>"); err != nil {
+			return commandResult{}, err
+		}
+		user, err := resolveUser(ctx, api, args[0])
+		if err != nil {
+			return commandResult{}, err
+		}
+		if err := api.ResetTotp(ctx, user.Sub); err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: map[string]any{"ok": true, "sub": user.Sub}, human: "TOTP reset for user: " + user.Sub}, nil
 	case "erase":
 		if err := expectArgs(args, 1, "users erase <user>"); err != nil {
 			return commandResult{}, err
@@ -447,7 +460,7 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		}
 		return commandResult{payload: map[string]any{"ok": true, "sub": user.Sub}, human: "user erased: " + user.Sub}, nil
 	}
-	return commandResult{}, &usageError{"unknown users action; expected list, resolve, get, credentials, revoke-credential, set-password, verify-email, or erase"}
+	return commandResult{}, &usageError{"unknown users action; expected list, resolve, get, credentials, revoke-credential, set-password, verify-email, reset-totp, or erase"}
 }
 
 // accountCommand covers the end-user self-service surface. Every action

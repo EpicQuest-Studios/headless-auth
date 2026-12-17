@@ -2,7 +2,7 @@
 
 **Apache-2.0, single-tenant, API-first authentication service.** headless-auth provides inline WebAuthn passkeys, optional username/email + password authentication, passwordless verified-email OTP login, combined multi-method accounts, RBAC roles and groups, keyset-paginated operator inventory and audit, Prometheus metrics, and the `headlessauthctl` Go TUI/CLI. It runs on Node.js 26+ with zero-config embedded SQLite by default, or as stateless multi-pod replicas on shared PostgreSQL 18 — with no Redis, worker fleet, hosted redirect pages, broker cookies, or multi-tenant control plane.
 
-- **Multi-method and hybrid authentication.** Supports **WebAuthn passkeys**, **username / verified-email + password (`argon2id`)**, **passwordless verified-email OTP login**, **email verification**, and **10 single-use recovery codes**. Accounts can start with passkeys or passwords, cross-enroll either factor later, and sign in with **a passkey, a password, or a verified email code** under the same pairwise `sub`.
+- **Multi-method and hybrid authentication.** Supports **WebAuthn passkeys**, **username / verified-email + password (`argon2id`)**, **passwordless verified-email OTP login**, **email verification**, and **10 single-use recovery codes**, with optional **TOTP** as a second factor after password or email-code sign-in. Accounts can start with passkeys or passwords, cross-enroll either factor later, and sign in with **a passkey, a password, or a verified email code** under the same pairwise `sub`.
 - **Origin-native, API-first flows.** Ceremonies and auth endpoints run directly on your relying-party origin (`RP_ID_MODE=origin` by default, or `configured` for parent-domain `*.example.com` SaaS subdomains) with no hosted `/authorize` redirects or broker cookies.
 - **Registration & invite gating.** `REGISTRATION_MODE=open|invite|closed` gates new-user registration for both passkey and password flows; invite mode uses atomically consumed single-use `pki_…` tokens.
 - **RBAC roles, groups, and `headlessauthctl`.** Canonical roles and groups with group-to-role inheritance, effective `roles` + `groups` claims in `id_token`, keyset-paginated `/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, and the `headlessauthctl` operator TUI/CLI.
@@ -144,6 +144,9 @@ import {
   getAccountCredentials,
   revokeAccountCredential,
   rotateRecoveryCodes,
+  enrollTotp,
+  confirmTotp,
+  disableTotp,
   deleteAccount,
 } from "http://localhost:3000/v1/elements.js";
 ```
@@ -315,6 +318,7 @@ headlessauthctl users credentials alice
 headlessauthctl users revoke-credential alice CREDENTIAL_ID
 headlessauthctl users set-password alice --username alice --password "$NEW_PASSWORD"
 headlessauthctl users verify-email --sub SUB --email alice@example.com  # RP-credentialed /v1/inline/email/verify/start
+headlessauthctl users reset-totp alice
 headlessauthctl users erase alice
 
 # End-user self-service — bearer id_token via --id-token or HEADLESS_AUTH_ID_TOKEN
@@ -411,6 +415,8 @@ See [.env.example](.env.example). Important values:
 | `EMAIL_AUTH_ENABLED` | `false` | opt-in email verification and passwordless email OTP login endpoints |
 | `PASSWORD_MIN_LENGTH` | `12` | password length policy, 8-128 characters |
 | `EMAIL_VERIFICATION_TTL_SECONDS` | `900` | email verification/reset/login token lifetime, 60-86400 seconds |
+| `TOTP_ENABLED` | `false` | allow users to set up TOTP; enrolled users are asked for a code even when this is off |
+| `TOTP_ENCRYPTION_KEY` | `dev-totp-key-change-me-32-bytes-min!!` | encrypts TOTP secrets at rest; change before production (24+ chars) |
 | `POW_ENABLED` | `false` | opt-in Hashcash-style proof-of-work abuse protection for unauthenticated flows |
 | `POW_DIFFICULTY` | `18` | required leading zero bits in the solution hash, 8-28 (18 ≈ 260k hashes ≈ 0.3-2s client CPU) |
 | `POW_CHALLENGE_TTL_SECONDS` | `300` | single-use challenge lifetime, 60-3600 seconds |
@@ -443,6 +449,7 @@ Primary endpoints:
 - `POST /v1/inline/password/register`, `/login`, `/set`, `/reset/start`, `/reset/confirm` when enabled
 - `POST /v1/inline/email/verify/start` / `POST /v1/inline/email/verify/confirm` when enabled
 - `POST /v1/inline/email/login/start` / `POST /v1/inline/email/login/confirm` when enabled
+- `POST /v1/inline/totp/verify`; `POST /v1/inline/account/totp/enroll`, `/confirm`, `DELETE /v1/inline/account/totp`; `DELETE /v1/users/:sub/totp` — see [TOTP second factor](docs/account-management.md#totp-second-factor)
 - `POST /v1/pow/challenge` when `POW_ENABLED=true`
 - `POST /v1/token`
 - `POST /v1/invites`, `GET /v1/invites`, `DELETE /v1/invites/:inviteId`

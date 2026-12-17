@@ -35,6 +35,7 @@ type OperatorAPI interface {
 	RevokeCredential(ctx context.Context, sub, credentialID string) (CredentialRevokeResponse, error)
 	SetPassword(ctx context.Context, req PasswordSetRequest) (PasswordSetResponse, error)
 	StartEmailVerification(ctx context.Context, req EmailVerifyStartRequest) error
+	ResetTotp(ctx context.Context, sub string) error
 	EraseUser(ctx context.Context, sub string) error
 
 	// End-user self-service endpoints. These authenticate with the account's
@@ -449,6 +450,11 @@ func (c *Client) SetPassword(ctx context.Context, req PasswordSetRequest) (Passw
 func (c *Client) StartEmailVerification(ctx context.Context, req EmailVerifyStartRequest) error {
 	var out okResponse
 	return c.doJSON(ctx, http.MethodPost, "/v1/inline/email/verify/start", nil, req, &out, req.ClientSecret)
+}
+
+func (c *Client) ResetTotp(ctx context.Context, sub string) error {
+	var out okResponse
+	return c.doJSON(ctx, http.MethodDelete, "/v1/users/"+segment(sub)+"/totp", nil, nil, &out)
 }
 
 func (c *Client) EraseUser(ctx context.Context, sub string) error {

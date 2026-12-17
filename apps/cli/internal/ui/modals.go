@@ -598,7 +598,7 @@ func (m Model) userDetailBox() string {
 		"",
 		"sub: " + safe(d.user.Sub),
 		"username: " + ptrString(d.user.Username) + "  email: " + ptrString(d.user.Email) + "  emailVerified: " + boolLabel(d.user.EmailVerified, "yes", "no") + "  status: " + safe(d.user.Status),
-		"passkeys: " + strconv.Itoa(d.user.PasskeyCount) + "  password: " + boolLabel(d.user.HasPassword, "set", "not set"),
+		"passkeys: " + strconv.Itoa(d.user.PasskeyCount) + "  password: " + boolLabel(d.user.HasPassword, "set", "not set") + "  totp: " + boolLabel(d.user.TotpEnabled, "on", "off"),
 		"",
 	}
 	if d.loading {

@@ -613,6 +613,7 @@ export interface AccountCredentialsResponse {
   email: string | null;
   emailVerified: boolean;
   hasPassword: boolean;
+  totpEnabled: boolean;
   credentials: AccountCredentialDescriptor[];
 }
 
@@ -626,6 +627,19 @@ export interface RotateRecoveryCodesResponse {
   recoveryCodes: string[];
 }
 
+export interface TotpEnrollResponse {
+  /** Base32 secret for manual entry into an authenticator app. */
+  secret: string;
+  /** Render as a QR code. */
+  otpauth_uri: string;
+}
+
+export interface TotpConfirmResponse {
+  ok: true;
+  /** Present only when the account had no unused recovery codes — shown once. */
+  recoveryCodes?: string[] | undefined;
+}
+
 export interface EraseAccountResponse {
   ok: true;
   erased: true;
@@ -635,11 +649,18 @@ async function accountFetch(
   opts: AccountRequestOptions,
   method: "GET" | "POST" | "DELETE",
   path: string,
+  body?: unknown,
 ): Promise<Response> {
   const base = opts.apiUrl.replace(/\/$/, "");
+  const authorization = `Bearer ${opts.idToken}`;
   return fetch(`${base}${path}`, {
     method,
-    headers: { authorization: `Bearer ${opts.idToken}` },
+    ...(body === undefined
+      ? { headers: { authorization } }
+      : {
+          headers: { authorization, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
   });
 }
 
@@ -694,6 +715,49 @@ export async function rotateRecoveryCodes(
   };
   if (!res.ok || !Array.isArray(json.recoveryCodes)) {
     throw apiError(json, "Failed to rotate recovery codes");
+  }
+  return json;
+}
+
+/**
+ * Start TOTP set-up. Nothing is enforced until {@link confirmTotp} succeeds.
+ * Requires a fresh `auth_time` (≤ 15 min).
+ */
+export async function enrollTotp(opts: AccountRequestOptions): Promise<TotpEnrollResponse> {
+  const res = await accountFetch(opts, "POST", "/v1/inline/account/totp/enroll");
+  const json = (await res.json().catch(() => ({}))) as TotpEnrollResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || typeof json.secret !== "string") {
+    throw apiError(json, "Failed to start TOTP set-up");
+  }
+  return json;
+}
+
+/** Turn TOTP on by proving one authenticator code. */
+export async function confirmTotp(
+  opts: AccountRequestOptions & { code: string },
+): Promise<TotpConfirmResponse> {
+  const res = await accountFetch(opts, "POST", "/v1/inline/account/totp/confirm", {
+    code: opts.code,
+  });
+  const json = (await res.json().catch(() => ({}))) as TotpConfirmResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || json.ok !== true) {
+    throw apiError(json, "Failed to enable TOTP");
+  }
+  return json;
+}
+
+/** Turn TOTP off. Requires a fresh `auth_time` (≤ 15 min). */
+export async function disableTotp(opts: AccountRequestOptions): Promise<{ ok: true }> {
+  const res = await accountFetch(opts, "DELETE", "/v1/inline/account/totp");
+  const json = (await res.json().catch(() => ({}))) as { ok: true } & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || json.ok !== true) {
+    throw apiError(json, "Failed to disable TOTP");
   }
   return json;
 }

@@ -89,6 +89,7 @@ func (f *fakeAPI) StartEmailVerification(_ context.Context, req client.EmailVeri
 	f.verifyReqs = append(f.verifyReqs, req)
 	return nil
 }
+func (f *fakeAPI) ResetTotp(context.Context, string) error { return nil }
 func (f *fakeAPI) EraseUser(_ context.Context, sub string) error {
 	f.record("users:erase:" + sub)
 	return nil

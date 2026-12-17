@@ -65,6 +65,14 @@ Failure modes:
   deleting the `jwks_keys` row always regenerates a fresh ES256 pair at the
   next boot or first signing request.
 
+## TOTP_ENCRYPTION_KEY rotation
+
+Encrypts TOTP secrets in `totp_credentials`. There is no re-encryption step:
+after changing it, enrolled users' codes can no longer be checked and their
+password or email-code sign-in fails. Reset each enrolled user
+(`headlessauthctl users reset-totp <user>`) so they can set TOTP up again.
+`headlessauthctl users list --json` shows who has `totpEnabled`.
+
 ## OPERATOR_TOKEN and CLIENT_SECRET rotation
 
 Both are single static environment values compared in constant time per

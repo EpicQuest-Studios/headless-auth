@@ -41,6 +41,7 @@ Users:
   headlessauthctl users get <sub>
   headlessauthctl users credentials <user>
   headlessauthctl users revoke-credential <user> <credentialId>
+  headlessauthctl users reset-totp <user>
   headlessauthctl users set-password <user> --password <password> [--username <username>]
   headlessauthctl users verify-email --sub <sub> [--email <email>]
   headlessauthctl users erase <user>

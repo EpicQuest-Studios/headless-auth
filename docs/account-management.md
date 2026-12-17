@@ -292,6 +292,61 @@ Exchange the `code` at `/v1/token` with the matching `code_verifier` and
 `redirect_uri`. The resulting id_token carries `acr=urn:headless-auth:acr:email` and
 `amr=["otp"]` on the account's unchanged pairwise `sub`.
 
+### TOTP second factor
+
+TOTP (authenticator app codes, RFC 6238: SHA-1, 6 digits, 30 s) is an optional
+second step after **password** and **email code** sign-in. Passkey sign-in never
+asks for it. Each user turns it on for themselves.
+
+**Set-up** needs a fresh id_token (`auth_time` at most 900 s old) and
+`TOTP_ENABLED=true`:
+
+```bash
+curl -X POST http://localhost:3000/v1/inline/account/totp/enroll \
+  -H "authorization: Bearer $ID_TOKEN"
+# → 200 { "secret": "BASE32…", "otpauth_uri": "otpauth://totp/…" }  (show the URI as a QR code)
+
+curl -X POST http://localhost:3000/v1/inline/account/totp/confirm \
+  -H "authorization: Bearer $ID_TOKEN" -H "content-type: application/json" \
+  -d '{"code":"123456"}'
+# → 200 { "ok": true, "recoveryCodes": ["pkr-…", "… (10 total)"] }
+```
+
+`recoveryCodes` appears only when the account had no unused codes; existing ones
+stay valid. The SDK helpers are `enrollTotp`, `confirmTotp`, and `disableTotp`.
+
+**Sign-in.** For an enrolled user, `/v1/inline/password/login` and
+`/v1/inline/email/login/confirm` return no authorization code:
+
+```json
+{ "ok": true, "totp_required": true, "totp_token": "ttc_…", "expires_in": 300 }
+```
+
+Ask for the code and finish:
+
+```bash
+curl -X POST http://localhost:3000/v1/inline/totp/verify \
+  -H "content-type: application/json" -H "origin: https://rp.example" \
+  -d '{"totp_token":"ttc_…","redirect_uri":"https://rp.example/callback","code":"123456"}'
+# → 200 the usual { code, redirect, … }; exchange it at /v1/token as before
+# → 401 invalid_code | invalid_totp_token (start the sign-in again) | 429
+```
+
+The id_token keeps its `acr`; `amr` becomes `["pwd","otp","mfa"]` or
+`["otp","mfa"]`. A code is accepted once, and guessing is limited to 5 attempts
+per user per 5 minutes.
+
+**Lost authenticator.** In order of preference:
+
+1. Send `recovery_code` instead of `code` to `/v1/inline/totp/verify`; that code
+   is used up. Then disable TOTP and set it up again.
+2. An operator resets it: `DELETE /v1/users/:sub/totp`, or
+   `headlessauthctl users reset-totp <user>`.
+
+A user with TOTP and **no passkey** cannot use a recovery code at
+`/v1/inline/recover/*`: one code would otherwise replace both password and TOTP.
+Turning `TOTP_ENABLED` off only stops new set-up; enrolled users are still asked.
+
 ## 4. Account recovery with recovery codes
 
 Registration and every completed recovery mint exactly ten single-use
@@ -386,7 +441,7 @@ of `/v1/inline/*` (preflights advertise `GET, POST, DELETE, OPTIONS`).
 
 ```bash
 # Credential inventory — same safe metadata as the operator list, plus
-# username/email/hasPassword for the token's own subject.
+# username/email/hasPassword/totpEnabled for the token's own subject.
 curl -H "authorization: Bearer $ID_TOKEN" \
   http://localhost:3000/v1/inline/account/credentials
 # → 200 { "sub": "…", "username": null, "email": null, "emailVerified": false,

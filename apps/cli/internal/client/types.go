@@ -84,6 +84,7 @@ type User struct {
 	Status        string  `json:"status"`
 	CreatedAt     int64   `json:"createdAt"`
 	HasPassword   bool    `json:"hasPassword"`
+	TotpEnabled   bool    `json:"totpEnabled"`
 	PasskeyCount  int     `json:"passkeyCount"`
 }
 
@@ -151,6 +152,7 @@ type AccountCredentials struct {
 	Email         *string      `json:"email"`
 	EmailVerified bool         `json:"emailVerified"`
 	HasPassword   bool         `json:"hasPassword"`
+	TotpEnabled   bool         `json:"totpEnabled"`
 	Credentials   []Credential `json:"credentials"`
 }
 

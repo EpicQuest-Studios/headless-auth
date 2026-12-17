@@ -188,6 +188,8 @@ Session-relevant actions emitted today:
 | `credential.enrolled` / `credential.added` | `user:<sub>` | `<sub>` | New passkey enrolled; refresh the credential inventory you cache. |
 | `password.reset` | `user:<sub>` | `<sub>` | Classic "sign out everywhere" signal — evict other sessions. |
 | `password.set` | `user:<sub>` | `<sub>` | Password added/changed; policy-dependent. |
+| `totp.enabled` | `user:<sub>` | `<sub>` | Second factor turned on; informational. |
+| `totp.disabled` / `totp.reset` | `user:<sub>` / `operator` | `<sub>` | Protection was lowered; consider evicting other sessions. Also sent to the event webhook. |
 | `user.role.assigned` / `user.role.revoked` | `operator` | `user:<sub> role:<name>` | RBAC drift — refresh cached roles or evict privileged sessions. |
 | `user.group.assigned` / `user.group.revoked` | `operator` | `user:<sub> group:<name>` | Same, via group membership. |
 | `group.role.assigned` / `group.role.revoked` | `operator` | `group:<g> role:<r>` | Indirect drift — cannot be mapped to subs without a group→members lookup; refresh affected sessions or rely on short claim TTLs. |

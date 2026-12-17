@@ -612,3 +612,32 @@ func TestAPIErrorIsRedactedInCLIOutput(t *testing.T) {
 		t.Fatalf("stderr lost server code: %q", result.stderr)
 	}
 }
+
+func TestUsersResetTotpCommand(t *testing.T) {
+	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/users/resolve":
+			jsonResponse(t, w, 200, map[string]any{"sub": "sub-1", "username": "alice", "email": nil, "emailVerified": false})
+		case r.URL.Path == "/v1/users/sub-1/totp" && r.Method == http.MethodDelete:
+			jsonResponse(t, w, 200, map[string]any{"ok": true})
+		case r.URL.Path == "/v1/users/sub-1":
+			jsonResponse(t, w, 200, map[string]any{"sub": "sub-1", "status": "active", "totpEnabled": true})
+		default:
+			jsonResponse(t, w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "not found"}})
+		}
+	})
+	configPath := filepath.Join(t.TempDir(), "config.json")
+
+	got := runTestCLI(t, h, append(baseArgs(h), "users", "get", "sub-1"), nil, configPath)
+	if got.code != 0 || !strings.Contains(got.stdout, "totpEnabled: true") {
+		t.Fatalf("users get = %d %q %q", got.code, got.stdout, got.stderr)
+	}
+	reset := runTestCLI(t, h, append(baseArgs(h), "users", "reset-totp", "alice"), nil, configPath)
+	if reset.code != 0 || strings.TrimSpace(reset.stdout) != "TOTP reset for user: sub-1" {
+		t.Fatalf("reset-totp = %d %q %q", reset.code, reset.stdout, reset.stderr)
+	}
+	last := h.requests[len(h.requests)-1]
+	if last.method != http.MethodDelete || last.path != "/v1/users/sub-1/totp" || last.auth != "Bearer "+testOperatorToken {
+		t.Fatalf("last request = %s %s", last.method, last.path)
+	}
+}
