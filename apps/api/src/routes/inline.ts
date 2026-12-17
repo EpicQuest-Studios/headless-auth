@@ -44,7 +44,7 @@ import {
   regVerify,
 } from "../lib/webauthn.js";
 import { audit, reqMeta } from "../lib/audit.js";
-import { abortTx, transact } from "../lib/tx.js";
+import { abortTx, lockUser, transact } from "../lib/tx.js";
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
@@ -652,13 +652,16 @@ export function inlineRoutes(deps: AppDeps) {
       }
       if (!user || user.status !== "active") abortTx("forbidden");
       // The check at recover/options can be minutes old: TOTP may have been
-      // enabled, or the last passkey revoked, since then.
-      if (
-        req.kind === "recover" &&
-        (await userRequiresTotp(tx, user.id)) &&
-        (await listCredentialsForUser(tx, user.id)).length === 0
-      ) {
-        abortTx("invalid_code");
+      // enabled, or the last passkey revoked, since then. The lock makes a
+      // confirm or revocation in progress finish before we look.
+      if (req.kind === "recover") {
+        await lockUser(tx, user.id);
+        if (
+          (await userRequiresTotp(tx, user.id)) &&
+          (await listCredentialsForUser(tx, user.id)).length === 0
+        ) {
+          abortTx("invalid_code");
+        }
       }
 
       if (req.kind === "register" && deps.env.REGISTRATION_MODE === "invite") {

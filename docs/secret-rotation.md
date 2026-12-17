@@ -73,6 +73,10 @@ password or email-code sign-in fails. Reset each enrolled user
 (`headlessauthctl users reset-totp <user>`) so they can set TOTP up again.
 `headlessauthctl users list --json` shows who has `totpEnabled`.
 
+In production the API refuses to start if users have TOTP enabled and
+`TOTP_ENCRYPTION_KEY` is unset (the development default), even with
+`TOTP_ENABLED=false`.
+
 ## OPERATOR_TOKEN and CLIENT_SECRET rotation
 
 Both are single static environment values compared in constant time per

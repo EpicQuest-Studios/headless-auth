@@ -28,6 +28,8 @@ describe("password and email contracts", () => {
       "invalid_credentials",
       "email_not_verified",
       "username_taken",
+      "totp_already_enabled",
+      "invalid_totp_token",
       "email_taken",
       "password_too_weak",
       "feature_disabled",

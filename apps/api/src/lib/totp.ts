@@ -1,5 +1,11 @@
+import { DEFAULT_TOTP_ENCRYPTION_KEY, type Env } from "@headless-auth/config";
 import { randomBytesBase64url, sha256, sha256Base64url, uuidv7 } from "@headless-auth/crypto";
-import { getTotpCredential, insertAuthRequest, type Db } from "@headless-auth/db";
+import {
+  getTotpCredential,
+  hasConfirmedTotpCredentials,
+  insertAuthRequest,
+  type Db,
+} from "@headless-auth/db";
 
 export const TOTP_CHALLENGE_TTL_SECONDS = 300;
 
@@ -7,6 +13,18 @@ export const TOTP_CHALLENGE_TTL_SECONDS = 300;
 export async function userRequiresTotp(db: Db, userId: string): Promise<boolean> {
   const row = await getTotpCredential(db, userId);
   return row !== undefined && row.confirmed_at !== null;
+}
+
+/**
+ * Fail at boot, not at each sign-in, when enrolled users exist and production
+ * has no key of its own. Env validation only covers TOTP_ENABLED=true.
+ */
+export async function assertTotpKeyConfigured(db: Db, env: Env): Promise<void> {
+  if (env.NODE_ENV !== "production") return;
+  if (env.TOTP_ENCRYPTION_KEY !== DEFAULT_TOTP_ENCRYPTION_KEY) return;
+  if (await hasConfirmedTotpCredentials(db)) {
+    throw new Error("TOTP_ENCRYPTION_KEY must be set: users have TOTP enabled");
+  }
 }
 
 /**

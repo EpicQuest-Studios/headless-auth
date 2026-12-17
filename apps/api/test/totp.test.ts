@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { openSecret, signAssertion, totpCode, totpStep, uuidv7 } from "@headless-auth/crypto";
-import { getTotpCredential, getUserByUsername, updateUserEmail } from "@headless-auth/db";
+import { getTotpCredential, getUserByUsername, updateUserEmail, withTx } from "@headless-auth/db";
+import { DEFAULT_TOTP_ENCRYPTION_KEY } from "@headless-auth/config";
 import { buildApp } from "../src/app.js";
 import { loadSigningKey } from "../src/lib/jwks.js";
+import { assertTotpKeyConfigured } from "../src/lib/totp.js";
 import {
   createTestHarness,
   jsonRequest,
@@ -200,7 +202,7 @@ describe("TOTP set-up", () => {
   });
 
   it("rate limits confirmation guesses per user across addresses", async () => {
-    const h = await harness(rotatingIps);
+    const h = await harness();
     const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
     const { token } = await register(h, "ann");
     await account(h, "POST", "/v1/inline/account/totp/enroll", token);
@@ -286,7 +288,6 @@ function verifyStep(
 
 /** A different client address per request, so only per-user limits can trip. */
 const fromIp = (n: number) => ({ "x-real-ip": `203.0.113.${n + 1}` });
-const rotatingIps = { CLIENT_IP_HEADER: "x-real-ip" } as const;
 
 /** An enrolled password user with a challenge already open. */
 async function challenged(h: TestHarness, username = "ann") {
@@ -426,6 +427,49 @@ describe("TOTP at sign-in", () => {
     await expectDead(await verifyStep(h, second, { code }));
   });
 
+  it("kills an open challenge when the password is changed", async () => {
+    const h = await harness();
+    const { sub, totpToken } = await challenged(h);
+    const changed = await jsonRequest(h.app, "/v1/inline/password/set", {
+      client_id: h.env.CLIENT_ID,
+      client_secret: h.env.CLIENT_SECRET,
+      sub,
+      password: "a completely new password",
+    });
+    expect(changed.status).toBe(200);
+    const res = await verifyStep(h, totpToken, { code: await codeFor(h, "ann") });
+    expect(res.status).toBe(401);
+    expect(await errorCode(res)).toBe("invalid_totp_token");
+  });
+
+  it("does not approve a challenge that expires while the request is running", async () => {
+    const h = await harness();
+    const { totpToken, recoveryCodes } = await challenged(h);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // The limiter runs after the first expiry check and before the transaction.
+      const stalls = {
+        check: async (key: string) => {
+          if (key.startsWith("acct:")) vi.setSystemTime(Date.now() + 301_000);
+          return 1;
+        },
+      };
+      const slow = { ...h, app: buildApp({ env: h.env, db: h.db }, { rateLimiter: stalls }) };
+      const res = await verifyStep(slow, totpToken, { recovery_code: recoveryCodes[0]! });
+      expect(res.status).toBe(401);
+      expect(await errorCode(res)).toBe("invalid_totp_token");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts a recovery code pasted with surrounding spaces", async () => {
+    const h = await harness();
+    const { totpToken, recoveryCodes } = await challenged(h);
+    const res = await verifyStep(h, totpToken, { recovery_code: ` ${recoveryCodes[0]!}\n` });
+    expect(res.status).toBe(200);
+  });
+
   it("kills an open challenge on password reset", async () => {
     const h = await harness();
     const { totpToken } = await challenged(h);
@@ -474,7 +518,7 @@ describe("TOTP at sign-in", () => {
   });
 
   it("limits guessing to five tries per user across addresses", async () => {
-    const h = await harness(rotatingIps);
+    const h = await harness();
     const { totpToken } = await challenged(h);
     const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
     const statuses: number[] = [];
@@ -486,7 +530,7 @@ describe("TOTP at sign-in", () => {
   });
 
   it("caps a user's guesses per day, not only per five minutes", async () => {
-    const h = await harness(rotatingIps);
+    const h = await harness();
     const { recoveryCodes } = await challenged(h);
     const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -516,7 +560,7 @@ describe("TOTP at sign-in", () => {
   });
 
   it("limits recovery code guesses to five per user", async () => {
-    const h = await harness(rotatingIps);
+    const h = await harness();
     const { totpToken } = await challenged(h);
     const limited = { ...h, app: buildApp({ env: h.env, db: h.db }) };
     const statuses: number[] = [];
@@ -586,4 +630,124 @@ describe("TOTP at sign-in", () => {
     await account(h, "DELETE", "/v1/inline/account/totp", ann.token);
     expect((await recover(ann.recoveryCodes[0]!)).status).toBe(201);
   });
+});
+
+describe("TOTP key in production", () => {
+  const withDefaultKey = (h: TestHarness) =>
+    ({ ...h.env, NODE_ENV: "production", TOTP_ENCRYPTION_KEY: DEFAULT_TOTP_ENCRYPTION_KEY }) as const;
+
+  it("refuses the development key once someone has enrolled", async () => {
+    const h = await harness();
+    await expect(assertTotpKeyConfigured(h.db, withDefaultKey(h))).resolves.toBeUndefined();
+    await challenged(h);
+    await expect(assertTotpKeyConfigured(h.db, withDefaultKey(h))).rejects.toThrow(
+      "TOTP_ENCRYPTION_KEY",
+    );
+    await expect(assertTotpKeyConfigured(h.db, h.env)).resolves.toBeUndefined();
+  });
+});
+
+const TEST_POSTGRES_URL = process.env.TEST_POSTGRES_URL;
+
+// Each case holds the user's row lock so both requests arrive before either can
+// finish: the interleaving SQLite cannot produce.
+(TEST_POSTGRES_URL ? describe : describe.skip)("TOTP races on PostgreSQL", () => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 400));
+
+  async function whileUserLocked(
+    h: TestHarness,
+    userId: string,
+    requests: (() => Response | Promise<Response>)[],
+  ): Promise<Response[]> {
+    let release!: () => void;
+    let locked!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const acquired = new Promise<void>((resolve) => (locked = resolve));
+    const holder = withTx(h.db, async (tx) => {
+      await tx.get("SELECT id FROM users WHERE id = ? FOR UPDATE", userId);
+      locked();
+      await released;
+    });
+    await acquired;
+    const pending: Promise<Response>[] = [];
+    for (const request of requests) {
+      pending.push(Promise.resolve(request()));
+      await pause();
+    }
+    release();
+    await holder;
+    return Promise.all(pending);
+  }
+
+  async function started() {
+    // multipod.test.ts seals the shared database's signing key with this value.
+    const h = await harness({
+      DATABASE_URL: TEST_POSTGRES_URL!,
+      JWKS_ENCRYPTION_KEY: "dev-only-change-me-32-bytes-minimum!!",
+    });
+    const username = `race-${uuidv7().slice(-12)}`;
+    const { token } = await register(h, username);
+    await account(h, "POST", "/v1/inline/account/totp/enroll", token);
+    const userId = (await getUserByUsername(h.db, username))!.id;
+    const confirm = async () => {
+      const code = await codeFor(h, username);
+      return account(h, "POST", "/v1/inline/account/totp/confirm", token, { code });
+    };
+    const rotate = () => account(h, "POST", "/v1/inline/account/recovery-codes/rotate", token);
+    return { h, userId, confirm, rotate };
+  }
+
+  it("keeps ten active recovery codes when confirm and rotate overlap", async () => {
+    const { h, userId, confirm, rotate } = await started();
+    try {
+      const results = await whileUserLocked(h, userId, [confirm, rotate]);
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      expect(
+        await h.db.all(
+          "SELECT id FROM recovery_codes WHERE user_id = ? AND consumed_at IS NULL",
+          userId,
+        ),
+      ).toHaveLength(10);
+    } finally {
+      await h.db.close();
+    }
+  }, 30_000);
+
+  it("does not let a recovery ceremony slip past a confirm in progress", async () => {
+    const { h, userId, confirm, rotate } = await started();
+    try {
+      const { recoveryCodes } = (await (await rotate()).json()) as { recoveryCodes: string[] };
+      const options = await jsonRequest(
+        h.app,
+        "/v1/inline/recover/options",
+        {
+          client_id: h.env.CLIENT_ID,
+          redirect_uri: REDIRECT_URI,
+          code_challenge: pkcePair().challenge,
+          recovery_code: recoveryCodes[0]!,
+        },
+        { origin: RP_ORIGIN },
+      );
+      const { requestId, bindToken } = (await options.json()) as {
+        requestId: string;
+        bindToken: string;
+      };
+      const keyId = `attacker-${uuidv7()}`;
+      const recover = () =>
+        jsonRequest(
+          h.app,
+          "/v1/inline/recover/verify",
+          { requestId, bindToken, response: { id: keyId, rawId: keyId } },
+          { origin: RP_ORIGIN },
+        );
+      const [confirmed, recovered] = await whileUserLocked(h, userId, [confirm, recover]);
+      expect(confirmed!.status).toBe(200);
+      expect(recovered!.status).toBe(400);
+      expect(
+        await h.db.all("SELECT id FROM webauthn_credentials WHERE user_id = ?", userId),
+      ).toHaveLength(0);
+    } finally {
+      await h.db.close();
+    }
+  }, 30_000);
 });

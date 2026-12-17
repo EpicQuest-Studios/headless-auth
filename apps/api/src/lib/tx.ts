@@ -11,6 +11,13 @@ export function abortTx(code: string): never {
   throw new TxDomainError(code);
 }
 
+/** Row lock on PostgreSQL, so one user's credential changes run one at a time.
+ *  SQLite already serializes whole transactions. */
+export async function lockUser(tx: Db, userId: string): Promise<void> {
+  if (tx.dialect !== "postgres") return;
+  await tx.get("SELECT id FROM users WHERE id = ? FOR UPDATE", userId);
+}
+
 export async function transact<T>(
   db: Db,
   fn: (tx: Db) => Promise<T>,

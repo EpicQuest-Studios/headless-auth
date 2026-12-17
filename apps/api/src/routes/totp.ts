@@ -129,8 +129,14 @@ export function totpRoutes(deps: AppDeps) {
     const result = await transact(deps.db, async (tx) => {
       const user = await getUserById(tx, userId);
       const credential = await getTotpCredential(tx, userId);
-      // An operator reset leaves nothing to verify against: start over.
-      if (!user || user.status !== "active" || !credential?.confirmed_at) {
+      // An operator reset leaves nothing to verify against: start over. The
+      // expiry is re-read against the clock, which moved since the first check.
+      if (
+        !user ||
+        user.status !== "active" ||
+        !credential?.confirmed_at ||
+        request.expires_at <= Date.now()
+      ) {
         abortTx("invalid_totp_token");
       }
 
@@ -138,7 +144,7 @@ export function totpRoutes(deps: AppDeps) {
       if (body.recovery_code !== undefined) {
         const recovery = await findActiveRecoveryCodeByHmac(
           tx,
-          hmacSha256(deps.env.APP_SUB_PEPPER, body.recovery_code),
+          hmacSha256(deps.env.APP_SUB_PEPPER, body.recovery_code.trim()),
         );
         if (!recovery || recovery.user_id !== userId || !(await consumeRecoveryCode(tx, recovery.id))) {
           abortTx("invalid_code");

@@ -361,8 +361,7 @@ export function tokenRoutes(deps: AppDeps) {
     if (!user) return c.json(err("not_found", "user not found"), 404);
 
     const reset = await withTx(deps.db, async (tx) => {
-      if (!(await userRequiresTotp(tx, user.id))) return false;
-      await deleteTotpCredential(tx, user.id);
+      if (!(await deleteTotpCredential(tx, user.id))) return false;
       await audit(tx, "totp.reset", sub, "operator", reqMeta(c, deps.env));
       return true;
     });

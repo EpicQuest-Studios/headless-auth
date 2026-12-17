@@ -32,7 +32,7 @@ import { audit, reqMeta } from "../lib/audit.js";
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { userRequiresTotp } from "../lib/totp.js";
-import { abortTx, transact } from "../lib/tx.js";
+import { abortTx, lockUser, transact } from "../lib/tx.js";
 import { emitSecurityEvent } from "../lib/webhooks.js";
 import { credentialDescriptor } from "./token.js";
 
@@ -179,6 +179,7 @@ export function accountRoutes(deps: AppDeps) {
     if (stale) return stale;
 
     const result = await transact(deps.db, async (tx) => {
+      await lockUser(tx, auth.user.id);
       const user = await getUserById(tx, auth.user.id);
       if (!user || user.status !== "active") abortTx("unauthorized");
       await consumeActiveRecoveryCodesForUser(tx, user.id);
@@ -271,6 +272,8 @@ export function accountRoutes(deps: AppDeps) {
     if (!pending || step === null) return c.json(err("invalid_code", "code is invalid"), 401);
 
     const result = await transact(deps.db, async (tx) => {
+      // Serializes with rotate and recovery, which also write this user's codes.
+      await lockUser(tx, auth.user.id);
       if (!(await confirmTotpCredential(tx, auth.user.id, pending.secret, step))) {
         abortTx("invalid_code");
       }
@@ -304,8 +307,7 @@ export function accountRoutes(deps: AppDeps) {
     if (stale) return stale;
 
     const result = await transact(deps.db, async (tx) => {
-      if (!(await userRequiresTotp(tx, auth.user.id))) abortTx("not_found");
-      await deleteTotpCredential(tx, auth.user.id);
+      if (!(await deleteTotpCredential(tx, auth.user.id))) abortTx("not_found");
       await audit(tx, "totp.disabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
       return { ok: true };
     });

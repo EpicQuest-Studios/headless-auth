@@ -21,6 +21,7 @@ import {
 import {
   consumeEmailVerificationByTokenHash,
   consumeRegistrationInvite,
+  expirePendingPasswordLogins,
   findActiveRegistrationInviteByTokenHash,
   getPasswordCredentialByUserId,
   getUserByEmail,
@@ -454,6 +455,7 @@ export function passwordRoutes(deps: AppDeps) {
         userId: user.id,
         passwordHash,
       });
+      await expirePendingPasswordLogins(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "password.set", sub, `user:${sub}`, reqMeta(c, deps.env));
       return { sub };

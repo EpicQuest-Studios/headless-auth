@@ -3,11 +3,13 @@ import { loadEnv } from "@headless-auth/config";
 import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
 import { ensureSigningKey } from "./lib/jwks.js";
+import { assertTotpKeyConfigured } from "./lib/totp.js";
 import { initOtelMetrics } from "./lib/otel.js";
 
 const env = loadEnv();
 const db = await createDb(env.DATABASE_URL, { postgresPoolMax: env.DB_POOL_MAX, postgresSchema: env.DB_SCHEMA });
 await ensureSigningKey(db, env.JWKS_ENCRYPTION_KEY);
+await assertTotpKeyConfigured(db, env);
 await pruneExpired(db);
 
 let draining = false;

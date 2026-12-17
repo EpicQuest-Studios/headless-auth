@@ -7,6 +7,7 @@ import {
   deleteUser,
   getTotpCredential,
   insertUser,
+  pruneExpired,
   upsertPendingTotpCredential,
 } from "../src/index.js";
 
@@ -64,11 +65,34 @@ describe("TOTP credential storage", () => {
     }
   });
 
+  it("prunes a set-up left unfinished for an hour, and nothing else", async () => {
+    const db = await createDb(":memory:");
+    try {
+      const at = Date.now();
+      const old = at - 61 * 60_000;
+      for (const id of ["stale", "fresh", "enabled"]) await insertUser(db, { id });
+      await upsertPendingTotpCredential(db, { userId: "stale", secret: "s", createdAt: old });
+      await upsertPendingTotpCredential(db, { userId: "fresh", secret: "s", createdAt: at - 60_000 });
+      await upsertPendingTotpCredential(db, { userId: "enabled", secret: "s", createdAt: old });
+      await confirmTotpCredential(db, "enabled", "s", 100);
+
+      expect((await pruneExpired(db, at)).pendingTotpCredentials).toBe(1);
+      expect(await getTotpCredential(db, "stale")).toBeUndefined();
+      expect(await getTotpCredential(db, "fresh")).toBeDefined();
+      expect(await getTotpCredential(db, "enabled")).toBeDefined();
+    } finally {
+      await db.close();
+    }
+  });
+
   it("is removed on delete and with its user", async () => {
     const db = await createDb(":memory:");
     try {
       await insertUser(db, { id: "u" });
       await upsertPendingTotpCredential(db, { userId: "u", secret: "s" });
+      // Disable and reset remove TOTP that is on, never a set-up still in progress.
+      expect(await deleteTotpCredential(db, "u")).toBe(false);
+      await confirmTotpCredential(db, "u", "s", 100);
       expect(await deleteTotpCredential(db, "u")).toBe(true);
       expect(await deleteTotpCredential(db, "u")).toBe(false);
 

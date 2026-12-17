@@ -188,7 +188,8 @@ curl -X POST http://localhost:3000/v1/inline/password/set \
 ```
 
 Setting a password does not revoke passkeys, rotate recovery codes, or
-invalidate in-flight ceremonies. Because id_tokens live 120 seconds, a
+invalidate in-flight ceremonies, except that a password sign-in still waiting
+for its TOTP code is cancelled. Because id_tokens live 120 seconds, a
 self-service password change must be preceded by a fresh sign-in ceremony —
 the step-up pattern in section 5 applies.
 
@@ -312,8 +313,8 @@ curl -X POST http://localhost:3000/v1/inline/account/totp/confirm \
 # → 200 { "ok": true, "recoveryCodes": ["pkr-…", "… (10 total)"] }
 ```
 
-`recoveryCodes` appears only when the account had no unused codes; existing ones
-stay valid. The SDK helpers are `enrollTotp`, `confirmTotp`, and `disableTotp`.
+A set-up not confirmed within an hour is discarded. `recoveryCodes` appears only
+when the account had no unused codes; existing ones stay valid. The SDK helpers are `enrollTotp`, `confirmTotp`, and `disableTotp`.
 
 **Sign-in.** For an enrolled user, `/v1/inline/password/login` and
 `/v1/inline/email/login/confirm` return no authorization code:

@@ -8,6 +8,7 @@ export interface PruneReport {
   emailVerifications: number;
   powChallenges: number;
   registrationInvites: number;
+  pendingTotpCredentials: number;
   orphanUsers: number;
   auditEvents: number;
   rateLimitCounters: number;
@@ -21,6 +22,7 @@ const emptyReport = (): PruneReport => ({
   emailVerifications: 0,
   powChallenges: 0,
   registrationInvites: 0,
+  pendingTotpCredentials: 0,
   orphanUsers: 0,
   auditEvents: 0,
   rateLimitCounters: 0,
@@ -32,6 +34,7 @@ const emptyReport = (): PruneReport => ({
  * across pods; other pods skip that tick and try again on the next interval.
  */
 export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport> {
+  const hourAgo = at - 60 * 60 * 1000;
   const dayAgo = at - 24 * 60 * 60 * 1000;
   const sevenDaysAgo = at - 7 * 24 * 60 * 60 * 1000;
   const thirtyDaysAgo = at - 30 * 24 * 60 * 60 * 1000;
@@ -123,6 +126,15 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         ).changes,
       );
 
+      const pendingTotpCredentials = Number(
+        (
+          await tx.run(
+            `DELETE FROM totp_credentials WHERE confirmed_at IS NULL AND created_at < ?`,
+            hourAgo,
+          )
+        ).changes,
+      );
+
       const orphanUsers = Number(
         (
           await tx.run(
@@ -163,6 +175,7 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         emailVerifications,
         powChallenges,
         registrationInvites,
+        pendingTotpCredentials,
         orphanUsers,
         auditEvents,
         rateLimitCounters,

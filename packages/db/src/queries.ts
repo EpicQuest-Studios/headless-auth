@@ -612,8 +612,19 @@ export async function advanceTotpStep(
   return result.changes === 1;
 }
 
+export async function hasConfirmedTotpCredentials(db: Db): Promise<boolean> {
+  const row = await db.get(
+    `SELECT user_id FROM totp_credentials WHERE confirmed_at IS NOT NULL LIMIT 1`,
+  );
+  return row !== undefined;
+}
+
+/** Turn TOTP off; false when it was not on. A set-up in progress is left alone. */
 export async function deleteTotpCredential(db: Db, userId: string): Promise<boolean> {
-  const result = await db.run(`DELETE FROM totp_credentials WHERE user_id = ?`, userId);
+  const result = await db.run(
+    `DELETE FROM totp_credentials WHERE user_id = ? AND confirmed_at IS NOT NULL`,
+    userId,
+  );
   return result.changes === 1;
 }
 
@@ -933,6 +944,15 @@ export async function revokePendingAuthStateForUser(
     `UPDATE email_verifications SET consumed_at = ?
      WHERE user_id = ? AND purpose IN ('password_reset', 'email_login') AND consumed_at IS NULL`,
     at,
+    userId,
+  );
+}
+
+/** Cancel TOTP challenges opened with a password that has since changed. */
+export async function expirePendingPasswordLogins(db: Db, userId: string): Promise<void> {
+  await db.run(
+    `UPDATE auth_requests SET status = 'expired'
+     WHERE user_id = ? AND kind = 'password_login' AND status = 'pending'`,
     userId,
   );
 }
