@@ -12,3 +12,10 @@ export {
   type ConsoleProviderOptions,
   type WebhookProviderOptions,
 } from "./providers.js";
+export {
+  renderCodeEmail,
+  type BrandOptions,
+  type ButtonInfo,
+  type ButtonStyle,
+  type CodeEmailInput,
+} from "./render.js";

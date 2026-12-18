@@ -435,4 +435,81 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
       expect(issuePaths({ ...on, EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok" })).toEqual([]);
     });
   });
+
+  describe("email branding and link settings", () => {
+    const prod = {
+      ...base,
+      NODE_ENV: "production",
+      CLIENT_SECRET: "production-client-secret",
+      APP_SUB_PEPPER: "production-pepper-production-pepper",
+      OPERATOR_TOKEN: "production-operator-token!!",
+      JWKS_ENCRYPTION_KEY: "production-jwks-key-with-length",
+    };
+    const paths = (input: Record<string, unknown>) => {
+      const parsed = envSchema.safeParse(input);
+      return parsed.success ? [] : parsed.error.issues.map((i) => i.path.join("."));
+    };
+
+    it("has sensible defaults and no link unless configured", () => {
+      const env = envSchema.parse(base);
+      expect(env.EMAIL_BRAND_NAME).toBeUndefined();
+      expect(env.EMAIL_BRAND_COLOR).toBe("#2563eb");
+      expect(env.EMAIL_BRAND_LOGO_WIDTH).toBe(120);
+      expect(env.EMAIL_BUTTON_RADIUS).toBe(6);
+      expect(env.EMAIL_LINK_URL).toBeUndefined();
+      expect(env.EMAIL_TEMPLATES_FILE).toBeUndefined();
+    });
+
+    it("accepts a complete branding set", () => {
+      expect(
+        paths({
+          ...base,
+          EMAIL_BRAND_NAME: "Acme",
+          EMAIL_BRAND_COLOR: "#112233",
+          EMAIL_BRAND_LOGO_URL: "https://cdn.example.com/logo.png",
+          EMAIL_BRAND_LOGO_WIDTH: "160",
+          EMAIL_BRAND_FONT: "'Open Sans', Arial, sans-serif",
+          EMAIL_FOOTER_TEXT: "Acme Inc.\n1 Main Street",
+          EMAIL_BUTTON_COLOR: "#445566",
+          EMAIL_BUTTON_TEXT_COLOR: "#ffffff",
+          EMAIL_BUTTON_RADIUS: "0",
+          EMAIL_LINK_URL: "https://app.example.com/auth",
+          EMAIL_TEMPLATES_FILE: "/etc/headless-auth/email-templates.json",
+        }),
+      ).toEqual([]);
+    });
+
+    it.each([
+      ["EMAIL_BRAND_COLOR", "red"],
+      ["EMAIL_BRAND_COLOR", "#12345"],
+      ["EMAIL_BUTTON_COLOR", "#fff;x"],
+      ["EMAIL_BUTTON_TEXT_COLOR", "white"],
+      ["EMAIL_BUTTON_RADIUS", "33"],
+      ["EMAIL_BUTTON_RADIUS", "-1"],
+      ["EMAIL_BRAND_LOGO_WIDTH", "15"],
+      ["EMAIL_BRAND_LOGO_WIDTH", "401"],
+      ["EMAIL_BRAND_FONT", "Arial; color:red"],
+      ["EMAIL_BRAND_FONT", "Arial}"],
+      ["EMAIL_BRAND_FONT", "Arial\nx"],
+      ["EMAIL_BRAND_NAME", "Acme\r\nBcc: x@example.com"],
+      ["EMAIL_FROM", "auth@example.com\nBcc: x@example.com"],
+      ["EMAIL_FOOTER_TEXT", "x".repeat(301)],
+      ["EMAIL_LINK_URL", "https://app.example.com/auth#fragment"],
+      ["EMAIL_LINK_URL", "javascript:alert(1)"],
+      ["EMAIL_BRAND_LOGO_URL", "javascript:alert(1)"],
+    ])("rejects %s=%j", (key, value) => {
+      expect(paths({ ...base, [key]: value })).toContain(key);
+    });
+
+    it("requires https for the link and logo in production, and allows http elsewhere", () => {
+      const on = { ...prod, EMAIL_PROVIDER: "console", EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok" };
+      expect(paths({ ...on, EMAIL_LINK_URL: "http://app.example.com/auth" })).toContain("EMAIL_LINK_URL");
+      expect(paths({ ...on, EMAIL_LINK_URL: "https://app.example.com/auth" })).toEqual([]);
+      expect(paths({ ...on, EMAIL_BRAND_LOGO_URL: "http://cdn.example.com/l.png" })).toContain(
+        "EMAIL_BRAND_LOGO_URL",
+      );
+      expect(paths({ ...base, EMAIL_LINK_URL: "http://localhost:4000/auth" })).toEqual([]);
+      expect(paths({ ...base, EMAIL_BRAND_LOGO_URL: "http://localhost:4000/logo.png" })).toEqual([]);
+    });
+  });
 });

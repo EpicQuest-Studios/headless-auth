@@ -21,7 +21,7 @@ interface Harness {
   setDown(down: boolean): void;
 }
 
-async function harness(): Promise<Harness> {
+async function harness(extraEnv: Record<string, unknown> = {}): Promise<Harness> {
   const env = envSchema.parse({
     NODE_ENV: "test",
     DATABASE_URL: ":memory:",
@@ -37,6 +37,7 @@ async function harness(): Promise<Harness> {
     EMAIL_PROVIDER: "webhook",
     EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
     EMAIL_WEBHOOK_SECRET: "email-webhook-secret-0123456789",
+    ...extraEnv,
   });
   const db = await createDb(":memory:");
   await ensureSigningKey(db, env.JWKS_ENCRYPTION_KEY);
@@ -200,6 +201,39 @@ describe("auth email goes through the queue", () => {
     const text = await metrics.text();
     expect(text).toContain("# TYPE headless_auth_email_outbox_pending gauge");
     expect(text).toContain("headless_auth_email_outbox_pending 1");
+  });
+
+  it("builds the link from settings only, whatever Origin, Host or redirect_uri the request carries", async () => {
+    const h = await harness({ EMAIL_LINK_URL: "https://app.example.com/auth" });
+    await verifiedUser(h, "link@example.com");
+    const { challenge } = pkcePair();
+    const res = await h.app.request("http://evil.example/v1/inline/email/login/start", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: RP_ORIGIN,
+        host: "evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+      body: JSON.stringify({
+        client_id: h.env.CLIENT_ID,
+        client_secret: h.env.CLIENT_SECRET,
+        redirect_uri: REDIRECT_URI,
+        code_challenge: challenge,
+        email: "link@example.com",
+      }),
+    });
+    expect(res.status).toBe(202);
+    await h.outbox.idle();
+    expect(h.sent).toHaveLength(1);
+    const { link, html, text, code } = h.sent[0]!;
+    expect(link).toBe(`https://app.example.com/auth#type=email_login&code=${code}`);
+    for (const body of [link!, html, text]) {
+      expect(body).not.toContain("evil.example");
+      expect(body).not.toContain("localhost:4000");
+    }
+    expect(link).not.toContain("link%40example.com");
+    expect(link).not.toContain("link@example.com");
   });
 
   it("creates the user lookup this test relies on", async () => {

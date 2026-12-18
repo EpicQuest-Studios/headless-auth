@@ -1,12 +1,25 @@
 import { z } from "zod";
 import { normalizeOrigin, type NormalizedOrigin } from "./domain-verify.js";
 
+const oneLine = (value: string): boolean => !/[\r\n]/.test(value);
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "must be #rrggbb");
+const httpUrl = z.url().refine((value) => {
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}, "must be an http(s) URL");
+
 export const DEFAULT_CLIENT_SECRET = "dev-client-secret-change-me";
 export const DEFAULT_OPERATOR_TOKEN = "dev-operator-token-change-me!!";
 export const DEFAULT_APP_SUB_PEPPER = "dev-only-change-me-32-bytes-minimum!!";
 export const DEFAULT_JWKS_ENCRYPTION_KEY = "dev-jwks-key-change-me-32-bytes-min!!";
 export const DEFAULT_TOTP_ENCRYPTION_KEY = "dev-totp-key-change-me-32-bytes-min!!";
 export const DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY = "dev-email-queue-key-change-me-32-min!!";
+export const DEFAULT_EMAIL_FONT =
+  "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif";
 export const DEFAULT_ALLOWED_ORIGINS =
   "http://localhost:3000,http://localhost:4000,http://localhost:5173";
 
@@ -130,7 +143,30 @@ export const envSchema = z
     JWKS_ENCRYPTION_KEY: z.string().min(16).default(DEFAULT_JWKS_ENCRYPTION_KEY),
 
     EMAIL_PROVIDER: z.enum(["disabled", "console", "webhook"]).default("disabled"),
-    EMAIL_FROM: z.string().optional(),
+    /** Rejects line breaks so a value can never add a mail header. */
+    EMAIL_FROM: z.string().refine(oneLine, "must not contain line breaks").optional(),
+    /** Shown in the subject, heading and layout. Defaults to RP_NAME. */
+    EMAIL_BRAND_NAME: z
+      .string()
+      .min(1)
+      .max(100)
+      .refine(oneLine, "must not contain line breaks")
+      .optional(),
+    EMAIL_BRAND_COLOR: hexColor.default("#2563eb"),
+    EMAIL_BRAND_LOGO_URL: httpUrl.optional(),
+    EMAIL_BRAND_LOGO_WIDTH: z.coerce.number().int().min(16).max(400).default(120),
+    EMAIL_BRAND_FONT: z
+      .string()
+      .regex(/^[A-Za-z0-9 ,'"-]{1,200}$/, "letters, digits, spaces, commas, hyphens and quotes only")
+      .default(DEFAULT_EMAIL_FONT),
+    EMAIL_FOOTER_TEXT: z.string().max(300).optional(),
+    EMAIL_BUTTON_COLOR: hexColor.optional(),
+    EMAIL_BUTTON_TEXT_COLOR: hexColor.optional(),
+    EMAIL_BUTTON_RADIUS: z.coerce.number().int().min(0).max(32).default(6),
+    /** Page in your app that opens from the email; the code travels in its fragment. */
+    EMAIL_LINK_URL: httpUrl.refine((v) => !v.includes("#"), "must not contain a #").optional(),
+    /** JSON file with edited subject, heading and body per email. Read once at boot. */
+    EMAIL_TEMPLATES_FILE: z.string().min(1).optional(),
     EMAIL_WEBHOOK_URL: z.url().optional(),
     /** Signs every email webhook request (`x-headless-auth-signature`). */
     EMAIL_WEBHOOK_SECRET: z.string().min(16).optional(),
@@ -234,6 +270,8 @@ export const envSchema = z
       }
       for (const [path, value] of [
         ["EMAIL_WEBHOOK_URL", val.EMAIL_WEBHOOK_URL],
+        ["EMAIL_LINK_URL", val.EMAIL_LINK_URL],
+        ["EMAIL_BRAND_LOGO_URL", val.EMAIL_BRAND_LOGO_URL],
         ["EVENT_WEBHOOK_URL", val.EVENT_WEBHOOK_URL],
       ] as const) {
         try {

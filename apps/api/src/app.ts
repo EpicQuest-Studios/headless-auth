@@ -26,7 +26,9 @@ import { rbacRoutes } from "./routes/rbac.js";
 import { adminRoutes } from "./routes/admin.js";
 import { metricsMiddleware, renderPrometheusMetrics } from "./lib/metrics.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
+import { createAuthEmailComposer, type AuthEmailComposer } from "./lib/email-copy.js";
 import { createEmailOutbox, type EmailOutbox } from "./lib/email-outbox.js";
+import { loadEmailTemplates, type EmailTemplates } from "./lib/email-templates.js";
 import { reqMeta } from "./lib/audit.js";
 import { authenticateOperator } from "./lib/operator-auth.js";
 
@@ -36,6 +38,10 @@ export interface AppDeps {
   email?: EmailProvider | undefined;
   /** Queue that carries auth email to the provider. Built from `email` when not injected. */
   emailOutbox?: EmailOutbox | undefined;
+  /** Edited wording. Read from EMAIL_TEMPLATES_FILE when not injected. */
+  emailTemplates?: EmailTemplates | undefined;
+  /** Builds the auth emails. Built from the settings and `emailTemplates` when not injected. */
+  emailComposer?: AuthEmailComposer | undefined;
   rateLimiter?: RateLimiter | null | undefined;
   /** Returns true when the process has received SIGTERM/SIGINT and is draining. */
   isDraining?: () => boolean;
@@ -372,6 +378,12 @@ export function buildApp(
         provider: emailProvider,
         key: deps.env.EMAIL_QUEUE_ENCRYPTION_KEY,
       }),
+    emailComposer:
+      deps.emailComposer ??
+      createAuthEmailComposer(
+        deps.env,
+        deps.emailTemplates ?? loadEmailTemplates(deps.env.EMAIL_TEMPLATES_FILE),
+      ),
     rateLimiter: limiter,
   };
   const extractIp = (c: {
