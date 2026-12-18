@@ -89,7 +89,10 @@ function account(
 async function codeFor(h: TestHarness, username: string, offset = 0): Promise<string> {
   const user = await getUserByUsername(h.db, username);
   const row = await getTotpCredential(h.db, user!.id);
-  const secret = openSecret(row!.secret, h.env.TOTP_ENCRYPTION_KEY);
+  const secret = openSecret(row!.secret, h.env.TOTP_ENCRYPTION_KEY, {
+    context: "totp-secret",
+    aad: user!.id,
+  });
   return totpCode(secret, totpStep(Date.now()) + offset);
 }
 
@@ -226,7 +229,9 @@ describe("TOTP set-up", () => {
     expect(await errorCode(missing)).toBe("not_found");
 
     await enroll(h, "ann", token);
-    const removed = await account(h, "DELETE", "/v1/inline/account/totp", token);
+    const removed = await account(h, "DELETE", "/v1/inline/account/totp", token, {
+      code: await codeFor(h, "ann"),
+    });
     expect(removed.status).toBe(200);
     expect(await totpEnabled(h, token)).toBe(false);
   });
@@ -535,7 +540,7 @@ describe("TOTP at sign-in", () => {
       const base = Date.now();
       const statuses: number[] = [];
       // 4 guesses every 6 minutes stays under the short limit throughout.
-      for (let round = 0; round < 26; round++) {
+      for (let round = 0; round < 7; round++) {
         vi.setSystemTime(base + round * 360_000);
         const totpToken = await reopen(h);
         for (let i = 0; i < 4; i++) {
@@ -544,8 +549,8 @@ describe("TOTP at sign-in", () => {
           statuses.push(res.status);
         }
       }
-      expect(statuses.slice(0, 100)).toEqual(Array(100).fill(401));
-      expect(statuses.slice(100)).toEqual(Array(4).fill(429));
+      expect(statuses.slice(0, 25)).toEqual(Array(25).fill(401));
+      expect(statuses.slice(25)).toEqual(Array(3).fill(429));
       // Someone holding only the password must not be able to lock the owner out
       // of their recovery codes as well.
       const totpToken = await reopen(h);
@@ -624,7 +629,9 @@ describe("TOTP at sign-in", () => {
     expect(await errorCode(refused)).toBe("invalid_code");
 
     // Without TOTP the same account may still recover to a new passkey.
-    await account(h, "DELETE", "/v1/inline/account/totp", ann.token);
+    await account(h, "DELETE", "/v1/inline/account/totp", ann.token, {
+      code: await codeFor(h, "ann"),
+    });
     expect((await recover(ann.recoveryCodes[0]!)).status).toBe(201);
   });
 });

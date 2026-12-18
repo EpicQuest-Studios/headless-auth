@@ -693,3 +693,63 @@ func TestEmailTestCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestJWKSRotationCommands(t *testing.T) {
+	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/.well-known/jwks.json":
+			jsonResponse(t, w, 200, map[string]any{"keys": []map[string]any{{"kid": "k1", "alg": "ES256", "use": "sig"}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/jwks/keys":
+			jsonResponse(t, w, 200, map[string]any{
+				"keys": []map[string]any{{"kid": "k2", "status": "active", "alg": "ES256", "createdAt": 200}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/jwks/rotate":
+			jsonResponse(t, w, 201, map[string]any{
+				"activeKid":     "k2",
+				"previousKids":  []string{"k1"},
+				"verifyingKids": []string{"k1"},
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/jwks/keys/k1":
+			jsonResponse(t, w, 200, map[string]any{"ok": true})
+		default:
+			jsonResponse(t, w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "not found"}})
+		}
+	})
+	configPath := filepath.Join(t.TempDir(), "config.json")
+
+	// Bare `jwks` remains public.
+	pub := runTestCLI(t, h, []string{"--url", h.server.URL, "jwks"}, nil, configPath)
+	if pub.code != 0 || !strings.Contains(pub.stdout, "k1") {
+		t.Fatalf("public jwks = %d %q %q", pub.code, pub.stdout, pub.stderr)
+	}
+
+	// Subcommands require operator token.
+	for _, sub := range [][]string{{"jwks", "list"}, {"jwks", "rotate"}, {"jwks", "retire", "k1"}} {
+		denied := runTestCLI(t, h, append([]string{"--url", h.server.URL}, sub...), nil, configPath)
+		if denied.code != 2 || !strings.Contains(denied.stderr, "missing operator token") {
+			t.Fatalf("%v without token = %d %q", sub, denied.code, denied.stderr)
+		}
+	}
+
+	list := runTestCLI(t, h, append(baseArgs(h), "jwks", "list"), nil, configPath)
+	if list.code != 0 || !strings.Contains(list.stdout, "k2\tactive\tES256") {
+		t.Fatalf("jwks list = %d %q %q", list.code, list.stdout, list.stderr)
+	}
+
+	rot := runTestCLI(t, h, append(baseArgs(h), "jwks", "rotate"), nil, configPath)
+	if rot.code != 0 || !strings.Contains(rot.stdout, "rotated active JWKS key: k2") {
+		t.Fatalf("jwks rotate = %d %q %q", rot.code, rot.stdout, rot.stderr)
+	}
+
+	retire := runTestCLI(t, h, append(baseArgs(h), "jwks", "retire", "k1"), nil, configPath)
+	if retire.code != 0 || strings.TrimSpace(retire.stdout) != "retired JWKS key: k1" {
+		t.Fatalf("jwks retire = %d %q %q", retire.code, retire.stdout, retire.stderr)
+	}
+
+	for _, bad := range [][]string{{"jwks", "list", "extra"}, {"jwks", "rotate", "extra"}, {"jwks", "retire"}, {"jwks", "unknown"}} {
+		res := runTestCLI(t, h, append(baseArgs(h), bad...), nil, configPath)
+		if res.code != 2 {
+			t.Errorf("%v code = %d, want 2", bad, res.code)
+		}
+	}
+}

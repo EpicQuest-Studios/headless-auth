@@ -1,11 +1,12 @@
 import { Hono, type Context } from "hono";
-import type { JWTPayload } from "jose";
 import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import {
   confirmTotpCredential,
   consumeActiveRecoveryCodesForUser,
+  consumeRecoveryCode,
   countActiveRecoveryCodesForUser,
   deleteTotpCredential,
+  findActiveRecoveryCodeByHmac,
   getTotpCredential,
   upsertPendingTotpCredential,
   deleteCredentialForUser,
@@ -15,7 +16,7 @@ import {
   insertRecoveryCodes,
   listCredentialsForUser,
 } from "@headless-auth/db";
-import { TotpConfirmRequestSchema } from "@headless-auth/contracts";
+import { TotpConfirmRequestSchema, TotpDisableRequestSchema } from "@headless-auth/contracts";
 import {
   base32Encode,
   hmacSha256,
@@ -29,7 +30,11 @@ import {
 } from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
-import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
+import {
+  authenticateBearerIdToken,
+  mfaReauthFailure,
+  staleAuthFailure,
+} from "../lib/id-token-auth.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
@@ -37,10 +42,6 @@ import { emitSecurityEvent } from "../lib/webhooks.js";
 import { credentialDescriptor } from "./token.js";
 
 const err = (code: string, message: string) => ({ error: { code, message } });
-
-// Destructive self-service actions demand a recent interactive sign-in, not
-// just a still-valid id_token. auth_time must be at most 15 minutes old.
-const FRESH_AUTH_WINDOW_SECONDS = 900;
 
 async function requireAccountUser(deps: AppDeps, c: Context) {
   const bearer = await authenticateBearerIdToken(deps, c.req.header("authorization"));
@@ -50,20 +51,6 @@ async function requireAccountUser(deps: AppDeps, c: Context) {
     } as const;
   }
   return { user: bearer.user, sub: bearer.claims.sub, claims: bearer.claims } as const;
-}
-
-function staleAuthFailure(c: Context, claims: JWTPayload) {
-  const authTime = claims.auth_time;
-  const fresh =
-    typeof authTime === "number" &&
-    Number.isFinite(authTime) &&
-    Math.floor(Date.now() / 1000) - authTime <= FRESH_AUTH_WINDOW_SECONDS;
-  return fresh
-    ? null
-    : c.json(
-        err("reauth_required", "re-authenticate to perform this action"),
-        403,
-      );
 }
 
 // User-scoped self-service account management: every endpoint authenticates
@@ -117,6 +104,8 @@ export function accountRoutes(deps: AppDeps) {
     if ("failure" in auth) return auth.failure;
     const stale = staleAuthFailure(c, auth.claims);
     if (stale) return stale;
+    const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
+    if (mfa) return mfa;
 
     const credentialId = c.req.param("credentialId");
     const result = await transact(deps.db, async (tx) => {
@@ -177,6 +166,8 @@ export function accountRoutes(deps: AppDeps) {
     if ("failure" in auth) return auth.failure;
     const stale = staleAuthFailure(c, auth.claims);
     if (stale) return stale;
+    const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
+    if (mfa) return mfa;
 
     const result = await transact(deps.db, async (tx) => {
       await lockUser(tx, auth.user.id);
@@ -221,7 +212,10 @@ export function accountRoutes(deps: AppDeps) {
     const secret = newTotpSecret();
     const stored = await upsertPendingTotpCredential(deps.db, {
       userId: auth.user.id,
-      secret: sealSecret(secret, deps.env.TOTP_ENCRYPTION_KEY),
+      secret: sealSecret(secret, deps.env.TOTP_ENCRYPTION_KEY, {
+        context: "totp-secret",
+        aad: auth.user.id,
+      }),
     });
     if (!stored) {
       return c.json(err("totp_already_enabled", "TOTP is already enabled"), 409);
@@ -263,7 +257,10 @@ export function accountRoutes(deps: AppDeps) {
     }
     const step = pending
       ? matchTotpStep(
-          openSecret(pending.secret, deps.env.TOTP_ENCRYPTION_KEY),
+          openSecret(pending.secret, deps.env.TOTP_ENCRYPTION_KEY, {
+            context: "totp-secret",
+            aad: auth.user.id,
+          }),
           body.code.replace(/\s+/g, ""),
           Date.now(),
           null,
@@ -306,12 +303,85 @@ export function accountRoutes(deps: AppDeps) {
     const stale = staleAuthFailure(c, auth.claims);
     if (stale) return stale;
 
+    const existing = await getTotpCredential(deps.db, auth.user.id);
+    if (!existing?.confirmed_at) {
+      return c.json(err("not_found", "TOTP is not enabled"), 404);
+    }
+
+    const rawText = await c.req.text();
+    const rawJson: unknown = rawText.trim() === "" ? {} : JSON.parse(rawText);
+    const normalized =
+      rawJson && typeof rawJson === "object" && !Array.isArray(rawJson)
+        ? {
+            ...(rawJson as Record<string, unknown>),
+            recovery_code:
+              (rawJson as Record<string, unknown>).recovery_code ??
+              (rawJson as Record<string, unknown>).recoveryCode,
+          }
+        : rawJson;
+    const body = TotpDisableRequestSchema.parse(normalized);
+
+    const limited = (retryAfter = "300") => {
+      c.header("retry-after", retryAfter);
+      return c.json(err("rate_limited", "too many requests"), 429);
+    };
+    if (
+      await rateLimitExceeded(deps, c, [
+        { key: "totp-disable", limit: 10, windowSeconds: 300 },
+        { key: `totp-disable:${auth.user.id}`, limit: 5, windowSeconds: 300, perIp: false },
+      ])
+    ) {
+      return limited();
+    }
+    if (
+      body.code !== undefined &&
+      (await rateLimitExceeded(deps, c, [
+        { key: `totp-verify-day:${auth.user.id}`, limit: 25, windowSeconds: 86_400, perIp: false },
+      ]))
+    ) {
+      return limited("86400");
+    }
+
     const result = await transact(deps.db, async (tx) => {
+      await lockUser(tx, auth.user.id);
+      const credential = await getTotpCredential(tx, auth.user.id);
+      if (!credential?.confirmed_at) abortTx("not_found");
+
+      if (body.recovery_code !== undefined) {
+        const recovery = await findActiveRecoveryCodeByHmac(
+          tx,
+          hmacSha256(deps.env.APP_SUB_PEPPER, body.recovery_code.trim()),
+        );
+        if (
+          !recovery ||
+          recovery.user_id !== auth.user.id ||
+          !(await consumeRecoveryCode(tx, recovery.id))
+        ) {
+          abortTx("invalid_code");
+        }
+      } else {
+        const step = matchTotpStep(
+          openSecret(credential.secret, deps.env.TOTP_ENCRYPTION_KEY, {
+            context: "totp-secret",
+            aad: auth.user.id,
+          }),
+          (body.code ?? "").replace(/\s+/g, ""),
+          Date.now(),
+          credential.last_used_step,
+        );
+        if (step === null) abortTx("invalid_code");
+      }
+
       if (!(await deleteTotpCredential(tx, auth.user.id))) abortTx("not_found");
       await audit(tx, "totp.disabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
       return { ok: true };
     });
-    if ("error" in result) return c.json(err("not_found", "TOTP is not enabled"), 404);
+    if ("error" in result) {
+      if (result.error === "invalid_code") {
+        return c.json(err("invalid_code", "code is invalid"), 401);
+      }
+      return c.json(err("not_found", "TOTP is not enabled"), 404);
+    }
     void emitSecurityEvent(deps, {
       type: "totp.disabled",
       sub: auth.sub,
@@ -329,6 +399,8 @@ export function accountRoutes(deps: AppDeps) {
     if ("failure" in auth) return auth.failure;
     const stale = staleAuthFailure(c, auth.claims);
     if (stale) return stale;
+    const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
+    if (mfa) return mfa;
 
     const result = await transact(deps.db, async (tx) => {
       if (tx.dialect === "postgres") {

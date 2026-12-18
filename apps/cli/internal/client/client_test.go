@@ -573,3 +573,39 @@ func TestSendTestEmailSurfacesRateLimitAndAuthErrors(t *testing.T) {
 		t.Fatalf("401: %v", err)
 	}
 }
+
+func TestJWKSRotationEndpoints(t *testing.T) {
+	alg := "ES256"
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/jwks/keys":
+			writeJSON(t, w, 200, map[string]any{
+				"keys": []map[string]any{{"kid": "k2", "status": "active", "alg": alg, "createdAt": 200}, {"kid": "k1", "status": "verifying", "alg": alg, "createdAt": 100}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/jwks/rotate":
+			writeJSON(t, w, 201, map[string]any{"activeKid": "k2", "previousKids": []string{"k1"}, "verifyingKids": []string{"k1"}})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/jwks/keys/k1":
+			writeJSON(t, w, 200, map[string]any{"ok": true})
+		default:
+			writeJSON(t, w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "not found"}})
+		}
+	}, "id", "secret", "op-token")
+	ctx := context.Background()
+
+	list, err := h.client.ListJWKSKeys(ctx)
+	if err != nil || len(list.Keys) != 2 || list.Keys[0].Kid != "k2" || list.Keys[1].Status != "verifying" {
+		t.Fatalf("ListJWKSKeys: %+v %v", list, err)
+	}
+	rot, err := h.client.RotateJWKSKey(ctx)
+	if err != nil || rot.ActiveKid != "k2" || len(rot.VerifyingKids) != 1 || rot.VerifyingKids[0] != "k1" {
+		t.Fatalf("RotateJWKSKey: %+v %v", rot, err)
+	}
+	if err := h.client.RetireJWKSKey(ctx, "k1"); err != nil {
+		t.Fatalf("RetireJWKSKey: %v", err)
+	}
+	for i, req := range h.requests {
+		if req.authorization != "Bearer op-token" {
+			t.Errorf("req[%d] auth = %q, want operator bearer", i, req.authorization)
+		}
+	}
+}

@@ -1,13 +1,20 @@
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   base32Encode,
+  computeAuditEventMac,
+  decryptPrivateJwk,
+  encryptPrivateJwk,
+  generateEs256Key,
   matchTotpStep,
   newTotpSecret,
   openSecret,
   otpauthUri,
   sealSecret,
+  signAssertion,
   totpCode,
   totpStep,
+  verifyAuditEventMac,
 } from "../src/index.js";
 
 // RFC 6238 Appendix B (SHA-1), truncated from 8 to 6 digits.
@@ -72,7 +79,76 @@ describe("totp", () => {
   it("round-trips a sealed secret and rejects the wrong key", () => {
     const sealed = sealSecret(SECRET, "key-one-0123456789");
     expect(sealed).not.toContain(base32Encode(SECRET));
+    expect(sealed.startsWith("v2.")).toBe(true);
     expect(Buffer.from(openSecret(sealed, "key-one-0123456789")).equals(SECRET)).toBe(true);
     expect(() => openSecret(sealed, "key-two-0123456789")).toThrow();
+  });
+
+  it("enforces domain separation and AAD on sealed secrets and stays compatible with v1", () => {
+    const key = "shared-secret-key-0123456789";
+    const sealed = sealSecret(SECRET, key, { context: "totp-secret", aad: "user-1" });
+    expect(Buffer.from(openSecret(sealed, key, { context: "totp-secret", aad: "user-1" })).equals(SECRET)).toBe(true);
+    expect(() => openSecret(sealed, key, { context: "email-outbox", aad: "user-1" })).toThrow();
+    expect(() => openSecret(sealed, key, { context: "totp-secret", aad: "user-2" })).toThrow();
+    expect(() => openSecret(sealed, key, { context: "totp-secret" })).toThrow();
+
+    // Legacy v1 blob (SHA-256 KDF, no v2. prefix, no AAD) still decrypts cleanly.
+    const legacyKey = createHash("sha256").update("headless-auth-totp-secret-v1:").update(key).digest();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", legacyKey, iv);
+    const ct = Buffer.concat([cipher.update(SECRET), cipher.final()]);
+    const legacyBlob = Buffer.concat([iv, cipher.getAuthTag(), ct]).toString("base64url");
+    expect(Buffer.from(openSecret(legacyBlob, key, { context: "totp-secret", aad: "user-1" })).equals(SECRET)).toBe(true);
+  });
+
+  it("binds JWKS private key encryption to kid via AAD and decrypts legacy v1 envelopes", async () => {
+    const kek = "jwks-kek-secret-0123456789";
+    const key = await generateEs256Key("kid-1");
+    const env = encryptPrivateJwk(key.privateJwk, kek);
+    expect(env._v).toBe(2);
+    expect(decryptPrivateJwk(env, kek, "kid-1")).toEqual(key.privateJwk);
+    expect(() => decryptPrivateJwk(env, kek, "kid-2")).toThrow();
+    expect(() => decryptPrivateJwk(env, kek)).toThrow();
+
+    const legacyKey = createHash("sha256").update("headless-auth-jwks-kek-v1:").update(kek).digest();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", legacyKey, iv);
+    const ct = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(key.privateJwk), "utf8")), cipher.final()]);
+    const legacyEnv = {
+      _enc: "aes-256-gcm",
+      iv: iv.toString("base64url"),
+      tag: cipher.getAuthTag().toString("base64url"),
+      ct: ct.toString("base64url"),
+    };
+    expect(decryptPrivateJwk(legacyEnv, kek, "kid-1")).toEqual(key.privateJwk);
+  });
+
+  it("omits act claim in signAssertion and verifies audit event MACs with tamper detection", async () => {
+    const key = await generateEs256Key("kid-jwt");
+    const jwt = await signAssertion(key, {
+      iss: "https://auth.example.com",
+      aud: "default",
+      sub: "sub-1",
+      jti: "jti-1",
+      acr: "urn:headless-auth:acr:passkey",
+      authRequestId: "req-1",
+    });
+    const payload = JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
+    expect(payload.act).toBeUndefined();
+
+    const event = {
+      id: "evt-1",
+      actor: "operator",
+      action: "role.created",
+      target: "role:admin",
+      ip: "203.0.113.1",
+      ua: "cli/1.0",
+      createdAt: 1_700_000_000_000,
+    };
+    const mac = computeAuditEventMac("audit-mac-secret", event);
+    expect(verifyAuditEventMac("audit-mac-secret", event, mac)).toBe(true);
+    expect(verifyAuditEventMac("audit-mac-secret", { ...event, action: "role.deleted" }, mac)).toBe(false);
+    expect(verifyAuditEventMac("wrong-secret", event, mac)).toBe(false);
+    expect(verifyAuditEventMac("audit-mac-secret", event, "not-hex")).toBe(false);
   });
 });

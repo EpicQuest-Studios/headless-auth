@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { getPowChallenge, insertPowChallenge, pruneExpired } from "@headless-auth/db";
+import { buildApp } from "../src/app.js";
 import { countLeadingZeroBits, powSolutionHash } from "../src/lib/pow.js";
 import { createTestHarness, jsonRequest, pkcePair } from "./helpers.js";
 
@@ -365,5 +366,60 @@ describe("proof-of-work abuse protection", () => {
       `SELECT challenge FROM pow_challenges`,
     );
     expect(remaining.map((row) => row.challenge)).toEqual(["still-active"]);
+  });
+
+  it("binds challenges to client IP and flow group and throttles challenge issuance", async () => {
+    const h = await createTestHarness({ ...POW_ENV, PASSWORD_AUTH_ENABLED: true });
+    const app = buildApp({ env: h.env, db: h.db });
+
+    const first = await jsonRequest(app, "/v1/inline/auth/options", initBody(), {
+      origin: RP_ORIGIN,
+      headers: { "x-real-ip": "198.51.100.10" },
+    });
+    expect(first.status).toBe(403);
+    const powForIpA = await solveEmbeddedPow((await first.json()) as PowErrorBody);
+
+    // Same solution submitted from a different IP is rejected.
+    const wrongIp = await jsonRequest(
+      app,
+      "/v1/inline/auth/options",
+      initBody({ pow: powForIpA }),
+      { origin: RP_ORIGIN, headers: { "x-real-ip": "198.51.100.11" } },
+    );
+    expect(wrongIp.status).toBe(403);
+    expect(((await wrongIp.json()) as PowErrorBody).error?.code).toBe("pow_invalid");
+
+    // Solution from the login flow submitted to the password flow from the same IP is rejected.
+    const wrongFlow = await jsonRequest(
+      app,
+      "/v1/inline/password/login",
+      { ...initBody({ pow: powForIpA }), identifier: "whoever", password: "irrelevant-password" },
+      { origin: RP_ORIGIN, headers: { "x-real-ip": "198.51.100.10" } },
+    );
+    expect(wrongFlow.status).toBe(403);
+    expect(((await wrongFlow.json()) as PowErrorBody).error?.code).toBe("pow_invalid");
+
+    // Original IP + original flow succeeds (since the invalid attempts did not consume it).
+    const ok = await jsonRequest(
+      app,
+      "/v1/inline/auth/options",
+      initBody({ pow: powForIpA }),
+      { origin: RP_ORIGIN, headers: { "x-real-ip": "198.51.100.10" } },
+    );
+    expect(ok.status).toBe(200);
+
+    // Direct prefetch endpoint rate-limits repeated challenge requests per IP.
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) {
+      const res = await jsonRequest(
+        app,
+        "/v1/pow/challenge",
+        { flow: "login" },
+        { headers: { "x-real-ip": "198.51.100.99" } },
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 20).every((s) => s === 201)).toBe(true);
+    expect(statuses[20]).toBe(429);
   });
 });

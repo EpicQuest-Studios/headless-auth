@@ -12,6 +12,7 @@ import {
   hashPassword,
   normalizeEmail,
   normalizeUsername,
+  sealSecret,
   sha256,
   uuidv7,
   validatePasswordStrength,
@@ -32,6 +33,7 @@ import {
   insertAuthorizationCode,
   insertEmailVerification,
   insertUser,
+  invalidateActiveEmailVerificationsForUserAndPurpose,
   revokePendingAuthStateForUser,
   updateUserUsername,
   upsertPasswordCredential,
@@ -42,9 +44,14 @@ import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
-import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
+import {
+  authenticateBearerIdToken,
+  mfaReauthFailure,
+  staleAuthFailure,
+} from "../lib/id-token-auth.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
+import { equalizeTiming } from "../lib/timing.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
@@ -122,7 +129,7 @@ async function insertPasswordAuthorizationGrant(
     kind: input.kind,
     challenge: sha256(input.ctx.codeChallenge),
     origin: input.redirectOrigin,
-    context: compactContext(input.ctx),
+    context: compactContext({ ...input.ctx, authTime: Math.floor(Date.now() / 1000) }),
     status: "approved",
     expiresAt: Date.now() + 5 * 60_000,
   });
@@ -186,22 +193,12 @@ export function passwordRoutes(deps: AppDeps) {
     }
 
     // A registration with an email queues a verification mail to an address the
-    // caller does not own, so it is limited per address (across all IPs) as well
-    // as per IP, like the other mail-sending starts.
+    // caller does not own, so it is limited per address (across all IPs) after PoW
+    // as well as per IP before PoW.
     const mailsAddress = body.email !== undefined && deps.env.EMAIL_AUTH_ENABLED;
     if (
       await rateLimitExceeded(deps, c, [
         { key: "password-register", limit: 10, windowSeconds: 600 },
-        ...(mailsAddress
-          ? [
-              {
-                key: `password-register:${hashIdentifier(normalizeEmail(body.email!))}`,
-                limit: 5,
-                windowSeconds: 600,
-                perIp: false,
-              },
-            ]
-          : []),
       ])
     ) {
       c.header("retry-after", "600");
@@ -228,6 +225,21 @@ export function passwordRoutes(deps: AppDeps) {
 
     const powFailure = await requirePow(deps, c, body.pow, "register");
     if (powFailure) return powFailure;
+
+    if (
+      mailsAddress &&
+      (await rateLimitExceeded(deps, c, [
+        {
+          key: `password-register:${hashIdentifier(normalizeEmail(body.email!))}`,
+          limit: 5,
+          windowSeconds: 600,
+          perIp: false,
+        },
+      ]))
+    ) {
+      c.header("retry-after", "600");
+      return c.json(err("rate_limited", "too many requests"), 429);
+    }
 
     const passwordHash = await hashPassword(body.password);
     const emailVerification =
@@ -335,14 +347,15 @@ export function passwordRoutes(deps: AppDeps) {
     if (!("redirectOrigin" in validation)) throw new Error("unreachable");
 
     const identifier = normalizeUsername(body.identifier);
+    const identifierHash = hashIdentifier(identifier);
     if (
       await rateLimitExceeded(deps, c, [
         { key: "password-login", limit: 10, windowSeconds: 300 },
         {
-          key: `password-login:${hashIdentifier(identifier)}`,
+          key: `password-login:${identifierHash}`,
           limit: 5,
           windowSeconds: 300,
-          perIp: false,
+          perIp: true,
         },
       ])
     ) {
@@ -352,6 +365,20 @@ export function passwordRoutes(deps: AppDeps) {
 
     const powFailure = await requirePow(deps, c, body.pow, "password");
     if (powFailure) return powFailure;
+
+    if (
+      await rateLimitExceeded(deps, c, [
+        {
+          key: `password-login:${identifierHash}`,
+          limit: 20,
+          windowSeconds: 300,
+          perIp: false,
+        },
+      ])
+    ) {
+      c.header("retry-after", "300");
+      return c.json(err("rate_limited", "too many requests"), 429);
+    }
 
     let user: UserRow | undefined;
     if (identifier.includes("@")) {
@@ -443,6 +470,10 @@ export function passwordRoutes(deps: AppDeps) {
 
     let user: UserRow | undefined;
     if (bearer.status === "authenticated") {
+      const stale = staleAuthFailure(c, bearer.claims);
+      if (stale) return stale;
+      const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
+      if (mfa) return mfa;
       user = bearer.user;
       const bearerSub = pairwiseSubForUser(deps, user.id);
       if (body.sub && body.sub !== bearerSub) {
@@ -489,6 +520,14 @@ export function passwordRoutes(deps: AppDeps) {
       }
       return c.json(err("invalid_request", "password could not be set"), 400);
     }
+    void emitSecurityEvent(deps, {
+      type: "password.set",
+      sub: result.sub,
+      actor:
+        bearer.status === "authenticated"
+          ? `user:${result.sub}`
+          : `rp:${deps.env.CLIENT_ID}`,
+    });
     const fresh = await getUserById(deps.db, user.id);
     return c.json({
       ok: true,
@@ -506,6 +545,17 @@ export function passwordRoutes(deps: AppDeps) {
     if (
       await rateLimitExceeded(deps, c, [
         { key: "password-reset-start", limit: 10, windowSeconds: 600 },
+      ])
+    ) {
+      c.header("retry-after", "600");
+      return c.json(err("rate_limited", "too many requests"), 429);
+    }
+
+    const powFailure = await requirePow(deps, c, body.pow, "password");
+    if (powFailure) return powFailure;
+
+    if (
+      await rateLimitExceeded(deps, c, [
         {
           key: `password-reset-start:${hashIdentifier(email)}`,
           limit: 5,
@@ -518,13 +568,16 @@ export function passwordRoutes(deps: AppDeps) {
       return c.json(err("rate_limited", "too many requests"), 429);
     }
 
-    const powFailure = await requirePow(deps, c, body.pow, "password");
-    if (powFailure) return powFailure;
-
+    const startedAt = performance.now();
     const user = await getUserByEmail(deps.db, email);
     if (user?.status === "active" && user.email_verified_at !== null) {
       const challenge = newEmailChallenge("prt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
       await withTx(deps.db, async (tx) => {
+        await invalidateActiveEmailVerificationsForUserAndPurpose(
+          tx,
+          user.id,
+          PASSWORD_RESET_PURPOSE,
+        );
         await insertEmailVerification(tx, {
           id: challenge.id,
           userId: user.id,
@@ -543,7 +596,14 @@ export function passwordRoutes(deps: AppDeps) {
       deps.emailOutbox!.kick();
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(deps.db, "password.reset_started", sub, `user:${sub}`, reqMeta(c, deps.env));
+    } else {
+      const dummy = newEmailChallenge("prt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
+      sealSecret(Buffer.from(dummy.token, "utf8"), deps.env.EMAIL_QUEUE_ENCRYPTION_KEY, {
+        context: "email-outbox",
+        aad: `${dummy.id}:password_reset`,
+      });
     }
+    await equalizeTiming(startedAt);
     return c.json({ ok: true }, 202);
   });
 

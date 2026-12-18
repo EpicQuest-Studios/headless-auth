@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY,
+  defaultSecretEnvNames,
   envSchema,
+  isLoopbackHost,
   parsePowProtect,
   powProtectsGroup,
 } from "../src/index.js";
@@ -57,6 +59,8 @@ describe("authentication foundation environment configuration", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -116,6 +120,8 @@ describe("authentication foundation environment configuration", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -168,6 +174,8 @@ describe("authentication foundation environment configuration", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       JWKS_ENCRYPTION_KEY: "production-jwks-key-with-length",
@@ -196,6 +204,8 @@ describe("authentication foundation environment configuration", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -319,6 +329,8 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -362,6 +374,8 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -387,6 +401,8 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -440,6 +456,8 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     const prod = {
       ...base,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -523,6 +541,8 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     const prod = {
       ...smtp,
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "production-client-secret",
       APP_SUB_PEPPER: "production-pepper-production-pepper",
       OPERATOR_TOKEN: "production-operator-token!!",
@@ -563,6 +583,126 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
       expect(paths({ ...prod, EMAIL_AUTH_ENABLED: "true", EMAIL_QUEUE_ENCRYPTION_KEY: undefined })).toContain(
         "EMAIL_QUEUE_ENCRYPTION_KEY",
       );
+    });
+  });
+
+  describe("quickstart secret guard, production HTTPS, and BIND_HOST", () => {
+    const prod = {
+      NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
+      CLIENT_SECRET: "production-client-secret",
+      APP_SUB_PEPPER: "production-pepper-production-pepper",
+      OPERATOR_TOKEN: "production-operator-token!!",
+      JWKS_ENCRYPTION_KEY: "production-jwks-key-with-length",
+    };
+
+    it("requires https for API_ORIGIN and ALLOWED_ORIGINS in production", () => {
+      for (const apiOrigin of ["http://auth.example.com", "http://localhost:3000"]) {
+        const res = envSchema.safeParse({ ...prod, API_ORIGIN: apiOrigin });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.path.join("."))).toContain("API_ORIGIN");
+        }
+      }
+      for (const allowed of [
+        "http://app.example.com",
+        "http://localhost:4000",
+        "https://app.example.com,http://localhost:4000",
+      ]) {
+        const res = envSchema.safeParse({ ...prod, ALLOWED_ORIGINS: allowed });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.path.join("."))).toContain("ALLOWED_ORIGINS");
+        }
+      }
+      expect(envSchema.safeParse(prod).success).toBe(true);
+    });
+
+    it("allows default secrets in development only with loopback origins", () => {
+      expect(isLoopbackHost("localhost")).toBe(true);
+      expect(isLoopbackHost("127.0.0.1")).toBe(true);
+      expect(isLoopbackHost("[::1]")).toBe(true);
+      expect(isLoopbackHost("::1")).toBe(true);
+      expect(isLoopbackHost("app.localhost")).toBe(true);
+      expect(isLoopbackHost("example.com")).toBe(false);
+
+      expect(
+        envSchema.safeParse({
+          NODE_ENV: "development",
+          API_ORIGIN: "http://localhost:3000",
+          ALLOWED_ORIGINS: "http://127.0.0.1:4000,http://[::1]:5173",
+        }).success,
+      ).toBe(true);
+
+      const nonLocalApi = envSchema.safeParse({
+        NODE_ENV: "development",
+        API_ORIGIN: "https://auth.example.com",
+        ALLOWED_ORIGINS: "http://localhost:4000",
+      });
+      expect(nonLocalApi.success).toBe(false);
+      if (!nonLocalApi.success) {
+        const paths = nonLocalApi.error.issues.map((i) => i.path.join("."));
+        expect(paths).toEqual(
+          expect.arrayContaining([
+            "CLIENT_SECRET",
+            "OPERATOR_TOKEN",
+            "APP_SUB_PEPPER",
+            "JWKS_ENCRYPTION_KEY",
+          ]),
+        );
+      }
+
+      const nonLocalAllowed = envSchema.safeParse({
+        NODE_ENV: "development",
+        API_ORIGIN: "http://localhost:3000",
+        ALLOWED_ORIGINS: "http://localhost:4000,https://app.example.com",
+      });
+      expect(nonLocalAllowed.success).toBe(false);
+
+      expect(
+        envSchema.safeParse({
+          NODE_ENV: "development",
+          API_ORIGIN: "https://auth.example.com",
+          ALLOWED_ORIGINS: "https://app.example.com",
+          CLIENT_SECRET: "custom-client-secret",
+          OPERATOR_TOKEN: "custom-operator-token-min-16",
+          APP_SUB_PEPPER: "custom-app-sub-pepper-min-16",
+          JWKS_ENCRYPTION_KEY: "custom-jwks-key-min-16-chars",
+        }).success,
+      ).toBe(true);
+    });
+
+    it("reports defaulted secret names and respects optional features", () => {
+      const defaults = envSchema.parse({ NODE_ENV: "test" });
+      expect(defaultSecretEnvNames(defaults)).toEqual([
+        "CLIENT_SECRET",
+        "OPERATOR_TOKEN",
+        "APP_SUB_PEPPER",
+        "JWKS_ENCRYPTION_KEY",
+      ]);
+
+      const withFeatures = envSchema.parse({
+        NODE_ENV: "test",
+        TOTP_ENABLED: "true",
+        EMAIL_PROVIDER: "console",
+      });
+      expect(defaultSecretEnvNames(withFeatures)).toEqual([
+        "CLIENT_SECRET",
+        "OPERATOR_TOKEN",
+        "APP_SUB_PEPPER",
+        "JWKS_ENCRYPTION_KEY",
+        "TOTP_ENCRYPTION_KEY",
+        "EMAIL_QUEUE_ENCRYPTION_KEY",
+      ]);
+    });
+
+    it("parses and validates BIND_HOST", () => {
+      expect(envSchema.parse(base).BIND_HOST).toBeUndefined();
+      expect(envSchema.parse({ ...base, BIND_HOST: "" }).BIND_HOST).toBeUndefined();
+      expect(envSchema.parse({ ...base, BIND_HOST: "  0.0.0.0  " }).BIND_HOST).toBe("0.0.0.0");
+      expect(envSchema.parse({ ...base, BIND_HOST: "127.0.0.1" }).BIND_HOST).toBe("127.0.0.1");
+      expect(envSchema.safeParse({ ...base, BIND_HOST: "bad host!" }).success).toBe(false);
     });
   });
 });

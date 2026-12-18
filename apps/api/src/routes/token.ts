@@ -47,7 +47,7 @@ interface CeremonyCtx {
   nonce?: string | undefined;
   codeChallenge?: string | undefined;
   ctxHash?: string | undefined;
-  actor?: string | undefined;
+  authTime?: number | undefined;
   /** Set when a password or email sign-in also passed TOTP or a recovery code. */
   secondFactor?: "totp" | "recovery" | undefined;
 }
@@ -182,6 +182,7 @@ export function tokenRoutes(deps: AppDeps) {
         groups,
         authRequestId: request.id,
         kind: request.kind,
+        createdAt: request.created_at,
       };
     });
 
@@ -208,8 +209,8 @@ export function tokenRoutes(deps: AppDeps) {
           : passwordAuth
             ? ["pwd"]
             : undefined,
+      authTime: prepared.ctx.authTime ?? Math.floor(prepared.createdAt / 1000),
       ctxHash: prepared.ctx.ctxHash,
-      actor: prepared.ctx.actor,
       preferredUsername: prepared.user.username ?? undefined,
       email: prepared.user.email ?? undefined,
       emailVerified: prepared.user.email ? prepared.user.email_verified_at !== null : undefined,
@@ -434,7 +435,6 @@ export function tokenRoutes(deps: AppDeps) {
       "amr",
       "rid",
       "ctx_hash",
-      "act",
       ...(deps.env.PASSWORD_AUTH_ENABLED ? ["preferred_username"] : []),
       "email",
       "email_verified",

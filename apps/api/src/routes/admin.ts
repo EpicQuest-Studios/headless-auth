@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { derivePairwiseSub, userIdBytes } from "@headless-auth/crypto";
+import { derivePairwiseSub, userIdBytes, verifyAuditEventMac } from "@headless-auth/crypto";
 import {
   queryAuditEvents,
   queryUsers,
@@ -58,7 +58,25 @@ function userDescriptor(deps: AppDeps, row: UserQueryRow) {
   };
 }
 
-function auditDescriptor(row: AuditEventRow) {
+function auditDescriptor(row: AuditEventRow, macKey: string) {
+  const integrity =
+    row.integrity_mac === null
+      ? ("unauthenticated" as const)
+      : verifyAuditEventMac(
+            macKey,
+            {
+              id: row.id,
+              actor: row.actor,
+              action: row.action,
+              target: row.target,
+              ip: row.ip,
+              ua: row.ua,
+              createdAt: row.created_at,
+            },
+            row.integrity_mac,
+          )
+        ? ("valid" as const)
+        : ("invalid" as const);
   return {
     id: row.id,
     actor: row.actor,
@@ -67,6 +85,7 @@ function auditDescriptor(row: AuditEventRow) {
     ip: row.ip,
     ua: row.ua,
     createdAt: row.created_at,
+    integrity,
   };
 }
 
@@ -108,7 +127,7 @@ export function adminRoutes(deps: AppDeps) {
     });
     const page = await queryAuditEvents(deps.db, query);
     return c.json({
-      events: page.rows.map(auditDescriptor),
+      events: page.rows.map((row) => auditDescriptor(row, deps.env.JWKS_ENCRYPTION_KEY)),
       nextCursor: page.nextCursor,
     });
   });

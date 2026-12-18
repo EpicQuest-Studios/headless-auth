@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: headless-auth authentication API
-  version: 0.3.1
+  version: 0.3.2
   description: >
     Open-source out-of-the-box single-tenant passkey authentication service.
     headless-auth implements its own inline authorization-code/PKCE protocol that
@@ -387,10 +387,19 @@ paths:
     delete:
       tags: [relying-party]
       summary: turn TOTP off — user self-service
+      description: >
+        Requires a valid recent bearer id_token (auth_time <= 900s) and re-entry
+        of either a valid 6-digit TOTP code or a single-use pkr-… recovery code.
       security: [{ bearerIdToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpDisableRequest' }
       responses:
         '200': { description: TOTP disabled }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: missing/invalid id_token or invalid TOTP/recovery code, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { $ref: '#/components/responses/ReauthRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -438,10 +447,10 @@ paths:
         account can later hold both password and passkey credentials under the
         same pairwise sub. Registration mode open/invite/closed is enforced;
         invite tokens are consumed atomically in the registration transaction.
-        Limited to 10 requests per IP per 10 minutes; when an email is given and
-        email authentication is enabled, also 5 per normalized email per 10
-        minutes across all IPs, because each registration queues a verification
-        mail to that address.
+        Limited to 10 requests per IP per 10 minutes before proof-of-work; when an
+        email is given and email authentication is enabled, also limited to 5 per
+        normalized email per 10 minutes across all IPs after proof-of-work,
+        because each registration queues a verification mail to that address.
       requestBody:
         required: true
         content:
@@ -499,6 +508,9 @@ paths:
         credentials plus the pairwise sub in the JSON body. May also set the
         canonical lowercase username. One users row can then sign in through
         either password or passkey ceremonies with the same pairwise sub.
+        Bearer tokens must satisfy the fresh auth_time window and MFA policy
+        when TOTP is enabled, and successful updates emit a password.set
+        security event webhook when configured.
       security: [{ basicAuth: [] }, { bearerIdToken: [] }]
       requestBody:
         required: true
@@ -540,6 +552,10 @@ paths:
     post:
       tags: [relying-party]
       summary: consume a password-reset email challenge and upsert the password
+      description: >
+        Atomically consumes the purpose=password_reset token, upserts the new
+        password hash, revokes pending auth state and unconfirmed TOTP set-up,
+        and preserves confirmed TOTP enforcement.
       requestBody:
         required: true
         content:
@@ -652,13 +668,17 @@ paths:
         challenge in their 403 pow_required/pow_invalid error envelopes. Solve by
         finding a decimal nonce with SHA-256('<challenge>.<nonce>') having at least
         difficulty leading zero bits, then submit '<challengeId>.<nonce>' in the
-        pow field of the protected request. Each challenge is single-use and
-        expires after POW_CHALLENGE_TTL_SECONDS.
+        pow field of the protected request. Challenges are bound to the client IP
+        (and optionally a flow group via { flow }), single-use, and expire after
+        POW_CHALLENGE_TTL_SECONDS.
       requestBody:
         required: false
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              properties:
+                flow: { type: string, enum: [login, register, recovery, password, email] }
       responses:
         '201':
           description: freshly-issued single-use proof-of-work challenge
@@ -689,8 +709,8 @@ paths:
             Signed ES256 id_token. Claims: iss (API_ORIGIN), aud (CLIENT_ID),
             pairwise sub, jti, rid (auth request id), auth_time, acr, amr, exp
             (iat+120s). Optional: nonce, preferred_username, ctx_hash (base64url
-            SHA-256 of the ceremony's action_context, for transaction-binding), act.sub
-            (delegated actor), email/email_verified (only when the user row has
+            SHA-256 of the ceremony's action_context, for transaction-binding),
+            email/email_verified (only when the user row has
             an email), roles (sorted effective direct plus group-inherited RBAC
             roles), and groups (direct group memberships). Empty roles/groups
             arrays are omitted. Passkey, password, and email-OTP authorization
@@ -703,7 +723,7 @@ paths:
                 type: object
                 required: [id_token, assertion, token_type, expires_in]
                 properties:
-                  id_token: { type: string, description: ES256 JWT with pairwise sub and optional preferred_username/ctx_hash/act/email/roles/groups claims }
+                  id_token: { type: string, description: ES256 JWT with pairwise sub and optional preferred_username/ctx_hash/email/roles/groups claims }
                   assertion: { type: string, description: same JWT, retained as a compatibility alias }
                   token_type: { type: string, enum: [Bearer] }
                   expires_in: { type: integer, enum: [120] }
@@ -1305,6 +1325,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/LastCredential' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/jwks/keys:
+    get:
+      tags: [operator]
+      summary: list signing and verifying JWKS key metadata — server side only
+      security: [{ operatorBearerAuth: [] }]
+      responses:
+        '200':
+          description: JWKS key descriptors (private key material never leaves the service)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JwksKeyListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/jwks/rotate:
+    post:
+      tags: [operator]
+      summary: generate a new active ES256 signing key and demote prior active keys to verifying — server side only
+      security: [{ operatorBearerAuth: [] }]
+      responses:
+        '201':
+          description: signing key rotated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JwksRotateResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/jwks/keys/{kid}:
+    delete:
+      tags: [operator]
+      summary: retire a non-active verifying JWKS key — server side only
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: kid, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: key retired }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: active_key — rotate before retiring the active signing key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /.well-known/jwks.json:
     get:
       tags: [operations]
@@ -1378,7 +1437,7 @@ paths:
     get:
       tags: [operations]
       summary: Prometheus text metrics
-      description: requires the operator bearer token, same as /v1/stats
+      description: requires the operator bearer token, rate-limited per IP, with failed auth attempts audited and throttled
       security: [{ operatorBearerAuth: [] }]
       responses:
         '200': { description: Prometheus text format }
@@ -1426,7 +1485,6 @@ components:
         state: { type: string, maxLength: 512 }
         nonce: { type: string, maxLength: 512 }
         action_context: { type: string, maxLength: 512, description: opaque RP-provided context; its base64url SHA-256 is echoed as the ctx_hash id_token claim }
-        actor: { type: string, maxLength: 128, description: optional acting-party subject minted as the act.sub id_token claim }
         device_name: { type: string, minLength: 1, maxLength: 128, description: friendly label stored on the newly enrolled credential (register/recover/add only) }
         invite_token: { type: string, description: pki_… single-use registration invite; required only when REGISTRATION_MODE=invite }
         pow: { type: string, maxLength: 256, description: proof-of-work solution formatted as <challengeId>.<nonce>; required only when POW_ENABLED covers this flow — a 403 pow_required/pow_invalid response embeds a fresh challenge to solve }
@@ -1801,6 +1859,35 @@ components:
         ip: { type: string, nullable: true }
         ua: { type: string, nullable: true }
         createdAt: { type: integer, description: epoch milliseconds }
+        integrity: { type: string, enum: [valid, invalid, unauthenticated], description: HMAC-SHA256 verification status for rows recorded with integrity MACs }
+    TotpDisableRequest:
+      type: object
+      description: Send exactly one of code or recovery_code
+      properties:
+        code: { type: string, minLength: 6, maxLength: 16 }
+        recovery_code: { type: string, minLength: 8, maxLength: 128 }
+    JwksKeyDescriptor:
+      type: object
+      required: [kid, status, alg, createdAt]
+      properties:
+        kid: { type: string }
+        status: { type: string }
+        alg: { type: string, nullable: true }
+        createdAt: { type: integer, description: epoch milliseconds }
+    JwksKeyListResponse:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items: { $ref: '#/components/schemas/JwksKeyDescriptor' }
+    JwksRotateResponse:
+      type: object
+      required: [activeKid, previousKids, verifyingKids]
+      properties:
+        activeKid: { type: string }
+        previousKids: { type: array, items: { type: string } }
+        verifyingKids: { type: array, items: { type: string } }
     AuditList:
       type: object
       required: [events, nextCursor]

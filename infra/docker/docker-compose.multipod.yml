@@ -1,6 +1,8 @@
-# Multi-pod demonstration: two stateless API replicas share PostgreSQL through
-# the nginx ingress at http://localhost:9080. This file is intentionally separate
-# so the default docker-compose.yml remains a zero-config SQLite deployment.
+# Localhost development multi-pod demonstration: two stateless API replicas
+# share PostgreSQL through the nginx ingress at http://localhost:9080 with known
+# development secrets. Do not expose to a public network without NODE_ENV=production
+# and replacing every secret. This file is intentionally separate so the default
+# docker-compose.yml remains a zero-config SQLite deployment.
 name: headless-auth-multipod
 
 services:
@@ -32,6 +34,7 @@ services:
     environment:
       NODE_ENV: development
       PORT: 3000
+      BIND_HOST: 0.0.0.0
       # nginx overwrites X-Real-IP with the real peer address
       CLIENT_IP_HEADER: x-real-ip
       DATABASE_URL: postgres://headless_auth:headless-auth-dev-password@postgres:5432/headless_auth
@@ -62,7 +65,7 @@ services:
     depends_on:
       - headless-auth
     ports:
-      - "9080:9080"
+      - "127.0.0.1:9080:9080"
     volumes:
       - ./nginx-multipod.conf:/etc/nginx/nginx.conf:ro
 

@@ -114,8 +114,8 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
             `DELETE FROM pow_challenges
              WHERE (consumed_at IS NOT NULL AND consumed_at < ?)
                 OR (consumed_at IS NULL AND expires_at < ?)`,
-            dayAgo,
-            dayAgo,
+            hourAgo,
+            hourAgo,
           )
         ).changes,
       );

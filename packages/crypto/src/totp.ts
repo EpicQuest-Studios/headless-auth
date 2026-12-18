@@ -3,6 +3,7 @@ import {
   createDecipheriv,
   createHash,
   createHmac,
+  hkdfSync,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
@@ -79,19 +80,52 @@ export function otpauthUri(input: {
   );
 }
 
+export interface SealOptions {
+  context?: string | undefined;
+  aad?: string | Buffer | undefined;
+}
+
 function deriveSealKey(key: string): Buffer {
   return createHash("sha256").update("headless-auth-totp-secret-v1:").update(key).digest();
 }
 
-/** AES-256-GCM seal for a TOTP secret at rest: base64url(iv | tag | ciphertext). */
-export function sealSecret(plain: Uint8Array, key: string): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", deriveSealKey(key), iv);
-  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64url");
+function deriveSealKeyV2(key: string, context: string): Buffer {
+  return Buffer.from(
+    hkdfSync(
+      "sha256",
+      Buffer.from(key, "utf8"),
+      Buffer.alloc(0),
+      Buffer.from(`headless-auth-seal-v2:${context}`, "utf8"),
+      32,
+    ),
+  );
 }
 
-export function openSecret(sealed: string, key: string): Uint8Array {
+/** AES-256-GCM seal for a secret at rest: `v2.` + base64url(iv | tag | ciphertext). */
+export function sealSecret(plain: Uint8Array, key: string, opts: SealOptions = {}): string {
+  const iv = randomBytes(12);
+  const derived = deriveSealKeyV2(key, opts.context ?? "totp-secret");
+  const cipher = createCipheriv("aes-256-gcm", derived, iv);
+  if (opts.aad !== undefined) {
+    cipher.setAAD(Buffer.isBuffer(opts.aad) ? opts.aad : Buffer.from(opts.aad, "utf8"));
+  }
+  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+  return `v2.${Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64url")}`;
+}
+
+export function openSecret(sealed: string, key: string, opts: SealOptions = {}): Uint8Array {
+  if (sealed.startsWith("v2.")) {
+    const raw = Buffer.from(sealed.slice(3), "base64url");
+    const derived = deriveSealKeyV2(key, opts.context ?? "totp-secret");
+    const decipher = createDecipheriv("aes-256-gcm", derived, raw.subarray(0, 12), {
+      authTagLength: 16,
+    });
+    if (opts.aad !== undefined) {
+      decipher.setAAD(Buffer.isBuffer(opts.aad) ? opts.aad : Buffer.from(opts.aad, "utf8"));
+    }
+    decipher.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]);
+  }
   const raw = Buffer.from(sealed, "base64url");
   const decipher = createDecipheriv("aes-256-gcm", deriveSealKey(key), raw.subarray(0, 12), {
     authTagLength: 16,

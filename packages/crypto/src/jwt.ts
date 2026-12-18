@@ -2,6 +2,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  hkdfSync,
   randomBytes,
 } from "node:crypto";
 import {
@@ -23,6 +24,7 @@ export interface SigningKey {
 
 export interface EncryptedJwkEnvelope {
   _enc: "aes-256-gcm";
+  _v?: 2 | undefined;
   iv: string;
   tag: string;
   ct: string;
@@ -35,19 +37,33 @@ function deriveKek(secret: string): Buffer {
     .digest();
 }
 
+function deriveKekV2(secret: string): Buffer {
+  return Buffer.from(
+    hkdfSync(
+      "sha256",
+      Buffer.from(secret, "utf8"),
+      Buffer.alloc(0),
+      Buffer.from("headless-auth-jwks-kek-v2", "utf8"),
+      32,
+    ),
+  );
+}
+
 /** Envelope-encrypt a private JWK with AES-256-GCM under the given KEK. */
 export function encryptPrivateJwk(
   jwk: JWK,
   kekSecret: string,
 ): EncryptedJwkEnvelope {
-  const key = deriveKek(kekSecret);
+  const key = deriveKekV2(kekSecret);
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(jwk.kid ?? "", "utf8"));
   const plaintext = Buffer.from(JSON.stringify(jwk), "utf8");
   const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const tag = cipher.getAuthTag();
   return {
     _enc: "aes-256-gcm",
+    _v: 2,
     iv: iv.toString("base64url"),
     tag: tag.toString("base64url"),
     ct: ct.toString("base64url"),
@@ -61,6 +77,7 @@ export function encryptPrivateJwk(
 export function decryptPrivateJwk(
   stored: unknown,
   kekSecret: string,
+  expectedKid?: string,
 ): JWK {
   if (
     !stored ||
@@ -71,12 +88,17 @@ export function decryptPrivateJwk(
     throw new Error("stored JWKS private key is not an AES-256-GCM envelope");
   }
   const env = stored as EncryptedJwkEnvelope;
-  const key = deriveKek(kekSecret);
+  const isV2 = env._v === 2;
+  const key = isV2 ? deriveKekV2(kekSecret) : deriveKek(kekSecret);
   const decipher = createDecipheriv(
     "aes-256-gcm",
     key,
     Buffer.from(env.iv, "base64url"),
+    { authTagLength: 16 },
   );
+  if (isV2) {
+    decipher.setAAD(Buffer.from(expectedKid ?? "", "utf8"));
+  }
   decipher.setAuthTag(Buffer.from(env.tag, "base64url"));
   const pt = Buffer.concat([
     decipher.update(Buffer.from(env.ct, "base64url")),
@@ -109,7 +131,6 @@ export interface AssertionClaims {
   amr?: string[] | undefined;
   authTime?: number | undefined;
   ctxHash?: string | undefined;
-  actor?: string | undefined;
   preferredUsername?: string | undefined;
   email?: string | undefined;
   emailVerified?: boolean | undefined;
@@ -131,7 +152,6 @@ export async function signAssertion(
     rid: claims.authRequestId,
     ...(claims.nonce ? { nonce: claims.nonce } : {}),
     ...(claims.ctxHash ? { ctx_hash: claims.ctxHash } : {}),
-    ...(claims.actor ? { act: { sub: claims.actor } } : {}),
     ...(claims.preferredUsername ? { preferred_username: claims.preferredUsername } : {}),
     ...(claims.email ? { email: claims.email } : {}),
     ...(claims.email && claims.emailVerified !== undefined

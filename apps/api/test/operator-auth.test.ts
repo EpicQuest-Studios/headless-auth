@@ -34,6 +34,9 @@ function operatorRouteRequests(h: TestHarness, sub: string) {
     ["GET", `/v1/users/${sub}/credentials`],
     ["DELETE", `/v1/users/${sub}/credentials/credential-x`],
     ["DELETE", `/v1/users/${sub}`],
+    ["GET", "/v1/jwks/keys"],
+    ["POST", "/v1/jwks/rotate"],
+    ["DELETE", "/v1/jwks/keys/nonexistent"],
   ] as const;
 }
 

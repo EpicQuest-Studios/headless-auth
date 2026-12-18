@@ -1,4 +1,6 @@
-# Zero-config single-node SQLite deployment (default).
+# Localhost development quickstart with SQLite and known development secrets.
+# Do not expose this stack to a public network or non-localhost origin without
+# setting NODE_ENV=production and replacing every secret.
 # Multi-pod PostgreSQL example: docker-compose.multipod.yml in this directory.
 name: headless-auth
 
@@ -10,6 +12,7 @@ services:
     environment:
       NODE_ENV: development
       PORT: 3000
+      BIND_HOST: 0.0.0.0
       DATABASE_URL: /data/headless-auth.db
       DB_POOL_MAX: 10
       RP_ID: localhost
@@ -24,7 +27,7 @@ services:
       EMAIL_PROVIDER: disabled
       LOG_LEVEL: info
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - headless_auth_data:/data
     healthcheck:

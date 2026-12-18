@@ -243,10 +243,19 @@ describe("dual-backend database selection and atomic primitives", () => {
         expiresAt: Date.now() + 60_000,
       });
       const newChallenge = randomBytes(32);
+      // Mismatched expectedSessionBinding fails CAS without altering the row.
+      expect(
+        await updateAuthRequest(db, requestId, {
+          challenge: newChallenge,
+          sessionBinding: "c".repeat(64),
+          expectedSessionBinding: "wrong".padEnd(64, "0"),
+        }),
+      ).toBe(false);
       expect(
         await updateAuthRequest(db, requestId, {
           challenge: newChallenge,
           sessionBinding: "b".repeat(64),
+          expectedSessionBinding: "a".repeat(64),
           context: { phase: "create" },
         }),
       ).toBe(true);

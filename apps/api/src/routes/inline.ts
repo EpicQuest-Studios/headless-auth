@@ -45,7 +45,11 @@ import {
 } from "../lib/webauthn.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
-import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
+import {
+  authenticateBearerIdToken,
+  mfaReauthFailure,
+  staleAuthFailure,
+} from "../lib/id-token-auth.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -63,7 +67,7 @@ export interface InlineCtx {
   recoveryCodeId?: string | undefined;
   actionContext?: string | undefined;
   ctxHash?: string | undefined;
-  actor?: string | undefined;
+  authTime?: number | undefined;
   deviceName?: string | undefined;
   revokeExisting?: boolean | undefined;
   inviteId?: string | undefined;
@@ -199,7 +203,6 @@ export function inlineRoutes(deps: AppDeps) {
       code_challenge: record.code_challenge ?? record.codeChallenge,
       recovery_code: record.recovery_code ?? record.recoveryCode,
       action_context: record.action_context ?? record.actionContext ?? record.authorizationDetails,
-      actor: record.actor ?? record.actSub,
       device_name: record.device_name ?? record.deviceName,
       revoke_existing: record.revoke_existing ?? record.revokeExisting,
       invite_token: record.invite_token ?? record.inviteToken,
@@ -218,7 +221,6 @@ export function inlineRoutes(deps: AppDeps) {
       state: z.string().max(512).optional(),
       nonce: z.string().max(512).optional(),
       action_context: z.string().max(512).optional(),
-      actor: z.string().max(128).optional(),
       recovery_code: z.string().min(8).max(128).optional(),
       device_name: z.string().min(1).max(128).optional(),
       revoke_existing: z.boolean().optional(),
@@ -272,7 +274,6 @@ export function inlineRoutes(deps: AppDeps) {
         codeChallenge: p.code_challenge,
         actionContext: p.action_context,
         ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
-        actor: p.actor,
       }),
       expiresAt: Date.now() + 5 * 60_000,
     });
@@ -356,6 +357,7 @@ export function inlineRoutes(deps: AppDeps) {
       await touchCredential(tx, freshCredential.credential_id, Date.now());
 
       const ctx = parseInlineContext(req.context);
+      const authTime = Math.floor(Date.now() / 1000);
       const { code, codeHash } = mintAuthorizationCode();
       await insertAuthorizationCode(tx, {
         id: uuidv7(),
@@ -363,7 +365,14 @@ export function inlineRoutes(deps: AppDeps) {
         codeHash,
         expiresAt: Date.now() + 5 * 60_000,
       });
-      if (!(await setAuthRequestUser(tx, req.id, user.id))) abortTx("invalid_request");
+      if (
+        !(await updateAuthRequest(tx, req.id, {
+          userId: user.id,
+          context: encodeContext({ ...ctx, authTime }),
+        }))
+      ) {
+        abortTx("invalid_request");
+      }
       if (!(await setAuthRequestStatus(tx, req.id, "approved", "pending"))) {
         abortTx("invalid_request");
       }
@@ -459,7 +468,6 @@ export function inlineRoutes(deps: AppDeps) {
         codeChallenge: p.code_challenge,
         actionContext: p.action_context,
         ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
-        actor: p.actor,
         deviceName: p.device_name,
         inviteId,
         pendingUserId: userId,
@@ -546,7 +554,6 @@ export function inlineRoutes(deps: AppDeps) {
         recoveryCodeId: recovery.id,
         actionContext: p.action_context,
         ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
-        actor: p.actor,
         deviceName: p.device_name,
         revokeExisting: p.revoke_existing,
       }),
@@ -719,6 +726,14 @@ export function inlineRoutes(deps: AppDeps) {
         codeHash,
         expiresAt: Date.now() + 5 * 60_000,
       });
+      const authTime = Math.floor(Date.now() / 1000);
+      if (
+        !(await updateAuthRequest(tx, req.id, {
+          context: encodeContext({ ...ctx, authTime }),
+        }))
+      ) {
+        abortTx("invalid_request");
+      }
       if (!(await setAuthRequestStatus(tx, req.id, "approved", "pending"))) {
         abortTx("invalid_request");
       }
@@ -804,6 +819,10 @@ export function inlineRoutes(deps: AppDeps) {
     if (powFailure) return powFailure;
 
     if (bearer.status === "authenticated") {
+      const stale = staleAuthFailure(c, bearer.claims);
+      if (stale) return stale;
+      const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
+      if (mfa) return mfa;
       const user = bearer.user;
       const existingCredentials = (await listCredentialsForUser(deps.db, user.id)).map(
         (credential) => ({ id: credential.credential_id, transports: parseTransports(credential) }),
@@ -835,7 +854,6 @@ export function inlineRoutes(deps: AppDeps) {
           codeChallenge: p.code_challenge,
           actionContext: p.action_context,
           ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
-          actor: p.actor,
           deviceName: p.device_name,
           phase: "create",
         }),
@@ -860,7 +878,6 @@ export function inlineRoutes(deps: AppDeps) {
         codeChallenge: p.code_challenge,
         actionContext: p.action_context,
         ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
-        actor: p.actor,
         deviceName: p.device_name,
         phase: "assert",
       }),
@@ -972,6 +989,7 @@ export function inlineRoutes(deps: AppDeps) {
           userId: user.id,
           challenge: Buffer.from(createOptions.challenge, "base64url"),
           sessionBinding: nextBind.digestHex,
+          expectedSessionBinding: req.session_binding,
           context: encodeContext({ ...reqCtx, phase: "create" }),
         });
         if (!advanced) abortTx("invalid_request");
@@ -1065,6 +1083,14 @@ export function inlineRoutes(deps: AppDeps) {
         codeHash,
         expiresAt: Date.now() + 5 * 60_000,
       });
+      const authTime = Math.floor(Date.now() / 1000);
+      if (
+        !(await updateAuthRequest(tx, req.id, {
+          context: encodeContext({ ...reqCtx, authTime }),
+        }))
+      ) {
+        abortTx("invalid_request");
+      }
       if (!(await setAuthRequestStatus(tx, req.id, "approved", "pending"))) {
         abortTx("invalid_request");
       }

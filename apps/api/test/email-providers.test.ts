@@ -16,6 +16,8 @@ const message = {
 
 const prodBase = {
   NODE_ENV: "production",
+  API_ORIGIN: "https://auth.example.com",
+  ALLOWED_ORIGINS: "https://app.example.com",
   CLIENT_SECRET: "production-client-secret",
   APP_SUB_PEPPER: "production-pepper-production-pepper",
   OPERATOR_TOKEN: "production-operator-token!!",

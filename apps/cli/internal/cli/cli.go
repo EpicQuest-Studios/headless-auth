@@ -20,7 +20,7 @@ import (
 	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/ui"
 )
 
-const version = "0.3.1"
+const version = "0.3.2"
 
 const usage = `headlessauthctl — operate and inspect a headless-auth deployment
 
@@ -33,6 +33,9 @@ System and discovery:
   headlessauthctl stats
   headlessauthctl discovery
   headlessauthctl jwks
+  headlessauthctl jwks list
+  headlessauthctl jwks rotate
+  headlessauthctl jwks retire <kid>
   headlessauthctl metrics
 
 Users:
@@ -105,7 +108,7 @@ Environment:
   Generic fallbacks: CLIENT_ID, CLIENT_SECRET, OPERATOR_TOKEN
 
 The operator token authorizes the management surface (/v1/users, /v1/roles,
-/v1/groups, /v1/invites, /v1/email/test, /v1/audit, /v1/stats, /metrics). The RP client
+/v1/groups, /v1/invites, /v1/jwks, /v1/email/test, /v1/audit, /v1/stats, /metrics). The RP client
 credentials remain in use for "users set-password"
 (POST /v1/inline/password/set) and "users verify-email"
 (POST /v1/inline/email/verify/start). "account" commands authenticate with the
@@ -464,7 +467,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 		return 2
 	}
 	resource := parsed.positionals[0]
-	publicResource := resource == "discovery" || resource == "jwks"
+	publicResource := resource == "discovery" || (resource == "jwks" && len(parsed.positionals) == 1)
 	// `users set-password` and `users verify-email` authenticate with the RP
 	// client credentials (/v1/inline/password/set and /v1/inline/email/verify/
 	// start) and do not call an operator endpoint.

@@ -47,6 +47,18 @@ func (f *fakeAPI) JWKS(context.Context) (client.JWKS, error) {
 	f.record("jwks")
 	return client.JWKS{Keys: []client.JWK{{"kid": "kid", "alg": "ES256"}}}, nil
 }
+func (f *fakeAPI) ListJWKSKeys(context.Context) (client.JWKSKeyList, error) {
+	f.record("jwks:list")
+	return client.JWKSKeyList{}, nil
+}
+func (f *fakeAPI) RotateJWKSKey(context.Context) (client.JWKSRotateResult, error) {
+	f.record("jwks:rotate")
+	return client.JWKSRotateResult{}, nil
+}
+func (f *fakeAPI) RetireJWKSKey(_ context.Context, kid string) error {
+	f.record("jwks:retire:" + kid)
+	return nil
+}
 func (f *fakeAPI) Stats(context.Context) (client.StatsResponse, error) {
 	f.record("stats")
 	return client.StatsResponse{Counts: client.TableCounts{Users: 2, Credentials: 3, AuditEvents: 4, ActiveJWKSKeys: 1}}, nil

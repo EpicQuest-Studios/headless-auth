@@ -25,6 +25,9 @@ type OperatorAPI interface {
 	Ready(ctx context.Context) (Readiness, error)
 	Discovery(ctx context.Context) (Discovery, error)
 	JWKS(ctx context.Context) (JWKS, error)
+	ListJWKSKeys(ctx context.Context) (JWKSKeyList, error)
+	RotateJWKSKey(ctx context.Context) (JWKSRotateResult, error)
+	RetireJWKSKey(ctx context.Context, kid string) error
 	Stats(ctx context.Context) (StatsResponse, error)
 	Metrics(ctx context.Context) (string, error)
 
@@ -381,6 +384,23 @@ func (c *Client) JWKS(ctx context.Context) (JWKS, error) {
 	var out JWKS
 	err := c.doJSON(ctx, http.MethodGet, "/.well-known/jwks.json", nil, nil, &out)
 	return out, err
+}
+
+func (c *Client) ListJWKSKeys(ctx context.Context) (JWKSKeyList, error) {
+	var out JWKSKeyList
+	err := c.doJSON(ctx, http.MethodGet, "/v1/jwks/keys", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) RotateJWKSKey(ctx context.Context) (JWKSRotateResult, error) {
+	var out JWKSRotateResult
+	err := c.doJSON(ctx, http.MethodPost, "/v1/jwks/rotate", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) RetireJWKSKey(ctx context.Context, kid string) error {
+	var out okResponse
+	return c.doJSON(ctx, http.MethodDelete, "/v1/jwks/keys/"+segment(kid), nil, nil, &out)
 }
 
 func (c *Client) Stats(ctx context.Context) (StatsResponse, error) {

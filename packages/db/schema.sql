@@ -211,7 +211,8 @@ CREATE TABLE IF NOT EXISTS audit_events (
   target TEXT,
   ip TEXT,
   ua TEXT,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  integrity_mac TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_events_created_idx
   ON audit_events (created_at);

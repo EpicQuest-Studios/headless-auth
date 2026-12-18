@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { loadEnv } from "@headless-auth/config";
+import { defaultSecretEnvNames, loadEnv } from "@headless-auth/config";
 import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
 import { buildEmailProvider, checkEmailTransport } from "./lib/email.js";
@@ -51,8 +51,23 @@ const runJanitor = () => {
 const janitor = setInterval(runJanitor, 60_000);
 janitor.unref();
 
+const hostname = env.BIND_HOST ?? (env.NODE_ENV === "development" ? "127.0.0.1" : "0.0.0.0");
+const defaultSecrets = defaultSecretEnvNames(env);
+if (defaultSecrets.length > 0) {
+  console.warn(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: "warn",
+      service: "headless-auth-api",
+      msg: "development_default_secrets_active",
+      defaults: defaultSecrets,
+      hint: "Change these environment variables before exposing the service beyond localhost",
+    }),
+  );
+}
+
 const server = serve(
-  { fetch: app.fetch, port: env.PORT, hostname: "0.0.0.0" },
+  { fetch: app.fetch, port: env.PORT, hostname },
   (info) => {
     console.log(
       JSON.stringify({
@@ -60,6 +75,7 @@ const server = serve(
         level: "info",
         service: "headless-auth-api",
         msg: "listening",
+        host: hostname,
         port: info.port,
         databaseDialect: db.dialect,
         database: db.inMemory ? ":memory:" : db.databasePath,

@@ -76,6 +76,8 @@ describe("configuration and origin allowlist", () => {
 
     const goodProd = envSchema.safeParse({
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "prod-secret-with-enough-length",
       OPERATOR_TOKEN: "prod-operator-token-enough!",
       APP_SUB_PEPPER: "prod-pepper-with-enough-length",
@@ -87,6 +89,8 @@ describe("configuration and origin allowlist", () => {
   it("rejects default and short OPERATOR_TOKEN values in production only", () => {
     const prod = {
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "prod-secret-with-enough-length",
       OPERATOR_TOKEN: "prod-operator-token-enough!",
       APP_SUB_PEPPER: "prod-pepper-with-enough-length",
@@ -111,6 +115,8 @@ describe("configuration and origin allowlist", () => {
   it("rejects default and short JWKS_ENCRYPTION_KEY values in production", () => {
     const prod = {
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "prod-secret-with-enough-length",
       OPERATOR_TOKEN: "prod-operator-token-enough!",
       APP_SUB_PEPPER: "prod-pepper-with-enough-length",
@@ -159,6 +165,8 @@ describe("configuration and origin allowlist", () => {
   it("enforces production email provider and webhook URL scheme rules", () => {
     const prod = {
       NODE_ENV: "production",
+      API_ORIGIN: "https://auth.example.com",
+      ALLOWED_ORIGINS: "https://app.example.com",
       CLIENT_SECRET: "prod-secret-with-enough-length",
       OPERATOR_TOKEN: "prod-operator-token-enough!",
       APP_SUB_PEPPER: "prod-pepper-with-enough-length",
@@ -456,6 +464,7 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
     expect(spec).toContain("/v1/stats:");
     expect(spec).toContain("/v1/users/resolve:");
     expect(spec).toContain("/v1/users/{sub}/roles/{name}:");
+    expect(spec).toContain("/v1/jwks/rotate:");
     expect(spec).toContain("invite_token:");
     expect(spec).toContain("registration_mode:");
     expect(spec).toContain("rp_id_mode:");
@@ -564,6 +573,17 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
     expect(await limiter.check("acct:daily-cap", 1, 86_400)).toBe(-1);
   });
 
+  it("retains saturated buckets under key flooding", async () => {
+    const limiter = createMemoryRateLimiter({ maxEntries: 5 });
+    expect(await limiter.check("attacker-ip:login", 2, 300)).toBe(1);
+    expect(await limiter.check("attacker-ip:login", 2, 300)).toBe(0);
+    expect(await limiter.check("attacker-ip:login", 2, 300)).toBe(-1);
+    for (let i = 0; i < 20; i++) {
+      await limiter.check(`flood-${i}:login`, 5, 300);
+    }
+    expect(await limiter.check("attacker-ip:login", 2, 300)).toBe(-1);
+  });
+
   it("trusts only the configured CLIENT_IP_HEADER and falls back to the socket peer", () => {
     const headers: Record<string, string> = {
       "cf-connecting-ip": "198.51.100.99",
@@ -587,5 +607,24 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
       env: { incoming: { socket: { remoteAddress: "10.0.0.12" } } },
     };
     expect(reqMeta(spoofedListCtx, { CLIENT_IP_HEADER: "x-real-ip" }).ip).toBe("10.0.0.12");
+
+    // Non-IP header strings are rejected and valid IPv6 (with or without brackets) is accepted.
+    for (const bad of ["not-an-ip", "1.2.3.4:80", "evil.example", "127.0.0.1/24"]) {
+      const ctx = {
+        req: { header: (name: string) => (name === "x-real-ip" ? bad : undefined) },
+        env: { incoming: { socket: { remoteAddress: "10.0.0.12" } } },
+      };
+      expect(reqMeta(ctx, { CLIENT_IP_HEADER: "x-real-ip" }).ip).toBe("10.0.0.12");
+    }
+    for (const [raw, want] of [
+      ["2001:db8::1", "2001:db8::1"],
+      ["[::1]", "::1"],
+    ] as const) {
+      const ctx = {
+        req: { header: (name: string) => (name === "x-real-ip" ? raw : undefined) },
+        env: { incoming: { socket: { remoteAddress: "10.0.0.12" } } },
+      };
+      expect(reqMeta(ctx, { CLIENT_IP_HEADER: "x-real-ip" }).ip).toBe(want);
+    }
   });
 });

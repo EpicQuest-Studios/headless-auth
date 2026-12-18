@@ -18,25 +18,41 @@ export interface PostgresRateLimitDb {
 export function createMemoryRateLimiter(
   opts: { maxEntries?: number } = {},
 ): RateLimiter {
-  const maxEntries = opts.maxEntries ?? 10_000;
-  const ipBuckets = new Map<string, { count: number; resetAt: number }>();
-  const acctBuckets = new Map<string, { count: number; resetAt: number }>();
+  const maxEntries = opts.maxEntries ?? 50_000;
+  type Bucket = { count: number; limit: number; resetAt: number };
+  const ipBuckets = new Map<string, Bucket>();
+  const acctBuckets = new Map<string, Bucket>();
   // Day-long caps get their own map: eviction drops the oldest entry first, so a
   // flood of short-lived keys would otherwise reset them.
-  const longBuckets = new Map<string, { count: number; resetAt: number }>();
+  const longBuckets = new Map<string, Bucket>();
   let ops = 0;
 
-  const sweep = (
-    buckets: Map<string, { count: number; resetAt: number }>,
-    now: number,
-  ) => {
+  const sweep = (buckets: Map<string, Bucket>, now: number) => {
     for (const [k, v] of buckets) {
       if (v.resetAt <= now) buckets.delete(k);
     }
+    if (buckets.size >= maxEntries) {
+      // Pass 1: evict non-saturated entries first so flooding distinct keys
+      // cannot clear actively throttled buckets.
+      for (const [k, v] of buckets) {
+        if (v.count < v.limit) {
+          buckets.delete(k);
+          if (buckets.size < maxEntries) break;
+        }
+      }
+    }
     while (buckets.size >= maxEntries) {
-      const oldest = buckets.keys().next().value;
-      if (oldest === undefined) break;
-      buckets.delete(oldest);
+      // Pass 2: if every remaining bucket is saturated, evict the one closest to expiry.
+      let earliestKey: string | undefined;
+      let earliestReset = Infinity;
+      for (const [k, v] of buckets) {
+        if (v.resetAt < earliestReset) {
+          earliestReset = v.resetAt;
+          earliestKey = k;
+        }
+      }
+      if (earliestKey === undefined) break;
+      buckets.delete(earliestKey);
     }
   };
 
@@ -48,9 +64,10 @@ export function createMemoryRateLimiter(
       if (++ops % 256 === 0 || buckets.size >= maxEntries) sweep(buckets, now);
       const bucket = buckets.get(key);
       if (!bucket || bucket.resetAt <= now) {
-        buckets.set(key, { count: 1, resetAt: now + windowSeconds * 1000 });
+        buckets.set(key, { count: 1, limit, resetAt: now + windowSeconds * 1000 });
         return limit - 1;
       }
+      bucket.limit = limit;
       if (bucket.count >= limit) return -1;
       bucket.count += 1;
       return limit - bucket.count;

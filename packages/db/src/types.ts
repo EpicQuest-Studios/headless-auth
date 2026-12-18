@@ -152,6 +152,7 @@ export interface AuditEventRow {
   ip: string | null;
   ua: string | null;
   created_at: number;
+  integrity_mac: string | null;
 }
 
 export interface TableCounts {

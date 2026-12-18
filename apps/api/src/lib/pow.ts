@@ -1,8 +1,10 @@
 import type { Context } from "hono";
 import { powProtectsGroup, type PowFlowGroup } from "@headless-auth/config";
-import { randomBytesBase64url, sha256, uuidv7 } from "@headless-auth/crypto";
+import { hmacSha256, randomBytesBase64url, safeEqual, sha256, uuidv7 } from "@headless-auth/crypto";
 import { consumePowChallenge, getPowChallenge, insertPowChallenge } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
+import { reqMeta } from "./audit.js";
+import { rateLimitExceeded } from "./route-rate-limit.js";
 
 /** Public descriptor of a single-use proof-of-work challenge. */
 export interface PowChallengeDescriptor {
@@ -12,10 +14,19 @@ export interface PowChallengeDescriptor {
   expiresAt: number;
 }
 
-export async function issuePowChallenge(deps: AppDeps): Promise<PowChallengeDescriptor> {
+function computeIpTag(deps: Pick<AppDeps, "env">, ip: string): string {
+  return hmacSha256(deps.env.APP_SUB_PEPPER, "pow-ip-v1", ip).toString("base64url").slice(0, 16);
+}
+
+export async function issuePowChallenge(
+  deps: AppDeps,
+  opts?: { ip?: string | null; group?: PowFlowGroup | "any" },
+): Promise<PowChallengeDescriptor> {
+  const group = opts?.group ?? "any";
+  const ipTag = computeIpTag(deps, opts?.ip ?? "unknown");
   const descriptor: PowChallengeDescriptor = {
     challengeId: uuidv7(),
-    challenge: randomBytesBase64url(16),
+    challenge: `p1:${group}:${ipTag}:${randomBytesBase64url(16)}`,
     difficulty: deps.env.POW_DIFFICULTY,
     expiresAt: Date.now() + deps.env.POW_CHALLENGE_TTL_SECONDS * 1000,
   };
@@ -57,7 +68,11 @@ function invalid(message: string): PowCheck {
  * Verify a "<challengeId>.<nonce>" proof-of-work solution and atomically consume
  * the challenge exactly once, so one paid solution authorizes exactly one request.
  */
-async function checkPowSolution(deps: AppDeps, powField: string | undefined): Promise<PowCheck> {
+async function checkPowSolution(
+  deps: AppDeps,
+  powField: string | undefined,
+  opts: { ip: string; group: PowFlowGroup },
+): Promise<PowCheck> {
   if (!powField) {
     return { ok: false, code: "pow_required", message: "proof-of-work solution required" };
   }
@@ -79,6 +94,23 @@ async function checkPowSolution(deps: AppDeps, powField: string | undefined): Pr
   }
   if (row.expires_at <= Date.now()) {
     return invalid("proof-of-work challenge expired");
+  }
+  if (row.challenge.startsWith("p1:")) {
+    const parts = row.challenge.split(":");
+    if (parts.length !== 4) {
+      return invalid("malformed proof-of-work challenge");
+    }
+    const [, boundGroup, boundIpTag] = parts;
+    if (boundGroup !== "any" && boundGroup !== opts.group) {
+      return invalid("proof-of-work challenge is not valid for this request");
+    }
+    const expectedIpTag = computeIpTag(deps, opts.ip);
+    if (
+      !boundIpTag ||
+      !safeEqual(Buffer.from(boundIpTag, "utf8"), Buffer.from(expectedIpTag, "utf8"))
+    ) {
+      return invalid("proof-of-work challenge is not valid for this request");
+    }
   }
   if (countLeadingZeroBits(powSolutionHash(row.challenge, nonce)) < row.difficulty) {
     return invalid("proof-of-work solution does not meet the required difficulty");
@@ -102,8 +134,17 @@ export async function requirePow(
   group: PowFlowGroup,
 ): Promise<Response | null> {
   if (!powProtectsGroup(deps.env, group)) return null;
-  const check = await checkPowSolution(deps, powField);
+  const ip = reqMeta(c, deps.env).ip ?? "unknown";
+  const check = await checkPowSolution(deps, powField, { ip, group });
   if (check.ok) return null;
-  const pow = await issuePowChallenge(deps);
+  if (
+    await rateLimitExceeded(deps, c, [
+      { key: "pow-issue", limit: 30, windowSeconds: 300 },
+    ])
+  ) {
+    c.header("retry-after", "300");
+    return c.json({ error: { code: "rate_limited", message: "too many requests" } }, 429);
+  }
+  const pow = await issuePowChallenge(deps, { ip, group });
   return c.json({ error: { code: check.code, message: check.message, pow } }, 403);
 }

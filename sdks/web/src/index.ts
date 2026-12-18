@@ -246,7 +246,6 @@ export interface InlineBaseOptions {
   clientId: string;
   redirectUri?: string | undefined;
   actionContext?: string | undefined;
-  actor?: string | undefined;
   deviceName?: string | undefined;
   /** Progress callback while solving a server-required proof-of-work challenge. */
   onPowProgress?: ((info: PowSolveInfo) => void) | undefined;
@@ -307,7 +306,6 @@ export async function signInInline(opts: InlineBaseOptions): Promise<InlineAuthR
     state,
     nonce,
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
-    ...(opts.actor ? { actor: opts.actor } : {}),
   }, opts);
   const optJson = (await optRes.json().catch(() => ({}))) as {
     requestId?: string;
@@ -369,7 +367,6 @@ export async function registerInline(opts: InlineRegisterOptions): Promise<Inlin
     state,
     nonce,
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
-    ...(opts.actor ? { actor: opts.actor } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
     ...(opts.inviteToken ? { invite_token: opts.inviteToken } : {}),
   }, opts);
@@ -436,7 +433,6 @@ export async function recoverInline(opts: InlineRecoverOptions): Promise<InlineA
     nonce,
     recovery_code: opts.recoveryCode.trim(),
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
-    ...(opts.actor ? { actor: opts.actor } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
     ...(opts.revokeExisting === false ? { revoke_existing: false } : {}),
   }, opts);
@@ -505,7 +501,6 @@ export async function addCredentialInline(
     state,
     nonce,
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
-    ...(opts.actor ? { actor: opts.actor } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
   }, opts, opts.idToken ? { authorization: `Bearer ${opts.idToken}` } : {});
   const optJson = (await optRes.json().catch(() => ({}))) as {
@@ -750,9 +745,12 @@ export async function confirmTotp(
   return json;
 }
 
-/** Turn TOTP off. Requires a fresh `auth_time` (≤ 15 min). */
-export async function disableTotp(opts: AccountRequestOptions): Promise<{ ok: true }> {
-  const res = await accountFetch(opts, "DELETE", "/v1/inline/account/totp");
+/** Turn TOTP off. Requires a fresh `auth_time` (≤ 15 min) and a current TOTP or recovery code. */
+export async function disableTotp(
+  opts: AccountRequestOptions & ({ code: string } | { recoveryCode: string }),
+): Promise<{ ok: true }> {
+  const payload = "code" in opts ? { code: opts.code } : { recovery_code: opts.recoveryCode };
+  const res = await accountFetch(opts, "DELETE", "/v1/inline/account/totp", payload);
   const json = (await res.json().catch(() => ({}))) as { ok: true } & {
     error?: { message?: string; code?: string };
   };

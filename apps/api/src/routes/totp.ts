@@ -120,7 +120,7 @@ export function totpRoutes(deps: AppDeps) {
     if (
       body.recovery_code === undefined &&
       (await rateLimitExceeded(deps, c, [
-        { key: `totp-verify-day:${userId}`, limit: 100, windowSeconds: 86_400, perIp: false },
+        { key: `totp-verify-day:${userId}`, limit: 25, windowSeconds: 86_400, perIp: false },
       ]))
     ) {
       return limited("86400");
@@ -152,7 +152,10 @@ export function totpRoutes(deps: AppDeps) {
         secondFactor = "recovery";
       } else {
         const step = matchTotpStep(
-          openSecret(credential.secret, deps.env.TOTP_ENCRYPTION_KEY),
+          openSecret(credential.secret, deps.env.TOTP_ENCRYPTION_KEY, {
+            context: "totp-secret",
+            aad: userId,
+          }),
           (body.code ?? "").replace(/\s+/g, ""),
           Date.now(),
           credential.last_used_step,
@@ -163,7 +166,15 @@ export function totpRoutes(deps: AppDeps) {
         secondFactor = "totp";
       }
 
-      await updateAuthRequest(tx, request.id, { context: { ...ctx, secondFactor } });
+      const authTime = Math.floor(Date.now() / 1000);
+      if (
+        !(await updateAuthRequest(tx, request.id, {
+          expectedSessionBinding: request.session_binding,
+          context: { ...ctx, secondFactor, authTime },
+        }))
+      ) {
+        abortTx("invalid_totp_token");
+      }
       // The pending -> approved move is what makes one challenge yield one code.
       if (!(await setAuthRequestStatus(tx, request.id, "approved", "pending"))) {
         abortTx("invalid_totp_token");

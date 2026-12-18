@@ -50,6 +50,23 @@ type JWKS struct {
 	Keys []JWK `json:"keys"`
 }
 
+type JWKSKeyDescriptor struct {
+	Kid       string  `json:"kid"`
+	Status    string  `json:"status"`
+	Alg       *string `json:"alg"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
+type JWKSKeyList struct {
+	Keys []JWKSKeyDescriptor `json:"keys"`
+}
+
+type JWKSRotateResult struct {
+	ActiveKid     string   `json:"activeKid"`
+	PreviousKids  []string `json:"previousKids"`
+	VerifyingKids []string `json:"verifyingKids"`
+}
+
 type TableCounts struct {
 	Users                     int `json:"users"`
 	Credentials               int `json:"credentials"`
@@ -245,6 +262,7 @@ type AuditEvent struct {
 	IP        *string `json:"ip"`
 	UA        *string `json:"ua"`
 	CreatedAt int64   `json:"createdAt"`
+	Integrity string  `json:"integrity,omitempty"`
 }
 
 type AuditList struct {

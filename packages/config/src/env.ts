@@ -23,6 +23,17 @@ export const DEFAULT_EMAIL_FONT =
 export const DEFAULT_ALLOWED_ORIGINS =
   "http://localhost:3000,http://localhost:4000,http://localhost:5173";
 
+/** Return true when `hostname` identifies a local loopback host. */
+export function isLoopbackHost(hostname: string): boolean {
+  const bare = hostname.trim().replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  return (
+    bare === "localhost" ||
+    bare === "127.0.0.1" ||
+    bare === "::1" ||
+    bare.endsWith(".localhost")
+  );
+}
+
 /** Abuse-protection flow groups that can independently require proof-of-work. */
 export const POW_FLOW_GROUPS = ["login", "register", "recovery", "password", "email"] as const;
 export type PowFlowGroup = (typeof POW_FLOW_GROUPS)[number];
@@ -98,6 +109,20 @@ export const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().positive().default(3000),
+    BIND_HOST: z.preprocess(
+      (value) =>
+        typeof value === "string"
+          ? value.trim() === ""
+            ? undefined
+            : value.trim()
+          : value,
+      z
+        .string()
+        .min(1)
+        .max(253)
+        .regex(/^[A-Za-z0-9.:-]+$/, "BIND_HOST must be a valid host address")
+        .optional(),
+    ),
     CLIENT_IP_HEADER: z.preprocess(
       (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
       z
@@ -212,8 +237,10 @@ export const envSchema = z
       });
     }
 
+    let allowedOrigins: NormalizedOrigin[] = [];
     try {
-      if (parseAllowedOrigins(val.ALLOWED_ORIGINS).length === 0) {
+      allowedOrigins = parseAllowedOrigins(val.ALLOWED_ORIGINS);
+      if (allowedOrigins.length === 0) {
         ctx.addIssue({
           code: "custom",
           path: ["ALLOWED_ORIGINS"],
@@ -292,7 +319,44 @@ export const envSchema = z
       });
     }
 
+    if (val.NODE_ENV === "development") {
+      let apiHostIsLoopback = true;
+      try {
+        apiHostIsLoopback = isLoopbackHost(new URL(val.API_ORIGIN).hostname);
+      } catch {
+        // Unparseable URLs are already rejected by the z.url() schema check.
+      }
+      const allowedAreLoopback = allowedOrigins.every((origin) => isLoopbackHost(origin.host));
+      if (!apiHostIsLoopback || !allowedAreLoopback) {
+        for (const secretName of defaultSecretEnvNames(val)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [secretName],
+            message: `${secretName} must be changed from the development default when using non-localhost origins`,
+          });
+        }
+      }
+    }
+
     if (val.NODE_ENV === "production") {
+      try {
+        if (new URL(val.API_ORIGIN).protocol !== "https:") {
+          ctx.addIssue({
+            code: "custom",
+            path: ["API_ORIGIN"],
+            message: "API_ORIGIN must use https in production",
+          });
+        }
+      } catch {
+        // Unparseable URLs are already rejected by the z.url() schema check.
+      }
+      if (allowedOrigins.some((origin) => origin.protocol !== "https:")) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ALLOWED_ORIGINS"],
+          message: "ALLOWED_ORIGINS must use https in production",
+        });
+      }
       if (val.EMAIL_AUTH_ENABLED && val.EMAIL_PROVIDER !== "webhook" && val.EMAIL_PROVIDER !== "smtp") {
         ctx.addIssue({
           code: "custom",
@@ -391,6 +455,37 @@ export const envSchema = z
   });
 
 export type Env = z.infer<typeof envSchema>;
+
+/** Return the environment variable names that still hold development defaults. */
+export function defaultSecretEnvNames(
+  env: Pick<
+    Env,
+    | "CLIENT_SECRET"
+    | "OPERATOR_TOKEN"
+    | "APP_SUB_PEPPER"
+    | "JWKS_ENCRYPTION_KEY"
+    | "TOTP_ENABLED"
+    | "TOTP_ENCRYPTION_KEY"
+    | "EMAIL_PROVIDER"
+    | "EMAIL_QUEUE_ENCRYPTION_KEY"
+  >,
+): string[] {
+  const names: string[] = [];
+  if (env.CLIENT_SECRET === DEFAULT_CLIENT_SECRET) names.push("CLIENT_SECRET");
+  if (env.OPERATOR_TOKEN === DEFAULT_OPERATOR_TOKEN) names.push("OPERATOR_TOKEN");
+  if (env.APP_SUB_PEPPER === DEFAULT_APP_SUB_PEPPER) names.push("APP_SUB_PEPPER");
+  if (env.JWKS_ENCRYPTION_KEY === DEFAULT_JWKS_ENCRYPTION_KEY) names.push("JWKS_ENCRYPTION_KEY");
+  if (env.TOTP_ENABLED && env.TOTP_ENCRYPTION_KEY === DEFAULT_TOTP_ENCRYPTION_KEY) {
+    names.push("TOTP_ENCRYPTION_KEY");
+  }
+  if (
+    env.EMAIL_PROVIDER !== "disabled" &&
+    env.EMAIL_QUEUE_ENCRYPTION_KEY === DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY
+  ) {
+    names.push("EMAIL_QUEUE_ENCRYPTION_KEY");
+  }
+  return names;
+}
 
 /** Return true when `originUrl`'s canonical origin is exactly allowlisted. */
 export function isOriginAllowed(

@@ -8,8 +8,12 @@ import {
   type SigningKey,
 } from "@headless-auth/crypto";
 import {
+  deleteNonActiveJwksKey,
+  demoteActiveJwksKeysToVerifying,
   getActiveJwksKey,
+  getJwksKeyByKid,
   insertJwksKey,
+  listAllJwksKeyRows,
   listPublicJwksKeyRows,
   pgAdvisoryXactLock,
   POSTGRES_ADVISORY_LOCKS,
@@ -34,7 +38,7 @@ export function invalidateJwksCache(db?: Db): void {
 function parseKeyRow(row: JwksKeyRow, kekSecret: string): SigningKey {
   return {
     kid: row.kid,
-    privateJwk: decryptPrivateJwk(JSON.parse(row.private_jwk), kekSecret),
+    privateJwk: decryptPrivateJwk(JSON.parse(row.private_jwk), kekSecret, row.kid),
     publicJwk: JSON.parse(row.public_jwk) as JWK,
   };
 }
@@ -94,4 +98,73 @@ export async function loadPublicJwks(db: Db, forceRefresh = false): Promise<JWK[
   const keys = rows.map((row) => JSON.parse(row.public_jwk) as JWK);
   publicCache.set(db, { keys, at: Date.now() });
   return keys;
+}
+
+export interface RotateSigningKeyResult {
+  activeKey: SigningKey;
+  previousKids: string[];
+  verifyingKids: string[];
+}
+
+/**
+ * Generate a fresh active ES256 signing key and demote previous active keys
+ * to `verifying`, keeping them in /.well-known/jwks.json until retired.
+ */
+export async function rotateSigningKey(
+  db: Db,
+  kekSecret: string,
+): Promise<RotateSigningKeyResult> {
+  const kid = `headless-auth-${randomBytesBase64url(8)}`;
+  const generated = await generateEs256Key(kid);
+  const encrypted = JSON.stringify(encryptPrivateJwk(generated.privateJwk, kekSecret));
+  const outcome = await withTx(db, async (tx) => {
+    await pgAdvisoryXactLock(tx, POSTGRES_ADVISORY_LOCKS.jwksBootstrap);
+    const previousKids = await demoteActiveJwksKeysToVerifying(tx);
+    await insertJwksKey(tx, {
+      id: uuidv7(),
+      kid,
+      privateJwk: encrypted,
+      publicJwk: JSON.stringify(generated.publicJwk),
+      status: "active",
+    });
+    const verifyingRows = await listPublicJwksKeyRows(tx);
+    const verifyingKids = verifyingRows
+      .filter((row) => row.status === "verifying")
+      .map((row) => row.kid);
+    return { previousKids, verifyingKids };
+  });
+  invalidateJwksCache(db);
+  signingCache.set(db, { key: generated, at: Date.now() });
+  return { activeKey: generated, ...outcome };
+}
+
+export async function listJwksKeyDescriptors(
+  db: Db,
+): Promise<{ kid: string; status: string; alg: string | null; createdAt: number }[]> {
+  const rows = await listAllJwksKeyRows(db);
+  return rows.map((row) => {
+    const pub = JSON.parse(row.public_jwk) as JWK;
+    return {
+      kid: row.kid,
+      status: row.status,
+      alg: typeof pub.alg === "string" ? pub.alg : null,
+      createdAt: row.created_at,
+    };
+  });
+}
+
+export async function retireJwksKey(
+  db: Db,
+  kid: string,
+): Promise<"retired" | "active_key" | "not_found"> {
+  const outcome = await withTx(db, async (tx) => {
+    await pgAdvisoryXactLock(tx, POSTGRES_ADVISORY_LOCKS.jwksBootstrap);
+    const existing = await getJwksKeyByKid(tx, kid);
+    if (!existing) return "not_found" as const;
+    if (existing.status === "active") return "active_key" as const;
+    const deleted = await deleteNonActiveJwksKey(tx, kid);
+    return deleted ? ("retired" as const) : ("not_found" as const);
+  });
+  if (outcome === "retired") invalidateJwksCache(db);
+  return outcome;
 }

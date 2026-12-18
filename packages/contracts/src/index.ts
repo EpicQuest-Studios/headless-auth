@@ -37,6 +37,7 @@ export const ErrorCodeSchema = z.enum([
   "unknown_credential",
   "credential_exists",
   "last_credential",
+  "active_key",
   "registration_closed",
   "invite_required",
   "invalid_invite",
@@ -251,6 +252,7 @@ export const AuditEventDescriptorSchema = z.object({
   ip: z.string().nullable(),
   ua: z.string().nullable(),
   createdAt: z.number().int(),
+  integrity: z.enum(["valid", "invalid", "unauthenticated"]).optional(),
 });
 export type AuditEventDescriptor = z.infer<typeof AuditEventDescriptorSchema>;
 
@@ -466,7 +468,6 @@ export const IdTokenClaimsSchema = z.object({
   rid: z.string(),
   nonce: z.string().optional(),
   ctx_hash: z.string().optional(),
-  act: z.object({ sub: z.string() }).optional(),
   preferred_username: z.string().optional(),
   email: z.string().optional(),
   email_verified: z.boolean().optional(),
@@ -543,4 +544,35 @@ export const InlineTotpVerifyRequestSchema = z
     path: ["code"],
   });
 export type InlineTotpVerifyRequest = z.infer<typeof InlineTotpVerifyRequestSchema>;
+
+export const TotpDisableRequestSchema = z
+  .object({
+    code: z.string().min(6).max(16).optional(),
+    recovery_code: z.string().min(8).max(128).optional(),
+  })
+  .refine((v) => (v.code === undefined) !== (v.recovery_code === undefined), {
+    message: "send exactly one of code or recovery_code",
+    path: ["code"],
+  });
+export type TotpDisableRequest = z.infer<typeof TotpDisableRequestSchema>;
+
+export const JwksKeyDescriptorSchema = z.object({
+  kid: z.string(),
+  status: z.string(),
+  alg: z.string().nullable(),
+  createdAt: z.number().int(),
+});
+export type JwksKeyDescriptor = z.infer<typeof JwksKeyDescriptorSchema>;
+
+export const JwksKeyListResponseSchema = z.object({
+  keys: z.array(JwksKeyDescriptorSchema),
+});
+export type JwksKeyListResponse = z.infer<typeof JwksKeyListResponseSchema>;
+
+export const JwksRotateResponseSchema = z.object({
+  activeKid: z.string(),
+  previousKids: z.array(z.string()),
+  verifyingKids: z.array(z.string()),
+});
+export type JwksRotateResponse = z.infer<typeof JwksRotateResponseSchema>;
 

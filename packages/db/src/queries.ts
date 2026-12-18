@@ -851,6 +851,7 @@ export async function updateAuthRequest(
     userId?: string | null;
     challenge?: Uint8Array;
     sessionBinding?: string | null;
+    expectedSessionBinding?: string | null;
     context?: Record<string, unknown>;
   },
 ): Promise<boolean> {
@@ -873,10 +874,19 @@ export async function updateAuthRequest(
     params.push(JSON.stringify(input.context));
   }
   if (sets.length === 0) return true;
+  let where = "id = ? AND status = 'pending'";
+  params.push(id);
+  if (input.expectedSessionBinding !== undefined) {
+    if (input.expectedSessionBinding === null) {
+      where += " AND session_binding IS NULL";
+    } else {
+      where += " AND session_binding = ?";
+      params.push(input.expectedSessionBinding);
+    }
+  }
   const result = await db.run(
-    `UPDATE auth_requests SET ${sets.join(", ")} WHERE id = ? AND status = 'pending'`,
+    `UPDATE auth_requests SET ${sets.join(", ")} WHERE ${where}`,
     ...params,
-    id,
   );
   return result.changes === 1;
 }
@@ -947,6 +957,10 @@ export async function revokePendingAuthStateForUser(
     at,
     userId,
   );
+  await db.run(
+    `DELETE FROM totp_credentials WHERE user_id = ? AND confirmed_at IS NULL`,
+    userId,
+  );
 }
 
 /** Cancel TOTP challenges opened with a password that has since changed. */
@@ -1008,6 +1022,38 @@ export async function listPublicJwksKeyRows(db: Db): Promise<JwksKeyRow[]> {
     `SELECT id, kid, private_jwk, public_jwk, status, created_at
      FROM jwks_keys WHERE status IN ('active', 'verifying') ORDER BY created_at DESC`,
   );
+}
+
+export async function listAllJwksKeyRows(db: Db): Promise<JwksKeyRow[]> {
+  return db.all<JwksKeyRow>(
+    `SELECT id, kid, private_jwk, public_jwk, status, created_at
+     FROM jwks_keys ORDER BY created_at DESC`,
+  );
+}
+
+export async function getJwksKeyByKid(db: Db, kid: string): Promise<JwksKeyRow | undefined> {
+  return db.get<JwksKeyRow>(
+    `SELECT id, kid, private_jwk, public_jwk, status, created_at
+     FROM jwks_keys WHERE kid = ?`,
+    kid,
+  );
+}
+
+export async function demoteActiveJwksKeysToVerifying(db: Db): Promise<string[]> {
+  const rows = await db.all<{ kid: string }>(
+    `SELECT kid FROM jwks_keys WHERE status = 'active' ORDER BY created_at DESC`,
+  );
+  if (rows.length === 0) return [];
+  await db.run(`UPDATE jwks_keys SET status = 'verifying' WHERE status = 'active'`);
+  return rows.map((row) => row.kid);
+}
+
+export async function deleteNonActiveJwksKey(db: Db, kid: string): Promise<boolean> {
+  const result = await db.run(
+    `DELETE FROM jwks_keys WHERE kid = ? AND status != 'active'`,
+    kid,
+  );
+  return result.changes === 1;
 }
 
 // ── email verification, reset, and passwordless-login challenges ───────────
@@ -1117,6 +1163,22 @@ export async function consumeEmailVerificationByTokenHash(
   if (!row) return undefined;
   if (!(await consumeEmailVerificationForPurpose(db, row.id, purpose, at))) return undefined;
   return row;
+}
+
+export async function invalidateActiveEmailVerificationsForUserAndPurpose(
+  db: Db,
+  userId: string,
+  purpose: string,
+  at = now(),
+): Promise<number> {
+  const result = await db.run(
+    `UPDATE email_verifications SET consumed_at = ?
+     WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL`,
+    at,
+    userId,
+    purpose,
+  );
+  return Number(result.changes);
 }
 
 export async function insertPowChallenge(
@@ -1686,7 +1748,7 @@ export async function queryAuditEvents(
   if (keyset.conditionSql) conditions.push(keyset.conditionSql);
 
   const rows = await db.all<AuditQuerySqlRow>(
-    `SELECT ae.id, ae.actor, ae.action, ae.target, ae.ip, ae.ua, ae.created_at${keyset.selectSql}
+    `SELECT ae.id, ae.actor, ae.action, ae.target, ae.ip, ae.ua, ae.created_at, ae.integrity_mac${keyset.selectSql}
      FROM audit_events ae
      ${whereClause(conditions)}
      ORDER BY ${keyset.orderBySql}
@@ -1705,6 +1767,7 @@ export async function queryAuditEvents(
       ip: row.ip,
       ua: row.ua,
       created_at: row.created_at,
+      integrity_mac: row.integrity_mac,
     })),
     nextCursor: page.nextCursor,
   };
@@ -1722,11 +1785,12 @@ export async function insertAuditEvent(
     ip?: string | null;
     ua?: string | null;
     createdAt?: number;
+    integrityMac?: string | null;
   },
 ): Promise<void> {
   await db.run(
-    `INSERT INTO audit_events (id, actor, action, target, ip, ua, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit_events (id, actor, action, target, ip, ua, created_at, integrity_mac)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     input.id,
     input.actor,
     input.action,
@@ -1734,6 +1798,7 @@ export async function insertAuditEvent(
     input.ip ?? null,
     input.ua ?? null,
     input.createdAt ?? now(),
+    input.integrityMac ?? null,
   );
 }
 

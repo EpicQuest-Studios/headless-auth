@@ -3,6 +3,8 @@ export {
   loadEnv,
   parseAllowedOrigins,
   isOriginAllowed,
+  isLoopbackHost,
+  defaultSecretEnvNames,
   parsePowProtect,
   powProtectsGroup,
   POW_FLOW_GROUPS,

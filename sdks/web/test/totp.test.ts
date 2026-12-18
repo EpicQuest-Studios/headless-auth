@@ -43,12 +43,27 @@ describe("TOTP account helpers", () => {
     });
   });
 
-  it("disables TOTP", async () => {
+  it("disables TOTP with a current code or recovery code", async () => {
     const fetchMock = reply(200, { ok: true });
-    expect(await sdk.disableTotp(opts)).toEqual({ ok: true });
+    expect(await sdk.disableTotp({ ...opts, code: "123456" })).toEqual({ ok: true });
     expect(fetchMock.mock.calls[0]).toEqual([
       "http://api.test/v1/inline/account/totp",
-      { method: "DELETE", headers: { authorization: "Bearer tok" } },
+      {
+        method: "DELETE",
+        headers: { authorization: "Bearer tok", "content-type": "application/json" },
+        body: JSON.stringify({ code: "123456" }),
+      },
+    ]);
+
+    const fetchRecovery = reply(200, { ok: true });
+    expect(await sdk.disableTotp({ ...opts, recoveryCode: "pkr-aaaa-bbbb" })).toEqual({ ok: true });
+    expect(fetchRecovery.mock.calls[0]).toEqual([
+      "http://api.test/v1/inline/account/totp",
+      {
+        method: "DELETE",
+        headers: { authorization: "Bearer tok", "content-type": "application/json" },
+        body: JSON.stringify({ recovery_code: "pkr-aaaa-bbbb" }),
+      },
     ]);
   });
 

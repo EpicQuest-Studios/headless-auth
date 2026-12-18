@@ -265,19 +265,70 @@ func discoveryCommand(ctx context.Context, api client.OperatorAPI) (commandResul
 	return commandResult{payload: discovery, human: human}, nil
 }
 
-func jwksCommand(ctx context.Context, api client.OperatorAPI) (commandResult, error) {
-	jwks, err := api.JWKS(ctx)
-	if err != nil {
-		return commandResult{}, err
+func jwksCommand(ctx context.Context, api client.OperatorAPI, action string, args []string) (commandResult, error) {
+	switch action {
+	case "":
+		jwks, err := api.JWKS(ctx)
+		if err != nil {
+			return commandResult{}, err
+		}
+		if len(jwks.Keys) == 0 {
+			return commandResult{payload: jwks, human: "no public keys"}, nil
+		}
+		lines := []string{fmt.Sprintf("public keys: %d", len(jwks.Keys))}
+		for _, key := range jwks.Keys {
+			lines = append(lines, fmt.Sprintf("%v\t%v\t%v", key["kid"], key["alg"], key["use"]))
+		}
+		return commandResult{payload: jwks, human: strings.Join(lines, "\n")}, nil
+	case "list":
+		if err := expectArgs(args, 0, "jwks list"); err != nil {
+			return commandResult{}, err
+		}
+		list, err := api.ListJWKSKeys(ctx)
+		if err != nil {
+			return commandResult{}, err
+		}
+		if len(list.Keys) == 0 {
+			return commandResult{payload: list, human: "no signing keys"}, nil
+		}
+		lines := []string{fmt.Sprintf("signing keys: %d", len(list.Keys))}
+		for _, key := range list.Keys {
+			lines = append(lines, strings.Join([]string{
+				key.Kid,
+				key.Status,
+				stringPtr(key.Alg),
+				strconv.FormatInt(key.CreatedAt, 10),
+			}, "\t"))
+		}
+		return commandResult{payload: list, human: strings.Join(lines, "\n")}, nil
+	case "rotate":
+		if err := expectArgs(args, 0, "jwks rotate"); err != nil {
+			return commandResult{}, err
+		}
+		rotated, err := api.RotateJWKSKey(ctx)
+		if err != nil {
+			return commandResult{}, err
+		}
+		human := "rotated active JWKS key: " + rotated.ActiveKid
+		if len(rotated.VerifyingKids) > 0 {
+			human += " (verifying: " + strings.Join(rotated.VerifyingKids, ", ") + ")"
+		}
+		return commandResult{payload: rotated, human: human}, nil
+	case "retire":
+		if err := expectArgs(args, 1, "jwks retire <kid>"); err != nil {
+			return commandResult{}, err
+		}
+		kid := args[0]
+		if err := api.RetireJWKSKey(ctx, kid); err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{
+			payload: map[string]any{"ok": true, "kid": kid},
+			human:   "retired JWKS key: " + kid,
+		}, nil
+	default:
+		return commandResult{}, &usageError{"unknown jwks action; expected list, rotate, or retire"}
 	}
-	if len(jwks.Keys) == 0 {
-		return commandResult{payload: jwks, human: "no public keys"}, nil
-	}
-	lines := []string{fmt.Sprintf("public keys: %d", len(jwks.Keys))}
-	for _, key := range jwks.Keys {
-		lines = append(lines, fmt.Sprintf("%v\t%v\t%v", key["kid"], key["alg"], key["use"]))
-	}
-	return commandResult{payload: jwks, human: strings.Join(lines, "\n")}, nil
 }
 
 func metricsCommand(ctx context.Context, api client.OperatorAPI) (commandResult, error) {
@@ -813,10 +864,7 @@ func execute(ctx context.Context, api client.OperatorAPI, parsed parsedArgs, get
 		}
 		return discoveryCommand(ctx, api)
 	case "jwks":
-		if len(positionals) != 1 {
-			return commandResult{}, &usageError{"invalid arguments; expected: jwks"}
-		}
-		return jwksCommand(ctx, api)
+		return jwksCommand(ctx, api, action, args)
 	case "metrics":
 		if len(positionals) != 1 {
 			return commandResult{}, &usageError{"invalid arguments; expected: metrics"}

@@ -1,6 +1,7 @@
 import {
   createHmac,
   createHash,
+  hkdfSync,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
@@ -77,6 +78,55 @@ export function pkceVerify(verifier: string, challenge: string): boolean {
   );
 }
 
+export interface AuditEventMacInput {
+  id: string;
+  actor: string;
+  action: string;
+  target: string | null;
+  ip: string | null;
+  ua: string | null;
+  createdAt: number;
+}
+
+function deriveAuditMacKey(secret: string): Buffer {
+  return Buffer.from(
+    hkdfSync(
+      "sha256",
+      Buffer.from(secret, "utf8"),
+      Buffer.alloc(0),
+      Buffer.from("headless-auth-audit-mac-v1", "utf8"),
+      32,
+    ),
+  );
+}
+
+/** Compute an HMAC-SHA256 integrity tag over all fields of an audit event row. */
+export function computeAuditEventMac(secret: string, event: AuditEventMacInput): string {
+  const key = deriveAuditMacKey(secret);
+  const payload = JSON.stringify([
+    event.id,
+    event.actor,
+    event.action,
+    event.target,
+    event.ip,
+    event.ua,
+    event.createdAt,
+  ]);
+  return createHmac("sha256", key).update(payload).digest("hex");
+}
+
+/** Constant-time verification of an audit event row's integrity MAC. */
+export function verifyAuditEventMac(
+  secret: string,
+  event: AuditEventMacInput,
+  mac: string,
+): boolean {
+  if (!/^[0-9a-f]{64}$/i.test(mac)) return false;
+  const expected = Buffer.from(computeAuditEventMac(secret, event), "hex");
+  const actual = Buffer.from(mac, "hex");
+  return safeEqual(expected, actual);
+}
+
 export {
   hashPassword,
   verifyPassword,
@@ -107,3 +157,4 @@ export {
   sealSecret,
   openSecret,
 } from "./totp.js";
+export type { SealOptions } from "./totp.js";

@@ -18,6 +18,7 @@ import { accountRoutes } from "./routes/account.js";
 import { inlineRoutes } from "./routes/inline.js";
 import { emailTestRoutes } from "./routes/email-test.js";
 import { inviteRoutes } from "./routes/invites.js";
+import { jwksRoutes } from "./routes/jwks.js";
 import { tokenRoutes } from "./routes/token.js";
 import { emailRoutes } from "./routes/email.js";
 import { passwordRoutes } from "./routes/password.js";
@@ -30,7 +31,7 @@ import { createEmailProvider, type EmailProvider } from "./lib/email.js";
 import { createAuthEmailComposer, type AuthEmailComposer } from "./lib/email-copy.js";
 import { createEmailOutbox, type EmailOutbox } from "./lib/email-outbox.js";
 import { loadEmailTemplates, type EmailTemplates } from "./lib/email-templates.js";
-import { reqMeta } from "./lib/audit.js";
+import { audit, reqMeta } from "./lib/audit.js";
 import { authenticateOperator } from "./lib/operator-auth.js";
 
 export interface AppDeps {
@@ -161,7 +162,10 @@ TOTP_ENABLED=true lets users set it up at POST
 enrolled users password/login and email/login/confirm return
 { totp_required, totp_token } instead of a code; POST /v1/inline/totp/verify
 with totp_token, redirect_uri and code (or recovery_code) returns the code, and
-amr includes "mfa". Operators reset with DELETE /v1/users/:sub/totp.
+amr includes "mfa". Disabling TOTP at DELETE /v1/inline/account/totp requires a
+TOTP code or recovery_code in the JSON body. Operators reset with DELETE
+/v1/users/:sub/totp, and manage signing-key rotation with GET /v1/jwks/keys,
+POST /v1/jwks/rotate, and DELETE /v1/jwks/keys/:kid.
 
 ## Backend exchange
 \`\`\`ts
@@ -184,8 +188,8 @@ const { id_token } = await res.json();
 The optional \`email\` and \`email_verified\` claims appear only when the local
 user row contains an email address. Non-empty \`roles\` contains sorted effective
 RBAC roles and \`groups\` contains direct group memberships. \`ctx_hash\` echoes
-the base64url SHA-256 of the ceremony's action_context and \`act.sub\` echoes the
-delegated actor when the RP supplies action_context/actor at options time. Email
+the base64url SHA-256 of the ceremony's action_context when the RP supplies
+action_context at options time. Email
 OTP login is available when EMAIL_AUTH_ENABLED=true. Verification, reset and
 sign-in emails are queued in the database and sent through the configured
 \`EMAIL_PROVIDER\` (smtp, webhook or console), so a provider outage never fails
@@ -404,6 +408,7 @@ export function buildApp(
       c.req.path === "/v1/stats" ||
       c.req.path.startsWith("/v1/users/") ||
       c.req.path.startsWith("/v1/invites") ||
+      c.req.path.startsWith("/v1/jwks") ||
       c.req.path.startsWith("/v1/email/") ||
       c.req.path.startsWith("/v1/roles") ||
       c.req.path.startsWith("/v1/groups");
@@ -513,12 +518,6 @@ export function buildApp(
   );
 
   app.get("/metrics", async (c) => {
-    if (!authenticateOperator(c, runtimeDeps).authorized) {
-      return c.json(
-        { error: { code: "unauthorized", message: "invalid operator token" } },
-        401,
-      );
-    }
     if (limiter) {
       const remaining = await limiter.check(`${extractIp(c)}:/metrics`, 60, 60);
       if (remaining < 0) {
@@ -529,6 +528,29 @@ export function buildApp(
         );
       }
     }
+    if (!authenticateOperator(c, runtimeDeps).authorized) {
+      if (limiter) {
+        const failRemaining = await limiter.check(`${extractIp(c)}:/metrics:auth_fail`, 10, 300);
+        if (failRemaining < 0) {
+          c.header("retry-after", "300");
+          return c.json(
+            { error: { code: "rate_limited", message: "too many failed authentication attempts" } },
+            429,
+          );
+        }
+      }
+      await audit(
+        runtimeDeps.db,
+        "operator.auth_failed",
+        "/metrics",
+        "anonymous",
+        reqMeta(c, runtimeDeps.env),
+      );
+      return c.json(
+        { error: { code: "unauthorized", message: "invalid operator token" } },
+        401,
+      );
+    }
     c.header("content-type", "text/plain; version=0.0.4; charset=utf-8");
     c.header("cache-control", "no-store");
     return c.body(await renderPrometheusMetrics(runtimeDeps));
@@ -537,6 +559,7 @@ export function buildApp(
   app.route("/", healthRoutes(runtimeDeps));
   app.route("/", rbacRoutes(runtimeDeps));
   app.route("/", tokenRoutes(runtimeDeps));
+  app.route("/", jwksRoutes(runtimeDeps));
   app.route("/", inviteRoutes(runtimeDeps));
   app.route("/", emailTestRoutes(runtimeDeps));
   app.route("/", adminRoutes(runtimeDeps));

@@ -153,7 +153,14 @@ export function createEmailOutbox(options: EmailOutboxOptions): EmailOutbox {
   async function deliver(row: EmailOutboxRow, token: string): Promise<void> {
     let message: EmailMessage;
     try {
-      message = JSON.parse(Buffer.from(openSecret(row.payload, key)).toString("utf8")) as EmailMessage;
+      message = JSON.parse(
+        Buffer.from(
+          openSecret(row.payload, key, {
+            context: "email-outbox",
+            aad: `${row.id}:${row.kind}`,
+          }),
+        ).toString("utf8"),
+      ) as EmailMessage;
     } catch {
       // Another replica may hold the right key. Never delete what we cannot read.
       record(row, "undecryptable", { nextInMs: UNDECRYPTABLE_RETRY_MS });
@@ -260,7 +267,10 @@ export function createEmailOutbox(options: EmailOutboxOptions): EmailOutbox {
 
     async enqueue(tx, message) {
       if (!enabled) return;
-      const payload = sealSecret(Buffer.from(JSON.stringify(message), "utf8"), key);
+      const payload = sealSecret(Buffer.from(JSON.stringify(message), "utf8"), key, {
+        context: "email-outbox",
+        aad: `${message.id}:${message.kind}`,
+      });
       await enqueueEmailOutbox(tx, {
         id: message.id,
         userId: message.userId ?? null,
