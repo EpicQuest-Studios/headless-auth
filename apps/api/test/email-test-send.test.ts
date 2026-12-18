@@ -149,7 +149,8 @@ describe("POST /v1/email/test", () => {
     );
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.actor)).toEqual(["operator", "operator"]);
-    expect(rows.map((r) => r.target)).toEqual(["webhook:ok", "webhook:http_503"]);
+    // Both rows can share a millisecond, so their order is not defined.
+    expect(rows.map((r) => r.target).sort()).toEqual(["webhook:http_503", "webhook:ok"]);
     expect(JSON.stringify(rows)).not.toContain(ADDRESS);
   });
 });
