@@ -780,6 +780,7 @@ so two simultaneous deletes cannot both pass the guard.
 | `/v1/inline/email/verify/confirm` | 10 per IP + 5 per email | 600 s |
 | `/v1/inline/email/login/start` | 10 per IP + 5 per email | 600 s |
 | `/v1/inline/email/login/confirm` | 10 per IP | 600 s |
+| `/v1/inline/password/register` | 10 per IP + 5 per email (only when an email is given and email auth is on) | 600 s |
 | `/v1/inline/password/login` | 10 per IP + 5 per identifier | 300 s |
 | `/v1/inline/register/options` | 15 per IP | 600 s |
 

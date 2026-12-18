@@ -185,6 +185,29 @@ export function passwordRoutes(deps: AppDeps) {
       return c.json(err("password_too_weak", "password does not meet the configured length policy"), 400);
     }
 
+    // A registration with an email queues a verification mail to an address the
+    // caller does not own, so it is limited per address (across all IPs) as well
+    // as per IP, like the other mail-sending starts.
+    const mailsAddress = body.email !== undefined && deps.env.EMAIL_AUTH_ENABLED;
+    if (
+      await rateLimitExceeded(deps, c, [
+        { key: "password-register", limit: 10, windowSeconds: 600 },
+        ...(mailsAddress
+          ? [
+              {
+                key: `password-register:${hashIdentifier(normalizeEmail(body.email!))}`,
+                limit: 5,
+                windowSeconds: 600,
+                perIp: false,
+              },
+            ]
+          : []),
+      ])
+    ) {
+      c.header("retry-after", "600");
+      return c.json(err("rate_limited", "too many requests"), 429);
+    }
+
     let inviteId: string | undefined;
     if (deps.env.REGISTRATION_MODE === "invite") {
       if (!body.invite_token) {

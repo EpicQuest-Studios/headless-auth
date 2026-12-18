@@ -21,7 +21,10 @@ interface Harness {
   setDown(down: boolean): void;
 }
 
-async function harness(extraEnv: Record<string, unknown> = {}): Promise<Harness> {
+async function harness(
+  extraEnv: Record<string, unknown> = {},
+  opts: { rateLimited?: boolean } = {},
+): Promise<Harness> {
   const env = envSchema.parse({
     NODE_ENV: "test",
     DATABASE_URL: ":memory:",
@@ -58,7 +61,10 @@ async function harness(extraEnv: Record<string, unknown> = {}): Promise<Harness>
     random: () => 0.5,
     log: (entry) => logs.push(entry),
   });
-  const app = buildApp({ env, db, email: provider, emailOutbox: outbox }, { rateLimiter: false });
+  const app = buildApp(
+    { env, db, email: provider, emailOutbox: outbox },
+    opts.rateLimited ? {} : { rateLimiter: false },
+  );
   return { app, db, env, outbox, sent, logs, setDown: (value) => (down = value) };
 }
 
@@ -240,5 +246,55 @@ describe("auth email goes through the queue", () => {
     const h = await harness();
     await verifiedUser(h, "lookup@example.com");
     expect((await getUserByEmail(h.db, "lookup@example.com"))?.email_verified_at).not.toBeNull();
+  });
+});
+
+describe("registration cannot be used to mail-bomb an address", () => {
+  const register = (h: Harness, fields: Record<string, unknown>) =>
+    post(h, "/v1/inline/password/register", {
+      client_id: h.env.CLIENT_ID,
+      client_secret: h.env.CLIENT_SECRET,
+      redirect_uri: REDIRECT_URI,
+      code_challenge: pkcePair().challenge,
+      password: PASSWORD,
+      ...fields,
+    });
+
+  it("allows 5 verification mails per address per 10 minutes, from any IP, then answers 429", async () => {
+    const h = await harness({}, { rateLimited: true });
+    const statuses: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      const res = await register(h, { username: `bomb${i}`, email: "victim@example.com" });
+      statuses.push(res.status);
+      if (res.status === 429) expect(res.headers.get("retry-after")).toBe("600");
+    }
+    expect(statuses).toEqual([201, 201, 201, 201, 201, 429, 429]);
+    await h.outbox.idle();
+    expect(h.sent.filter((m) => m.to === "victim@example.com")).toHaveLength(5);
+    expect(await outboxRows(h)).toBe(0);
+  });
+
+  it("counts the address case-insensitively", async () => {
+    const h = await harness({}, { rateLimited: true });
+    for (let i = 0; i < 5; i++) await register(h, { username: `case${i}`, email: "Victim@Example.com" });
+    const res = await register(h, { username: "case-last", email: "victim@example.com" });
+    expect(res.status).toBe(429);
+  });
+
+  it("allows 10 registrations per IP per 10 minutes, then answers 429", async () => {
+    const h = await harness({}, { rateLimited: true });
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      statuses.push((await register(h, { username: `bulk${i}`, email: `bulk${i}@example.com` })).status);
+    }
+    expect(statuses.slice(0, 10).every((s) => s === 201)).toBe(true);
+    expect(statuses.slice(10)).toEqual([429, 429]);
+  });
+
+  it("does not apply the address limit to a registration without an email", async () => {
+    const h = await harness({}, { rateLimited: true });
+    for (let i = 0; i < 8; i++) {
+      expect((await register(h, { username: `plain${i}` })).status).toBe(201);
+    }
   });
 });
