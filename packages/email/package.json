@@ -1,0 +1,30 @@
+{
+  "name": "@headless-auth/email",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "headless-auth transactional email delivery: signed webhook, SMTP and console providers, branded code email layout",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
+    "directory": "packages/email"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

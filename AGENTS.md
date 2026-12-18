@@ -17,7 +17,7 @@ Tests run on `:memory:` SQLite by default and must not require external services
 
 ## Workspace layout & hard rules
 
-- Workspace packages: `packages/config`, `packages/contracts`, `packages/crypto`, `packages/db`, `packages/ratelimit`, `sdks/web` (`@headless-auth/sdk-web`), `apps/api`, `apps/demo`, and `apps/cli` (`headlessauthctl`).
+- Workspace packages: `packages/config`, `packages/contracts`, `packages/crypto`, `packages/db`, `packages/email`, `packages/ratelimit`, `sdks/web` (`@headless-auth/sdk-web`), `apps/api`, `apps/demo`, and `apps/cli` (`headlessauthctl`).
 - Single tenant only: one `CLIENT_ID`/`CLIENT_SECRET` pair (only `/v1/token` + `/v1/inline/*` on-behalf-of endpoints) and one `OPERATOR_TOKEN` bearer credential (admin/operator surface) per deployment.
 - Inline-first only: no hosted `/authorize` or HTML ceremony/cookie-binding surface.
 - Keep `packages/db/schema.sql` byte-identical to `SQLITE_SCHEMA_DDL` in `packages/db/src/ddl.ts`; tests enforce parity.

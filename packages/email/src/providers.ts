@@ -1,0 +1,149 @@
+import { EmailSendError } from "./errors.js";
+import { signWebhookPayload } from "./sign.js";
+import type { EmailHooks, EmailMessage, EmailProvider } from "./types.js";
+
+const MAX_RETRY_AFTER_MS = 300_000;
+
+function reportRequest(hooks: EmailHooks | undefined, info: Parameters<NonNullable<EmailHooks["onRequest"]>>[0]): void {
+  try {
+    hooks?.onRequest?.(info);
+  } catch {
+    // An observer must never change the outcome of a send.
+  }
+}
+
+function parseRetryAfter(value: string | null): number | undefined {
+  if (value === null) return undefined;
+  const seconds = Number(value);
+  let ms: number;
+  if (Number.isFinite(seconds)) {
+    ms = seconds * 1000;
+  } else {
+    const date = Date.parse(value);
+    if (Number.isNaN(date)) return undefined;
+    ms = date - Date.now();
+  }
+  return Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS);
+}
+
+function classifyFetchError(error: unknown): EmailSendError {
+  const name = error instanceof Error ? error.name : "";
+  if (name === "TimeoutError" || name === "AbortError") {
+    return new EmailSendError("timeout", { retryable: true });
+  }
+  if (error instanceof TypeError && /redirect/i.test(error.message)) {
+    return new EmailSendError("redirect", { retryable: false });
+  }
+  return new EmailSendError("network", { retryable: true });
+}
+
+export interface WebhookProviderOptions {
+  url: string;
+  /** Signs every request; receivers verify it. */
+  secret: string;
+  from?: string | undefined;
+  hooks?: EmailHooks | undefined;
+  timeoutMs?: number | undefined;
+  /** For tests and unusual runtimes. */
+  fetch?: typeof fetch | undefined;
+}
+
+/**
+ * Posts `{ kind, message }` as JSON to `url`, signed with `secret`. Intended for a receiver you run
+ * (a Worker, a function, an internal service) that composes or forwards the mail.
+ */
+export function createWebhookProvider(options: WebhookProviderOptions): EmailProvider {
+  if (!options.url) throw new Error("webhook url is required");
+  if (!options.secret) throw new Error("webhook secret is required");
+  const parsedUrl = new URL(options.url);
+  const fetchImpl = options.fetch ?? fetch;
+
+  return {
+    name: "webhook",
+    async send(message: EmailMessage): Promise<void> {
+      const body = JSON.stringify({
+        kind: message.kind,
+        message: { ...message, from: message.from ?? options.from },
+      });
+      const timestamp = Math.floor(Date.now() / 1000);
+      const start = performance.now();
+      let status: number | undefined;
+      let errorType: string | undefined;
+      try {
+        let response: Response;
+        try {
+          response = await fetchImpl(options.url, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-headless-auth-signature": signWebhookPayload(options.secret, timestamp, body),
+            },
+            body,
+            redirect: "error",
+            signal: AbortSignal.timeout(options.timeoutMs ?? 8_000),
+          });
+        } catch (error) {
+          const failure = classifyFetchError(error);
+          errorType = failure.code;
+          throw failure;
+        }
+        status = response.status;
+        if (!response.ok) {
+          errorType = String(response.status);
+          if (response.status === 429) {
+            throw new EmailSendError("http_429", {
+              retryable: true,
+              retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
+            });
+          }
+          throw new EmailSendError(`http_${response.status}`, {
+            retryable: response.status >= 500,
+          });
+        }
+      } finally {
+        reportRequest(options.hooks, {
+          method: "POST",
+          host: parsedUrl.hostname,
+          route: parsedUrl.pathname,
+          durationSeconds: (performance.now() - start) / 1000,
+          status,
+          errorType,
+        });
+      }
+    },
+  };
+}
+
+export interface ConsoleProviderOptions {
+  from?: string | undefined;
+}
+
+/**
+ * Development provider: logs that a mail would have been sent. It prints no code, no body, no link
+ * and no address, only the recipient's domain. To see real mail locally, use SMTP with a catcher.
+ */
+export function createConsoleProvider(options: ConsoleProviderOptions = {}): EmailProvider {
+  return {
+    name: "console",
+    async send(message: EmailMessage): Promise<void> {
+      const at = message.to.lastIndexOf("@");
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          level: "info",
+          service: "headless-auth-email",
+          provider: "console",
+          kind: message.kind,
+          message: {
+            id: message.id,
+            kind: message.kind,
+            toDomain: at >= 0 ? message.to.slice(at + 1) : "",
+            from: message.from ?? options.from,
+            subject: message.subject,
+            expiresAt: message.expiresAt,
+          },
+        }),
+      );
+    },
+  };
+}

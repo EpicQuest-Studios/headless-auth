@@ -1,5 +1,6 @@
 import type { Env } from "@headless-auth/config";
-import { hmacSha256, uuidv7 } from "@headless-auth/crypto";
+import { uuidv7 } from "@headless-auth/crypto";
+import { signWebhookPayload } from "@headless-auth/email";
 import { recordHttpClientRequest } from "./otel.js";
 
 export interface WebhookDeps {
@@ -26,20 +27,7 @@ export interface SecurityEventPayload {
   data?: Record<string, unknown> | undefined;
 }
 
-/**
- * Build the X-Headless-Auth-Signature header value for a webhook delivery:
- * `t=<unix_seconds>,v1=<hex HMAC-SHA256 of "<t>.<rawBody>" under secret>`.
- * Receivers recompute the HMAC over the same timestamp + raw body and compare
- * with a timing-safe equality check.
- */
-export function signWebhookPayload(
-  secret: string,
-  timestampSeconds: number,
-  rawBody: string,
-): string {
-  const signature = hmacSha256(secret, `${timestampSeconds}.${rawBody}`).toString("hex");
-  return `t=${timestampSeconds},v1=${signature}`;
-}
+export { signWebhookPayload };
 
 function logDeliveryFailure(eventType: string, webhookHost: string | null, err: unknown): void {
   // The failure record intentionally carries only the event type and the

@@ -26,6 +26,7 @@
     "@headless-auth/contracts": "workspace:*",
     "@headless-auth/crypto": "workspace:*",
     "@headless-auth/db": "workspace:*",
+    "@headless-auth/email": "workspace:*",
     "@headless-auth/ratelimit": "workspace:*",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/exporter-metrics-otlp-http": "^0.301.2",

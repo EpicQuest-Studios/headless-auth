@@ -193,6 +193,9 @@ importers:
       '@headless-auth/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@headless-auth/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@headless-auth/ratelimit':
         specifier: workspace:*
         version: link:../../packages/ratelimit
@@ -314,6 +317,15 @@ importers:
       postgres:
         specifier: 4.1.1
         version: 4.1.1
+    devDependencies:
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.0
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15))
+
+  packages/email:
     devDependencies:
       typescript:
         specifier: ^7.0.2
