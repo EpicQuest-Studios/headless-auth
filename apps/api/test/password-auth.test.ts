@@ -10,8 +10,14 @@ import {
 } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
 import { ensureSigningKey } from "../src/lib/jwks.js";
-import type { EmailMessage, EmailProvider } from "../src/lib/email.js";
-import { jsonRequest, operatorAuth, pkcePair } from "./helpers.js";
+import {
+  captureEmail,
+  jsonRequest,
+  operatorAuth,
+  pkcePair,
+  settleEmailAfterRequests,
+  type CapturedEmail,
+} from "./helpers.js";
 
 const counters = vi.hoisted(() => new Map<string, number>());
 
@@ -61,22 +67,11 @@ const REDIRECT_URI = `${RP_ORIGIN}/callback`;
 const PASSWORD = "correct horse battery staple";
 const PASSWORD2 = "a completely new password";
 
-class CaptureEmailProvider implements EmailProvider {
-  readonly name = "console" as const;
-  readonly sent: { kind: string; message: EmailMessage }[] = [];
-  async sendOtp(message: EmailMessage): Promise<void> {
-    this.sent.push({ kind: "otp", message });
-  }
-  async sendRecoveryNotice(message: EmailMessage): Promise<void> {
-    this.sent.push({ kind: "recovery_notice", message });
-  }
-}
-
 interface Harness {
   app: ReturnType<typeof buildApp>;
   db: Db;
   env: Env;
-  email: CaptureEmailProvider;
+  email: CapturedEmail;
 }
 
 async function createHarness(
@@ -96,14 +91,18 @@ async function createHarness(
     EMAIL_AUTH_ENABLED: true,
     EMAIL_PROVIDER: "webhook",
     EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+    EMAIL_WEBHOOK_SECRET: "email-webhook-secret-0123456789",
     ...overrides,
   });
   const db = await createDb(env.DATABASE_URL);
   await ensureSigningKey(db, env.JWKS_ENCRYPTION_KEY);
-  const email = new CaptureEmailProvider();
-  const app = buildApp(
-    { env, db, email },
-    opts.rateLimiter ? {} : { rateLimiter: false },
+  const email = captureEmail(db, env);
+  const app = settleEmailAfterRequests(
+    buildApp(
+      { env, db, email: email.provider, emailOutbox: email.outbox },
+      opts.rateLimiter ? {} : { rateLimiter: false },
+    ),
+    email.outbox,
   );
   return { app, db, env, email };
 }
@@ -206,8 +205,8 @@ async function signInPasskey(h: Harness, credentialId: string) {
 
 const latestOtp = (h: Harness, email: string) => {
   const row = [...h.email.sent].reverse().find((entry) => entry.message.to === email);
-  expect(row?.message.otp).toBeTruthy();
-  return row!.message.otp!;
+  expect(row?.message.code).toBeTruthy();
+  return row!.message.code;
 };
 
 describe("username, email, and password authentication foundations", () => {
@@ -317,7 +316,7 @@ describe("username, email, and password authentication foundations", () => {
     }, { origin: RP_ORIGIN });
     expect(confirmWrong.status).toBe(400);
 
-    const otps = h.email.sent.filter((entry) => entry.message.to === "shared@example.com").map((entry) => entry.message.otp!);
+    const otps = h.email.sent.filter((entry) => entry.message.to === "shared@example.com").map((entry) => entry.message.code);
     const confirmFirst = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
       email: "SHARED@example.com",
       token: otps[0],

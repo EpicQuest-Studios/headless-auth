@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { envSchema, parsePowProtect, powProtectsGroup } from "../src/index.js";
+import {
+  DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY,
+  envSchema,
+  parsePowProtect,
+  powProtectsGroup,
+} from "../src/index.js";
 
 const base = {
   NODE_ENV: "test",
@@ -73,6 +78,8 @@ describe("authentication foundation environment configuration", () => {
         ...prod,
         EMAIL_PROVIDER: "webhook",
         EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+        EMAIL_WEBHOOK_SECRET: "production-email-webhook-secret",
+        EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok",
       }).success,
     ).toBe(true);
     // Outside production any provider is accepted.
@@ -82,7 +89,10 @@ describe("authentication foundation environment configuration", () => {
         EMAIL_AUTH_ENABLED: "true",
         EMAIL_PROVIDER: provider,
         ...(provider === "webhook"
-          ? { EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook" }
+          ? {
+              EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+              EMAIL_WEBHOOK_SECRET: "dev-email-webhook-secret",
+            }
           : {}),
       });
       expect(parsed.success).toBe(true);
@@ -112,7 +122,14 @@ describe("authentication foundation environment configuration", () => {
       JWKS_ENCRYPTION_KEY: "production-jwks-key-with-length",
     };
     for (const [key, extra] of [
-      ["EMAIL_WEBHOOK_URL", { EMAIL_PROVIDER: "webhook" }],
+      [
+        "EMAIL_WEBHOOK_URL",
+        {
+          EMAIL_PROVIDER: "webhook",
+          EMAIL_WEBHOOK_SECRET: "production-email-webhook-secret",
+          EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok",
+        },
+      ],
       ["EVENT_WEBHOOK_URL", { EVENT_WEBHOOK_SECRET: "production-webhook-secret!" }],
     ] as const) {
       const insecure = envSchema.safeParse({
@@ -364,5 +381,58 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
         TOTP_ENCRYPTION_KEY: "production-totp-key-with-length",
       }).success,
     ).toBe(true);
+  });
+
+  describe("email delivery settings", () => {
+    const prod = {
+      ...base,
+      NODE_ENV: "production",
+      CLIENT_SECRET: "production-client-secret",
+      APP_SUB_PEPPER: "production-pepper-production-pepper",
+      OPERATOR_TOKEN: "production-operator-token!!",
+      JWKS_ENCRYPTION_KEY: "production-jwks-key-with-length",
+    };
+    const issuePaths = (input: Record<string, unknown>) => {
+      const parsed = envSchema.safeParse(input);
+      return parsed.success ? [] : parsed.error.issues.map((i) => i.path.join("."));
+    };
+
+    it("requires a webhook signing secret with the webhook provider", () => {
+      const input = {
+        ...base,
+        EMAIL_PROVIDER: "webhook",
+        EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+      };
+      expect(issuePaths(input)).toContain("EMAIL_WEBHOOK_SECRET");
+      expect(issuePaths({ ...input, EMAIL_WEBHOOK_SECRET: "short" })).toContain("EMAIL_WEBHOOK_SECRET");
+      expect(issuePaths({ ...input, EMAIL_WEBHOOK_SECRET: "long-enough-secret-1" })).toEqual([]);
+    });
+
+    it("needs 24 characters for the webhook secret in production", () => {
+      const input = {
+        ...prod,
+        EMAIL_AUTH_ENABLED: "true",
+        EMAIL_PROVIDER: "webhook",
+        EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+        EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok",
+      };
+      expect(issuePaths({ ...input, EMAIL_WEBHOOK_SECRET: "only-twenty-chars-long" })).toContain(
+        "EMAIL_WEBHOOK_SECRET",
+      );
+      expect(issuePaths({ ...input, EMAIL_WEBHOOK_SECRET: "production-email-webhook-secret" })).toEqual([]);
+    });
+
+    it("defaults the queue key for development and rejects it in production when email is on", () => {
+      expect(envSchema.parse(base).EMAIL_QUEUE_ENCRYPTION_KEY).toBe(DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY);
+      // Email off in production: the development default is harmless, nothing is queued.
+      expect(issuePaths(prod)).toEqual([]);
+
+      const on = { ...prod, EMAIL_PROVIDER: "console" };
+      expect(issuePaths(on)).toContain("EMAIL_QUEUE_ENCRYPTION_KEY");
+      expect(issuePaths({ ...on, EMAIL_QUEUE_ENCRYPTION_KEY: "too-short-for-prod" })).toContain(
+        "EMAIL_QUEUE_ENCRYPTION_KEY",
+      );
+      expect(issuePaths({ ...on, EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok" })).toEqual([]);
+    });
   });
 });

@@ -6,6 +6,7 @@ export const DEFAULT_OPERATOR_TOKEN = "dev-operator-token-change-me!!";
 export const DEFAULT_APP_SUB_PEPPER = "dev-only-change-me-32-bytes-minimum!!";
 export const DEFAULT_JWKS_ENCRYPTION_KEY = "dev-jwks-key-change-me-32-bytes-min!!";
 export const DEFAULT_TOTP_ENCRYPTION_KEY = "dev-totp-key-change-me-32-bytes-min!!";
+export const DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY = "dev-email-queue-key-change-me-32-min!!";
 export const DEFAULT_ALLOWED_ORIGINS =
   "http://localhost:3000,http://localhost:4000,http://localhost:5173";
 
@@ -131,6 +132,10 @@ export const envSchema = z
     EMAIL_PROVIDER: z.enum(["disabled", "console", "webhook"]).default("disabled"),
     EMAIL_FROM: z.string().optional(),
     EMAIL_WEBHOOK_URL: z.url().optional(),
+    /** Signs every email webhook request (`x-headless-auth-signature`). */
+    EMAIL_WEBHOOK_SECRET: z.string().min(16).optional(),
+    /** Seals queued mail at rest. Must be identical on every replica. */
+    EMAIL_QUEUE_ENCRYPTION_KEY: z.string().min(16).default(DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY),
 
     EVENT_WEBHOOK_URL: z.url().optional(),
     EVENT_WEBHOOK_SECRET: z.string().min(16).optional(),
@@ -199,6 +204,14 @@ export const envSchema = z
         code: "custom",
         path: ["EMAIL_WEBHOOK_URL"],
         message: "EMAIL_WEBHOOK_URL is required when EMAIL_PROVIDER=webhook",
+      });
+    }
+
+    if (val.EMAIL_PROVIDER === "webhook" && !val.EMAIL_WEBHOOK_SECRET) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["EMAIL_WEBHOOK_SECRET"],
+        message: "EMAIL_WEBHOOK_SECRET is required when EMAIL_PROVIDER=webhook",
       });
     }
 
@@ -275,6 +288,25 @@ export const envSchema = z
           code: "custom",
           path: ["TOTP_ENCRYPTION_KEY"],
           message: "TOTP_ENCRYPTION_KEY must be changed from the development default and be at least 24 characters in production",
+        });
+      }
+      if (val.EMAIL_WEBHOOK_SECRET && val.EMAIL_WEBHOOK_SECRET.length < 24) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["EMAIL_WEBHOOK_SECRET"],
+          message: "EMAIL_WEBHOOK_SECRET must be at least 24 characters in production",
+        });
+      }
+      if (
+        val.EMAIL_PROVIDER !== "disabled" &&
+        (val.EMAIL_QUEUE_ENCRYPTION_KEY === DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY ||
+          val.EMAIL_QUEUE_ENCRYPTION_KEY.length < 24)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["EMAIL_QUEUE_ENCRYPTION_KEY"],
+          message:
+            "EMAIL_QUEUE_ENCRYPTION_KEY must be changed from the development default and be at least 24 characters in production when email delivery is on",
         });
       }
       if (val.EVENT_WEBHOOK_SECRET && val.EVENT_WEBHOOK_SECRET.length < 24) {

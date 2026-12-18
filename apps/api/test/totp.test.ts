@@ -6,10 +6,12 @@ import { buildApp } from "../src/app.js";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import { assertTotpKeyConfigured } from "../src/lib/totp.js";
 import {
+  captureEmail,
   createTestHarness,
   jsonRequest,
   operatorAuth,
   pkcePair,
+  settleEmailAfterRequests,
   type TestHarness,
 } from "./helpers.js";
 
@@ -476,29 +478,24 @@ describe("TOTP at sign-in", () => {
     const user = await getUserByUsername(h.db, "ann");
     await updateUserEmail(h.db, user!.id, "ann@example.com", Date.now());
 
-    const sent: string[] = [];
     const env = {
       ...h.env,
       EMAIL_AUTH_ENABLED: true,
     };
-    const app = buildApp(
-      {
-        env,
-        db: h.db,
-        email: {
-          name: "console",
-          sendOtp: async (m) => void sent.push(m.otp!),
-          sendRecoveryNotice: async () => {},
-        },
-      },
-      { rateLimiter: false },
+    const capture = captureEmail(h.db, env);
+    const app = settleEmailAfterRequests(
+      buildApp(
+        { env, db: h.db, email: capture.provider, emailOutbox: capture.outbox },
+        { rateLimiter: false },
+      ),
+      capture.outbox,
     );
     const post = (path: string, body: unknown) =>
       jsonRequest(app, path, body, { origin: RP_ORIGIN });
     expect((await post("/v1/inline/password/reset/start", { email: "ann@example.com" })).status).toBe(202);
     const confirmed = await post("/v1/inline/password/reset/confirm", {
       email: "ann@example.com",
-      token: sent[0],
+      token: capture.sent[0]?.message.code,
       password: "a completely new password",
     });
     expect(confirmed.status).toBe(200);

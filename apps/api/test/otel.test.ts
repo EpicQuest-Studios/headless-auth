@@ -4,7 +4,7 @@ import {
   InMemoryMetricExporter,
   PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
-import { WebhookEmailProvider } from "../src/lib/email.js";
+import { createEmailProvider } from "../src/lib/email.js";
 import { initOtelMetrics, isOtelMetricsEnabled, shutdownOtelMetrics } from "../src/lib/otel.js";
 import { createTestHarness } from "./helpers.js";
 
@@ -79,11 +79,21 @@ describe("OpenTelemetry metrics", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         new Response(null, { status: 202 }),
       );
-      const email = new WebhookEmailProvider("https://mailer.internal/hooks/headless-auth");
-      await email.sendOtp({
+      const email = createEmailProvider({
+        ...h.env,
+        EMAIL_PROVIDER: "webhook",
+        EMAIL_WEBHOOK_URL: "https://mailer.internal/hooks/headless-auth",
+        EMAIL_WEBHOOK_SECRET: "email-webhook-secret-0123456789",
+      });
+      await email.send({
+        id: "0198f3a2-0000-7000-8000-000000000001",
+        kind: "email_login",
         to: "user@example.com",
         subject: "Code",
         text: "123456",
+        html: "<p>123456</p>",
+        code: "123456",
+        expiresAt: Date.now() + 60_000,
       });
 
       await otel.forceFlush();

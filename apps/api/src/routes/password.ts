@@ -19,6 +19,7 @@ import {
   verifyPassword,
 } from "@headless-auth/crypto";
 import {
+  withTx,
   consumeEmailVerificationByTokenHash,
   consumeRegistrationInvite,
   expirePendingPasswordLogins,
@@ -40,7 +41,7 @@ import {
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
-import { newEmailChallenge, sendEmailChallenge } from "../lib/email-challenges.js";
+import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -261,6 +262,12 @@ export function passwordRoutes(deps: AppDeps) {
           tokenHash: emailVerification.tokenHash,
           expiresAt: emailVerification.expiresAt,
         });
+        await queueEmailChallenge(deps, tx, {
+          kind: "verify_email",
+          to: body.email,
+          userId,
+          challenge: emailVerification,
+        });
       }
       const sub = pairwiseSubForUser(deps, userId);
       await audit(tx, "password.registered", sub, `user:${sub}`, reqMeta(c, deps.env));
@@ -274,15 +281,7 @@ export function passwordRoutes(deps: AppDeps) {
       );
     }
 
-    if (body.email && emailVerification) {
-      await sendEmailChallenge(deps.email!, {
-        to: body.email,
-        userId: result.user.id,
-        token: emailVerification.token,
-        subject: "Verify your email address",
-        text: "A one-time email verification code is included in this message.",
-      });
-    }
+    if (body.email && emailVerification) deps.emailOutbox!.kick();
 
     const redirect = redirectWithCode(ctx, result.grant.code);
     return c.json(
@@ -502,21 +501,23 @@ export function passwordRoutes(deps: AppDeps) {
     const user = await getUserByEmail(deps.db, email);
     if (user?.status === "active" && user.email_verified_at !== null) {
       const challenge = newEmailChallenge("prt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
-      await insertEmailVerification(deps.db, {
-        id: challenge.id,
-        userId: user.id,
-        email,
-        purpose: PASSWORD_RESET_PURPOSE,
-        tokenHash: challenge.tokenHash,
-        expiresAt: challenge.expiresAt,
+      await withTx(deps.db, async (tx) => {
+        await insertEmailVerification(tx, {
+          id: challenge.id,
+          userId: user.id,
+          email,
+          purpose: PASSWORD_RESET_PURPOSE,
+          tokenHash: challenge.tokenHash,
+          expiresAt: challenge.expiresAt,
+        });
+        await queueEmailChallenge(deps, tx, {
+          kind: "password_reset",
+          to: email,
+          userId: user.id,
+          challenge,
+        });
       });
-      await sendEmailChallenge(deps.email!, {
-        to: email,
-        userId: user.id,
-        token: challenge.token,
-        subject: "Reset your password",
-        text: "A one-time password reset code is included in this message.",
-      });
+      deps.emailOutbox!.kick();
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(deps.db, "password.reset_started", sub, `user:${sub}`, reqMeta(c, deps.env));
     }

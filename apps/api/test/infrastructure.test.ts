@@ -32,9 +32,6 @@ import { sha256 } from "@headless-auth/crypto";
 import { DiscoveryDocumentSchema } from "@headless-auth/contracts";
 import { createMemoryRateLimiter } from "@headless-auth/ratelimit";
 import {
-  ConsoleEmailProvider,
-  DisabledEmailProvider,
-  WebhookEmailProvider,
   createEmailProvider,
 } from "../src/lib/email.js";
 import { reqMeta } from "../src/lib/audit.js";
@@ -187,6 +184,8 @@ describe("configuration and origin allowlist", () => {
         EMAIL_AUTH_ENABLED: "true",
         EMAIL_PROVIDER: "webhook",
         EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+        EMAIL_WEBHOOK_SECRET: "production-email-webhook-secret",
+        EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok",
       }).success,
     ).toBe(true);
     // The same providers stay legal outside production.
@@ -203,7 +202,14 @@ describe("configuration and origin allowlist", () => {
     // Webhook endpoints must be https in production — including loopback —
     // while non-production may use plain http for localhost testing.
     for (const [key, extra] of [
-      ["EMAIL_WEBHOOK_URL", { EMAIL_PROVIDER: "webhook" }],
+      [
+        "EMAIL_WEBHOOK_URL",
+        {
+          EMAIL_PROVIDER: "webhook",
+          EMAIL_WEBHOOK_SECRET: "production-email-webhook-secret",
+          EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok",
+        },
+      ],
       ["EVENT_WEBHOOK_URL", { EVENT_WEBHOOK_SECRET: "prod-webhook-secret-enough" }],
     ] as const) {
       for (const url of ["http://hooks.internal.example/hook", "http://localhost:9000/hook"]) {
@@ -354,27 +360,35 @@ describe("JWKS signing-key encryption", () => {
 
 describe("email provider abstraction", () => {
   const message = {
+    id: "0198f3a2-0000-7000-8000-000000000001",
+    kind: "email_login",
     to: "person@example.com",
     subject: "Your sign-in code",
-    text: "123456",
+    text: "Use eml_SECRETCODE",
+    html: "<p>Use eml_SECRETCODE</p>",
+    code: "eml_SECRETCODE",
+    expiresAt: Date.now() + 60_000,
   };
 
   it("creates disabled and console providers", async () => {
     const disabled = createEmailProvider(envSchema.parse({ NODE_ENV: "test" }));
-    expect(disabled).toBeInstanceOf(DisabledEmailProvider);
-    await expect(disabled.sendOtp(message)).resolves.toBeUndefined();
+    expect(disabled.name).toBe("disabled");
+    await expect(disabled.send(message)).resolves.toBeUndefined();
 
     const consoleProvider = createEmailProvider(
       envSchema.parse({ NODE_ENV: "test", EMAIL_PROVIDER: "console", EMAIL_FROM: "auth@example.com" }),
     );
-    expect(consoleProvider).toBeInstanceOf(ConsoleEmailProvider);
+    expect(consoleProvider.name).toBe("console");
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    await consoleProvider.sendOtp(message);
+    await consoleProvider.send(message);
     expect(log).toHaveBeenCalledOnce();
-    expect(String(log.mock.calls[0]?.[0])).toContain("otp");
+    const printed = String(log.mock.calls[0]?.[0]);
+    expect(printed).toContain("email_login");
+    expect(printed).not.toContain("SECRETCODE");
+    expect(printed).not.toContain("person@example.com");
   });
 
-  it("posts webhook email payloads and surfaces non-2xx failures", async () => {
+  it("posts signed webhook email payloads and surfaces failures with a retry class", async () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 202 }));
     vi.stubGlobal("fetch", fetchMock);
     const provider = createEmailProvider(
@@ -382,21 +396,25 @@ describe("email provider abstraction", () => {
         NODE_ENV: "test",
         EMAIL_PROVIDER: "webhook",
         EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+        EMAIL_WEBHOOK_SECRET: "email-webhook-secret-0123456789",
         EMAIL_FROM: "auth@example.com",
       }),
     );
-    expect(provider).toBeInstanceOf(WebhookEmailProvider);
-    await provider.sendRecoveryNotice(message);
+    expect(provider.name).toBe("webhook");
+    await provider.send(message);
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://mailer.example.com/hook");
     expect(JSON.parse(String(init.body))).toMatchObject({
-      kind: "recovery_notice",
-      message: { to: "person@example.com", from: "auth@example.com" },
+      kind: "email_login",
+      message: { to: "person@example.com", from: "auth@example.com", code: "eml_SECRETCODE" },
     });
+    expect((init.headers as Record<string, string>)["x-headless-auth-signature"]).toMatch(
+      /^t=\d+,v1=[0-9a-f]{64}$/,
+    );
 
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 500 })));
-    await expect(provider.sendOtp(message)).rejects.toThrow("HTTP 500");
+    await expect(provider.send(message)).rejects.toMatchObject({ code: "http_500", retryable: true });
   });
 });
 

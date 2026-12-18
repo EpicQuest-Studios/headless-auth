@@ -56,7 +56,6 @@ export function createWebhookProvider(options: WebhookProviderOptions): EmailPro
   if (!options.url) throw new Error("webhook url is required");
   if (!options.secret) throw new Error("webhook secret is required");
   const parsedUrl = new URL(options.url);
-  const fetchImpl = options.fetch ?? fetch;
 
   return {
     name: "webhook",
@@ -72,7 +71,7 @@ export function createWebhookProvider(options: WebhookProviderOptions): EmailPro
       try {
         let response: Response;
         try {
-          response = await fetchImpl(options.url, {
+          response = await (options.fetch ?? globalThis.fetch)(options.url, {
             method: "POST",
             headers: {
               "content-type": "application/json",

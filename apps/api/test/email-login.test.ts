@@ -20,28 +20,16 @@ import {
 } from "@headless-auth/crypto";
 import { buildApp } from "../src/app.js";
 import { ensureSigningKey } from "../src/lib/jwks.js";
-import type { EmailMessage, EmailProvider } from "../src/lib/email.js";
-import { jsonRequest, pkcePair } from "./helpers.js";
+import { captureEmail, jsonRequest, pkcePair, settleEmailAfterRequests, type CapturedEmail } from "./helpers.js";
 
 const RP_ORIGIN = "http://localhost:4000";
 const REDIRECT_URI = `${RP_ORIGIN}/callback`;
-
-class CaptureEmailProvider implements EmailProvider {
-  readonly name = "console" as const;
-  readonly sent: { kind: string; message: EmailMessage }[] = [];
-  async sendOtp(message: EmailMessage): Promise<void> {
-    this.sent.push({ kind: "otp", message });
-  }
-  async sendRecoveryNotice(message: EmailMessage): Promise<void> {
-    this.sent.push({ kind: "recovery_notice", message });
-  }
-}
 
 interface Harness {
   app: ReturnType<typeof buildApp>;
   db: Db;
   env: Env;
-  email: CaptureEmailProvider;
+  email: CapturedEmail;
 }
 
 async function createHarness(
@@ -60,14 +48,18 @@ async function createHarness(
     EMAIL_AUTH_ENABLED: true,
     EMAIL_PROVIDER: "webhook",
     EMAIL_WEBHOOK_URL: "https://mailer.example.com/hook",
+    EMAIL_WEBHOOK_SECRET: "email-webhook-secret-0123456789",
     ...overrides,
   });
   const db = await createDb(env.DATABASE_URL);
   await ensureSigningKey(db, env.JWKS_ENCRYPTION_KEY);
-  const email = new CaptureEmailProvider();
-  const app = buildApp(
-    { env, db, email },
-    opts.rateLimiter ? {} : { rateLimiter: false },
+  const email = captureEmail(db, env);
+  const app = settleEmailAfterRequests(
+    buildApp(
+      { env, db, email: email.provider, emailOutbox: email.outbox },
+      opts.rateLimiter ? {} : { rateLimiter: false },
+    ),
+    email.outbox,
   );
   return { app, db, env, email };
 }
@@ -176,8 +168,8 @@ async function exchangeAndVerify(
 
 const latestOtp = (h: Harness, email: string) => {
   const row = [...h.email.sent].reverse().find((entry) => entry.message.to === email);
-  expect(row?.message.otp).toBeTruthy();
-  return row!.message.otp!;
+  expect(row?.message.code).toBeTruthy();
+  return row!.message.code;
 };
 
 describe("passwordless email login", () => {

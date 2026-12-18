@@ -8,6 +8,7 @@ import {
 } from "@headless-auth/contracts";
 import { normalizeEmail, sha256, uuidv7 } from "@headless-auth/crypto";
 import {
+  withTx,
   consumeEmailVerificationByTokenHash,
   findLatestEmailVerificationByEmailAndPurpose,
   getUserByEmail,
@@ -21,7 +22,7 @@ import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
-import { newEmailChallenge, sendEmailChallenge } from "../lib/email-challenges.js";
+import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
 import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -126,21 +127,23 @@ export function emailRoutes(deps: AppDeps) {
     const user = await getUserByEmail(deps.db, email);
     if (user?.status === "active" && user.email_verified_at !== null) {
       const challenge = newEmailChallenge("eml", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
-      await insertEmailVerification(deps.db, {
-        id: challenge.id,
-        userId: user.id,
-        email,
-        purpose: EMAIL_LOGIN_PURPOSE,
-        tokenHash: challenge.tokenHash,
-        expiresAt: challenge.expiresAt,
+      await withTx(deps.db, async (tx) => {
+        await insertEmailVerification(tx, {
+          id: challenge.id,
+          userId: user.id,
+          email,
+          purpose: EMAIL_LOGIN_PURPOSE,
+          tokenHash: challenge.tokenHash,
+          expiresAt: challenge.expiresAt,
+        });
+        await queueEmailChallenge(deps, tx, {
+          kind: "email_login",
+          to: email,
+          userId: user.id,
+          challenge,
+        });
       });
-      await sendEmailChallenge(deps.email!, {
-        to: email,
-        userId: user.id,
-        token: challenge.token,
-        subject: "Your sign-in code",
-        text: "A one-time email sign-in code is included in this message.",
-      });
+      deps.emailOutbox!.kick();
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(deps.db, "email.login_started", sub, `user:${sub}`, reqMeta(c, deps.env));
     }
@@ -318,21 +321,23 @@ export function emailRoutes(deps: AppDeps) {
       }
 
       const challenge = newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
-      await insertEmailVerification(deps.db, {
-        id: challenge.id,
-        userId: target.id,
-        email,
-        purpose: VERIFY_EMAIL_PURPOSE,
-        tokenHash: challenge.tokenHash,
-        expiresAt: challenge.expiresAt,
+      await withTx(deps.db, async (tx) => {
+        await insertEmailVerification(tx, {
+          id: challenge.id,
+          userId: target.id,
+          email,
+          purpose: VERIFY_EMAIL_PURPOSE,
+          tokenHash: challenge.tokenHash,
+          expiresAt: challenge.expiresAt,
+        });
+        await queueEmailChallenge(deps, tx, {
+          kind: "verify_email",
+          to: email,
+          userId: target.id,
+          challenge,
+        });
       });
-      await sendEmailChallenge(deps.email!, {
-        to: email,
-        userId: target.id,
-        token: challenge.token,
-        subject: "Verify your email address",
-        text: "A one-time email verification code is included in this message.",
-      });
+      deps.emailOutbox!.kick();
       const sub = pairwiseSubForUser(deps, target.id);
       await audit(
         deps.db,

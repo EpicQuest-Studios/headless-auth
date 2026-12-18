@@ -3,6 +3,8 @@ import { envSchema, type Env } from "@headless-auth/config";
 import { createDb, type Db } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
 import { ensureSigningKey } from "../src/lib/jwks.js";
+import { createEmailOutbox, type EmailOutbox } from "../src/lib/email-outbox.js";
+import type { EmailMessage, EmailProvider } from "../src/lib/email.js";
 
 export interface TestHarness {
   app: ReturnType<typeof buildApp>;
@@ -58,4 +60,43 @@ export function jsonRequest(
     },
     body: JSON.stringify(body),
   });
+}
+
+export interface CapturedEmail {
+  provider: EmailProvider;
+  outbox: EmailOutbox;
+  /** Every mail the provider accepted, in order. */
+  sent: { kind: string; message: EmailMessage }[];
+}
+
+/** An in-memory provider behind a real outbox on `db`, so routes exercise the queue. */
+export function captureEmail(db: Db, env: Env): CapturedEmail {
+  const sent: CapturedEmail["sent"] = [];
+  const provider: EmailProvider = {
+    name: "console",
+    async send(message) {
+      sent.push({ kind: message.kind, message });
+    },
+  };
+  const outbox = createEmailOutbox({
+    db,
+    provider,
+    key: env.EMAIL_QUEUE_ENCRYPTION_KEY,
+    log: () => {},
+  });
+  return { provider, outbox, sent };
+}
+
+/** Make every `app.request` resolve only after the outbox has drained, so tests read mail deterministically. */
+export function settleEmailAfterRequests<A extends { request: (...args: never[]) => unknown }>(
+  app: A,
+  outbox: EmailOutbox,
+): A {
+  const original = app.request.bind(app) as (...args: unknown[]) => Promise<unknown>;
+  (app as { request: unknown }).request = async (...args: unknown[]) => {
+    const response = await original(...args);
+    await outbox.idle();
+    return response;
+  };
+  return app;
 }

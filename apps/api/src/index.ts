@@ -2,6 +2,8 @@ import { serve } from "@hono/node-server";
 import { loadEnv } from "@headless-auth/config";
 import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
+import { createEmailProvider } from "./lib/email.js";
+import { createEmailOutbox } from "./lib/email-outbox.js";
 import { ensureSigningKey } from "./lib/jwks.js";
 import { assertTotpKeyConfigured } from "./lib/totp.js";
 import { initOtelMetrics } from "./lib/otel.js";
@@ -14,7 +16,14 @@ await pruneExpired(db);
 
 let draining = false;
 const otel = await initOtelMetrics({ db, isDraining: () => draining });
-const app = buildApp({ env, db, isDraining: () => draining });
+const emailProvider = createEmailProvider(env);
+const emailOutbox = createEmailOutbox({
+  db,
+  provider: emailProvider,
+  key: env.EMAIL_QUEUE_ENCRYPTION_KEY,
+});
+const app = buildApp({ env, db, email: emailProvider, emailOutbox, isDraining: () => draining });
+emailOutbox.start();
 
 let janitorTask: Promise<void> | null = null;
 const runJanitor = () => {
@@ -80,6 +89,8 @@ const shutdown = async (signal: string) => {
   );
   clearInterval(janitor);
   await closeServer();
+  // Let the batch in hand finish and hand unstarted rows back, so another replica sends them now.
+  await emailOutbox.stop(5_000);
   if (janitorTask) await janitorTask;
   await otel.shutdown();
   await db.close();

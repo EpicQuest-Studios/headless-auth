@@ -26,6 +26,7 @@ import { rbacRoutes } from "./routes/rbac.js";
 import { adminRoutes } from "./routes/admin.js";
 import { metricsMiddleware, renderPrometheusMetrics } from "./lib/metrics.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
+import { createEmailOutbox, type EmailOutbox } from "./lib/email-outbox.js";
 import { reqMeta } from "./lib/audit.js";
 import { authenticateOperator } from "./lib/operator-auth.js";
 
@@ -33,6 +34,8 @@ export interface AppDeps {
   env: Env;
   db: Db;
   email?: EmailProvider | undefined;
+  /** Queue that carries auth email to the provider. Built from `email` when not injected. */
+  emailOutbox?: EmailOutbox | undefined;
   rateLimiter?: RateLimiter | null | undefined;
   /** Returns true when the process has received SIGTERM/SIGINT and is draining. */
   isDraining?: () => boolean;
@@ -358,9 +361,17 @@ export function buildApp(
         (deps.db.dialect === "postgres"
           ? createPostgresRateLimiter(deps.db)
           : createMemoryRateLimiter());
+  const emailProvider = deps.email ?? createEmailProvider(deps.env);
   const runtimeDeps: AppDeps = {
     ...deps,
-    email: deps.email ?? createEmailProvider(deps.env),
+    email: emailProvider,
+    emailOutbox:
+      deps.emailOutbox ??
+      createEmailOutbox({
+        db: deps.db,
+        provider: emailProvider,
+        key: deps.env.EMAIL_QUEUE_ENCRYPTION_KEY,
+      }),
     rateLimiter: limiter,
   };
   const extractIp = (c: {
