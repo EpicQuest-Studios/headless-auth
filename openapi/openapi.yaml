@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: headless-auth authentication API
-  version: 0.3.0
+  version: 0.3.1
   description: >
     Open-source out-of-the-box single-tenant passkey authentication service.
     headless-auth implements its own inline authorization-code/PKCE protocol that
@@ -438,6 +438,10 @@ paths:
         account can later hold both password and passkey credentials under the
         same pairwise sub. Registration mode open/invite/closed is enforced;
         invite tokens are consumed atomically in the registration transaction.
+        Limited to 10 requests per IP per 10 minutes; when an email is given and
+        email authentication is enabled, also 5 per normalized email per 10
+        minutes across all IPs, because each registration queues a verification
+        mail to that address.
       requestBody:
         required: true
         content:
