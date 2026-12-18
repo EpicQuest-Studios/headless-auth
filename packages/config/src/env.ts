@@ -142,7 +142,7 @@ export const envSchema = z
     APP_SUB_PEPPER: z.string().min(16).default(DEFAULT_APP_SUB_PEPPER),
     JWKS_ENCRYPTION_KEY: z.string().min(16).default(DEFAULT_JWKS_ENCRYPTION_KEY),
 
-    EMAIL_PROVIDER: z.enum(["disabled", "console", "webhook"]).default("disabled"),
+    EMAIL_PROVIDER: z.enum(["disabled", "console", "webhook", "smtp"]).default("disabled"),
     /** Rejects line breaks so a value can never add a mail header. */
     EMAIL_FROM: z.string().refine(oneLine, "must not contain line breaks").optional(),
     /** Shown in the subject, heading and layout. Defaults to RP_NAME. */
@@ -168,6 +168,15 @@ export const envSchema = z
     /** JSON file with edited subject, heading and body per email. Read once at boot. */
     EMAIL_TEMPLATES_FILE: z.string().min(1).optional(),
     EMAIL_WEBHOOK_URL: z.url().optional(),
+    /** SMTP relay, for example smtp.mx.cloudflare.net. A bare host name, no scheme or port. */
+    EMAIL_SMTP_HOST: z
+      .string()
+      .regex(/^[A-Za-z0-9.-]{1,253}$|^\[[0-9A-Fa-f:]+\]$/, "must be a bare host name")
+      .optional(),
+    /** 465 uses implicit TLS; other ports must offer STARTTLS in production. */
+    EMAIL_SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
+    EMAIL_SMTP_USER: z.string().min(1).optional(),
+    EMAIL_SMTP_PASSWORD: z.string().min(1).optional(),
     /** Signs every email webhook request (`x-headless-auth-signature`). */
     EMAIL_WEBHOOK_SECRET: z.string().min(16).optional(),
     /** Seals queued mail at rest. Must be identical on every replica. */
@@ -243,6 +252,30 @@ export const envSchema = z
       });
     }
 
+    if (val.EMAIL_PROVIDER === "smtp") {
+      if (!val.EMAIL_SMTP_HOST) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["EMAIL_SMTP_HOST"],
+          message: "EMAIL_SMTP_HOST is required when EMAIL_PROVIDER=smtp",
+        });
+      }
+      if (!val.EMAIL_FROM) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["EMAIL_FROM"],
+          message: "EMAIL_FROM is required when EMAIL_PROVIDER=smtp",
+        });
+      }
+    }
+    if (Boolean(val.EMAIL_SMTP_USER) !== Boolean(val.EMAIL_SMTP_PASSWORD)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [val.EMAIL_SMTP_USER ? "EMAIL_SMTP_PASSWORD" : "EMAIL_SMTP_USER"],
+        message: "EMAIL_SMTP_USER and EMAIL_SMTP_PASSWORD must be set together",
+      });
+    }
+
     if (val.EMAIL_PROVIDER === "webhook" && !val.EMAIL_WEBHOOK_SECRET) {
       ctx.addIssue({
         code: "custom",
@@ -260,12 +293,12 @@ export const envSchema = z
     }
 
     if (val.NODE_ENV === "production") {
-      if (val.EMAIL_AUTH_ENABLED && val.EMAIL_PROVIDER !== "webhook") {
+      if (val.EMAIL_AUTH_ENABLED && val.EMAIL_PROVIDER !== "webhook" && val.EMAIL_PROVIDER !== "smtp") {
         ctx.addIssue({
           code: "custom",
           path: ["EMAIL_PROVIDER"],
           message:
-            "EMAIL_PROVIDER must be webhook when EMAIL_AUTH_ENABLED=true in production (disabled delivers nothing and console redacts OTPs/tokens)",
+            "EMAIL_PROVIDER must be webhook or smtp when EMAIL_AUTH_ENABLED=true in production (disabled delivers nothing and console prints no codes)",
         });
       }
       for (const [path, value] of [

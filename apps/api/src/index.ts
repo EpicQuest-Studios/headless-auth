@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadEnv } from "@headless-auth/config";
 import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
-import { createEmailProvider } from "./lib/email.js";
+import { buildEmailProvider, checkEmailTransport } from "./lib/email.js";
 import { createEmailOutbox } from "./lib/email-outbox.js";
 import { ensureSigningKey } from "./lib/jwks.js";
 import { assertTotpKeyConfigured } from "./lib/totp.js";
@@ -16,7 +16,7 @@ await pruneExpired(db);
 
 let draining = false;
 const otel = await initOtelMetrics({ db, isDraining: () => draining });
-const emailProvider = createEmailProvider(env);
+const { provider: emailProvider, verify: verifyEmail } = buildEmailProvider(env);
 const emailOutbox = createEmailOutbox({
   db,
   provider: emailProvider,
@@ -24,6 +24,7 @@ const emailOutbox = createEmailOutbox({
 });
 const app = buildApp({ env, db, email: emailProvider, emailOutbox, isDraining: () => draining });
 emailOutbox.start();
+if (verifyEmail) void checkEmailTransport(verifyEmail);
 
 let janitorTask: Promise<void> | null = null;
 const runJanitor = () => {

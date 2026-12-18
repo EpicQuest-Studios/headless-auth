@@ -7,9 +7,13 @@ export type {
 export { EmailSendError } from "./errors.js";
 export { signWebhookPayload } from "./sign.js";
 export {
+  classifySmtpError,
   createConsoleProvider,
+  createSmtpProvider,
   createWebhookProvider,
   type ConsoleProviderOptions,
+  type SmtpProviderOptions,
+  type SmtpTransport,
   type WebhookProviderOptions,
 } from "./providers.js";
 export {

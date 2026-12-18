@@ -512,4 +512,57 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
       expect(paths({ ...base, EMAIL_BRAND_LOGO_URL: "http://localhost:4000/logo.png" })).toEqual([]);
     });
   });
+
+  describe("SMTP settings", () => {
+    const smtp = {
+      ...base,
+      EMAIL_PROVIDER: "smtp",
+      EMAIL_FROM: "Acme <auth@example.com>",
+      EMAIL_SMTP_HOST: "smtp.mx.cloudflare.net",
+    };
+    const prod = {
+      ...smtp,
+      NODE_ENV: "production",
+      CLIENT_SECRET: "production-client-secret",
+      APP_SUB_PEPPER: "production-pepper-production-pepper",
+      OPERATOR_TOKEN: "production-operator-token!!",
+      JWKS_ENCRYPTION_KEY: "production-jwks-key-with-length",
+      EMAIL_QUEUE_ENCRYPTION_KEY: "production-email-queue-key-ok",
+    };
+    const paths = (input: Record<string, unknown>) => {
+      const parsed = envSchema.safeParse(input);
+      return parsed.success ? [] : parsed.error.issues.map((i) => i.path.join("."));
+    };
+
+    it("defaults to port 465 and accepts a login", () => {
+      expect(envSchema.parse(smtp).EMAIL_SMTP_PORT).toBe(465);
+      expect(
+        paths({ ...smtp, EMAIL_SMTP_PORT: "587", EMAIL_SMTP_USER: "api_token", EMAIL_SMTP_PASSWORD: "secret-token" }),
+      ).toEqual([]);
+    });
+
+    it("needs a host and a sender", () => {
+      expect(paths({ ...smtp, EMAIL_SMTP_HOST: undefined })).toContain("EMAIL_SMTP_HOST");
+      expect(paths({ ...smtp, EMAIL_FROM: undefined })).toContain("EMAIL_FROM");
+    });
+
+    it("needs the user and the password together", () => {
+      expect(paths({ ...smtp, EMAIL_SMTP_USER: "api_token" })).toContain("EMAIL_SMTP_PASSWORD");
+      expect(paths({ ...smtp, EMAIL_SMTP_PASSWORD: "secret-token" })).toContain("EMAIL_SMTP_USER");
+    });
+
+    it("rejects a host that is really a URL, and a bad port", () => {
+      expect(paths({ ...smtp, EMAIL_SMTP_HOST: "smtp://mail.example.com" })).toContain("EMAIL_SMTP_HOST");
+      expect(paths({ ...smtp, EMAIL_SMTP_HOST: "mail.example.com:465" })).toContain("EMAIL_SMTP_HOST");
+      expect(paths({ ...smtp, EMAIL_SMTP_PORT: "0" })).toContain("EMAIL_SMTP_PORT");
+      expect(paths({ ...smtp, EMAIL_SMTP_PORT: "70000" })).toContain("EMAIL_SMTP_PORT");
+    });
+
+    it("counts as a real provider for email sign-in in production", () => {
+      expect(paths({ ...prod, EMAIL_AUTH_ENABLED: "true" })).toEqual([]);
+      expect(paths({ ...prod, EMAIL_AUTH_ENABLED: "true", EMAIL_QUEUE_ENCRYPTION_KEY: undefined })).toContain(
+        "EMAIL_QUEUE_ENCRYPTION_KEY",
+      );
+    });
+  });
 });

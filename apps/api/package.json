@@ -21,13 +21,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.8",
     "@headless-auth/config": "workspace:*",
     "@headless-auth/contracts": "workspace:*",
     "@headless-auth/crypto": "workspace:*",
     "@headless-auth/db": "workspace:*",
     "@headless-auth/email": "workspace:*",
     "@headless-auth/ratelimit": "workspace:*",
+    "@hono/node-server": "^2.1.8",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/exporter-metrics-otlp-http": "^0.301.2",
     "@opentelemetry/resources": "^3.1.1",
@@ -35,6 +35,7 @@
     "@simplewebauthn/server": "^14.1.0",
     "hono": "^4.13.19",
     "jose": "^6.0.0",
+    "nodemailer": "^10.6.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {

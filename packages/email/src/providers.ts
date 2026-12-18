@@ -146,3 +146,88 @@ export function createConsoleProvider(options: ConsoleProviderOptions = {}): Ema
     },
   };
 }
+
+/** The part of a Nodemailer transport this package uses, so any compatible sender can be injected. */
+export interface SmtpTransport {
+  sendMail(options: {
+    from: string;
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    messageId: string;
+  }): Promise<unknown>;
+}
+
+export interface SmtpProviderOptions {
+  transport: SmtpTransport;
+  /** Default sender, for example `Acme <auth@example.com>`. A message's own `from` wins. */
+  from: string;
+  /** Only used to label hook reports. */
+  host?: string | undefined;
+  hooks?: EmailHooks | undefined;
+}
+
+/** Connection-level failures worth retrying, and the ones that will not get better by themselves. */
+const SMTP_PERMANENT_CODES = new Set(["EAUTH", "EENVELOPE", "EMESSAGE"]);
+
+/**
+ * Sort a transport failure into a retry class using the reply code or the error code only. The
+ * server's reply text and the original error are dropped: they can hold the recipient's address.
+ */
+export function classifySmtpError(error: unknown): EmailSendError {
+  const fields = typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {};
+  const reply = typeof fields.responseCode === "number" ? fields.responseCode : undefined;
+  if (reply !== undefined && reply >= 400 && reply < 600) {
+    return new EmailSendError(`smtp_${reply}`, { retryable: reply < 500 });
+  }
+  const code = typeof fields.code === "string" && /^[A-Z]{3,20}$/.test(fields.code) ? fields.code : undefined;
+  if (code) {
+    return new EmailSendError(`smtp_${code.toLowerCase()}`, { retryable: !SMTP_PERMANENT_CODES.has(code) });
+  }
+  return new EmailSendError("smtp_error", { retryable: true });
+}
+
+function messageIdDomain(from: string): string {
+  return /@([^>\s]+)>?\s*$/.exec(from)?.[1] ?? "headless-auth.invalid";
+}
+
+/**
+ * Sends through any SMTP service (Cloudflare Email Service, SES, Postmark, Mailgun, your own relay)
+ * via an injected Nodemailer-style transport. The Message-ID is derived from the message `id`, so a
+ * retry carries the same one and a relay that de-duplicates can drop the second copy.
+ */
+export function createSmtpProvider(options: SmtpProviderOptions): EmailProvider {
+  if (!options.from) throw new Error("smtp provider needs a from address");
+  return {
+    name: "smtp",
+    async send(message: EmailMessage): Promise<void> {
+      const from = message.from ?? options.from;
+      const start = performance.now();
+      let failure: EmailSendError | undefined;
+      try {
+        await options.transport.sendMail({
+          from,
+          to: message.to,
+          subject: message.subject,
+          text: message.text,
+          html: message.html,
+          messageId: `<${message.id}@${messageIdDomain(from)}>`,
+        });
+      } catch (error) {
+        failure = classifySmtpError(error);
+        throw failure;
+      } finally {
+        const reply = failure ? /^smtp_(\d{3})$/.exec(failure.code)?.[1] : undefined;
+        reportRequest(options.hooks, {
+          method: "SMTP",
+          host: options.host ?? "smtp",
+          route: "send",
+          durationSeconds: (performance.now() - start) / 1000,
+          ...(reply ? { status: Number(reply) } : {}),
+          ...(failure ? { errorType: failure.code } : {}),
+        });
+      }
+    },
+  };
+}
