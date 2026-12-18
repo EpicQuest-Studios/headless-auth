@@ -641,3 +641,55 @@ func TestUsersResetTotpCommand(t *testing.T) {
 		t.Fatalf("last request = %s %s", last.method, last.path)
 	}
 }
+
+func TestEmailTestCommand(t *testing.T) {
+	reply := map[string]any{"ok": true}
+	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		jsonResponse(t, w, 200, reply)
+	})
+	configPath := filepath.Join(t.TempDir(), "config.json")
+
+	ok := runTestCLI(t, h, append(baseArgs(h), "email", "test", "--to", "ops@example.com"), nil, configPath)
+	if ok.code != 0 || !strings.Contains(ok.stdout, "test email accepted") {
+		t.Fatalf("ok run: code=%d stdout=%q stderr=%q", ok.code, ok.stdout, ok.stderr)
+	}
+	if strings.Contains(ok.stdout+ok.stderr, "ops@example.com") {
+		t.Errorf("address echoed in output: %q %q", ok.stdout, ok.stderr)
+	}
+
+	req := h.requests[len(h.requests)-1]
+	if req.method != http.MethodPost || req.path != "/v1/email/test" || req.auth != "Bearer "+testOperatorToken {
+		t.Fatalf("request = %s %s auth=%q", req.method, req.path, req.auth)
+	}
+	if !strings.Contains(req.body, `"to":"ops@example.com"`) {
+		t.Errorf("body = %q", req.body)
+	}
+
+	// A failed send is a failed command: non-zero exit and the reason code on stderr.
+	reply = map[string]any{"ok": false, "reason": "smtp_535"}
+	failed := runTestCLI(t, h, append(baseArgs(h), "email", "test", "--to", "ops@example.com"), nil, configPath)
+	if failed.code == 0 {
+		t.Fatalf("a failed send must not exit 0; stdout=%q", failed.stdout)
+	}
+	if !strings.Contains(failed.stderr, "smtp_535") || strings.Contains(failed.stdout+failed.stderr, "ops@example.com") {
+		t.Errorf("stderr=%q stdout=%q", failed.stderr, failed.stdout)
+	}
+
+	// JSON mode prints the outcome as the API gave it, still with a failing exit code.
+	asJSON := runTestCLI(t, h, append(baseArgs(h), "email", "test", "--to", "ops@example.com", "--json"), nil, configPath)
+	if asJSON.code == 0 || !strings.Contains(asJSON.stdout, `"reason": "smtp_535"`) && !strings.Contains(asJSON.stdout, `"reason":"smtp_535"`) {
+		t.Errorf("json: code=%d stdout=%q", asJSON.code, asJSON.stdout)
+	}
+
+	// Usage errors.
+	for _, args := range [][]string{
+		{"email", "test"},
+		{"email", "test", "--to", "ops@example.com", "extra"},
+		{"email", "send", "--to", "ops@example.com"},
+	} {
+		res := runTestCLI(t, h, append(baseArgs(h), args...), nil, configPath)
+		if res.code == 0 {
+			t.Errorf("%v should fail", args)
+		}
+	}
+}

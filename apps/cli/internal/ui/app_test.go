@@ -182,6 +182,10 @@ func (f *fakeAPI) RevokeInvite(_ context.Context, inviteID string) error {
 	f.record("invites:revoke:" + inviteID)
 	return nil
 }
+func (f *fakeAPI) SendTestEmail(context.Context, string) (client.EmailTestResult, error) {
+	f.record("email:test")
+	return client.EmailTestResult{OK: true}, nil
+}
 func (f *fakeAPI) ListAudit(context.Context, client.AuditListOptions) (client.AuditList, error) {
 	f.record("audit:list")
 	return f.audit, nil

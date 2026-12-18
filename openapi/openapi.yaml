@@ -706,6 +706,36 @@ paths:
         '400': { $ref: '#/components/responses/InvalidGrant' }
         '401': { $ref: '#/components/responses/InvalidClient' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/email/test:
+    post:
+      tags: [operator]
+      summary: send one test email through the configured provider — server side only
+      description: >
+        Sends a clearly marked sample sign-in email (subject prefixed "[Test]", code prefixed
+        "test_") straight through the configured provider, not the queue, and waits for the
+        result. It proves the connection, login, sender and recipient that the start-up check
+        cannot, and shows the configured branding and wording. The response carries a reason
+        code only, never the provider's reply text, the address or a credential. Reason codes
+        look like http_503, network, timeout, smtp_535, smtp_econnection, unexpected, or
+        email_disabled when EMAIL_PROVIDER=disabled. Limited to three sends per ten minutes
+        across the deployment and recorded in the audit log as email.test_sent (target
+        <provider>:<ok|reason>, never the address). Authenticate with
+        Authorization: Bearer <OPERATOR_TOKEN>.
+      security: [{ operatorBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailTestRequest' }
+      responses:
+        '200':
+          description: the provider accepted the mail (ok true) or the send failed (ok false with a reason code)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailTestResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/invites:
     post:
       tags: [operator]
@@ -1557,6 +1587,21 @@ components:
         client_secret: { type: string, minLength: 8 }
         redirect_uri: { type: string, format: uri }
         code_verifier: { type: string, minLength: 43, maxLength: 128 }
+    EmailTestRequest:
+      type: object
+      required: [to]
+      properties:
+        to: { type: string, format: email, maxLength: 254, description: recipient of the sample email }
+      additionalProperties: true
+    EmailTestResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        reason:
+          type: string
+          description: failure code (present when ok is false); never provider reply text
+      additionalProperties: false
     InviteCreateRequest:
       type: object
       properties:

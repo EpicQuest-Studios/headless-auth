@@ -13,6 +13,10 @@ import (
 type commandResult struct {
 	payload any
 	human   string
+	// failure, when set, marks a command that reached the API but did not succeed (for
+	// example a test email the provider rejected). The payload is still printed in
+	// --json mode; the failure text goes to stderr and the exit code is 1.
+	failure string
 }
 
 func expectArgs(args []string, count int, usage string) error {
@@ -741,6 +745,33 @@ func invitesCommand(ctx context.Context, api client.OperatorAPI, action string, 
 	return commandResult{}, &usageError{"unknown invites action; expected list, create, or revoke"}
 }
 
+func emailCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
+	const usageText = "email test --to <address>"
+	if action != "test" {
+		return commandResult{}, &usageError{"unknown email action; expected test"}
+	}
+	if err := expectArgs(args, 0, usageText); err != nil {
+		return commandResult{}, err
+	}
+	to := strings.TrimSpace(values["to"])
+	if to == "" {
+		return commandResult{}, &usageError{"missing --to; expected: " + usageText}
+	}
+	result, err := api.SendTestEmail(ctx, to)
+	if err != nil {
+		return commandResult{}, err
+	}
+	// The address is never echoed back: it is already on the operator's command line.
+	if !result.OK {
+		reason := result.Reason
+		if reason == "" {
+			reason = "unknown"
+		}
+		return commandResult{payload: result, failure: "test email failed: " + reason}, nil
+	}
+	return commandResult{payload: result, human: "test email accepted by the provider"}, nil
+}
+
 func auditCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
 	if action != "list" {
 		return commandResult{}, &usageError{"unknown audit action; expected list"}
@@ -806,8 +837,10 @@ func execute(ctx context.Context, api client.OperatorAPI, parsed parsedArgs, get
 		return groupsCommand(ctx, api, action, args, parsed.values)
 	case "invites":
 		return invitesCommand(ctx, api, action, args, parsed.values)
+	case "email":
+		return emailCommand(ctx, api, action, args, parsed.values)
 	case "audit":
 		return auditCommand(ctx, api, action, args, parsed.values)
 	}
-	return commandResult{}, &usageError{"unknown resource; expected status, stats, discovery, jwks, metrics, users, account, roles, groups, invites, audit, config, or tui"}
+	return commandResult{}, &usageError{"unknown resource; expected status, stats, discovery, jwks, metrics, users, account, roles, groups, invites, email, audit, config, or tui"}
 }

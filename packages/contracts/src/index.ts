@@ -288,6 +288,16 @@ export const PasswordSecretSchema = z.string().min(1).max(128);
 export const EmailAddressSchema = z.email().max(320);
 export const EmailVerificationTokenSchema = z.string().min(6).max(128);
 
+/** Operator test send: one sample email through the configured provider. */
+export const EmailTestRequestSchema = z.object({ to: z.email().max(254) });
+export type EmailTestRequest = z.infer<typeof EmailTestRequestSchema>;
+
+export const EmailTestResponseSchema = z.union([
+  z.object({ ok: z.literal(true) }),
+  z.object({ ok: z.literal(false), reason: z.string() }),
+]);
+export type EmailTestResponse = z.infer<typeof EmailTestResponseSchema>;
+
 export const EmailVerificationStartRequestSchema = z.object({
   email: EmailAddressSchema,
   sub: z.string().min(1).max(256).optional(),

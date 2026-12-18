@@ -225,6 +225,18 @@ type InviteCreateResponse struct {
 	ExpiresAt   int64  `json:"expiresAt"`
 }
 
+// EmailTestRequest is the body of POST /v1/email/test.
+type EmailTestRequest struct {
+	To string `json:"to"`
+}
+
+// EmailTestResult is the outcome of an operator test send. Reason is a failure code
+// such as smtp_535 or http_503, never provider reply text.
+type EmailTestResult struct {
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason,omitempty"`
+}
+
 type AuditEvent struct {
 	ID        string  `json:"id"`
 	Actor     string  `json:"actor"`

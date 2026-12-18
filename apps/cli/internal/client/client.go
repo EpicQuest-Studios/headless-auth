@@ -64,6 +64,7 @@ type OperatorAPI interface {
 	ListInvites(ctx context.Context, opts PageOptions) (InviteList, error)
 	CreateInvite(ctx context.Context, req InviteCreateRequest) (InviteCreateResponse, error)
 	RevokeInvite(ctx context.Context, inviteID string) error
+	SendTestEmail(ctx context.Context, to string) (EmailTestResult, error)
 
 	ListAudit(ctx context.Context, opts AuditListOptions) (AuditList, error)
 }
@@ -596,6 +597,17 @@ func (c *Client) CreateInvite(ctx context.Context, create InviteCreateRequest) (
 func (c *Client) RevokeInvite(ctx context.Context, inviteID string) error {
 	var out okResponse
 	return c.doJSON(ctx, http.MethodDelete, "/v1/invites/"+segment(inviteID), nil, nil, &out)
+}
+
+// Email.
+
+// SendTestEmail asks the API to send one sample email through its configured provider.
+// The address is sent in the request body only; the result carries a reason code, never
+// the provider's reply.
+func (c *Client) SendTestEmail(ctx context.Context, to string) (EmailTestResult, error) {
+	var out EmailTestResult
+	err := c.doJSON(ctx, http.MethodPost, "/v1/email/test", nil, EmailTestRequest{To: to}, &out)
+	return out, err
 }
 
 // Audit log.

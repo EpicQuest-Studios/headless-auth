@@ -16,6 +16,7 @@ import {
 import { healthRoutes } from "./routes/health.js";
 import { accountRoutes } from "./routes/account.js";
 import { inlineRoutes } from "./routes/inline.js";
+import { emailTestRoutes } from "./routes/email-test.js";
 import { inviteRoutes } from "./routes/invites.js";
 import { tokenRoutes } from "./routes/token.js";
 import { emailRoutes } from "./routes/email.js";
@@ -400,6 +401,7 @@ export function buildApp(
       c.req.path === "/v1/stats" ||
       c.req.path.startsWith("/v1/users/") ||
       c.req.path.startsWith("/v1/invites") ||
+      c.req.path.startsWith("/v1/email/") ||
       c.req.path.startsWith("/v1/roles") ||
       c.req.path.startsWith("/v1/groups");
     const limit = serverToServer ? 300 : 30;
@@ -533,6 +535,7 @@ export function buildApp(
   app.route("/", rbacRoutes(runtimeDeps));
   app.route("/", tokenRoutes(runtimeDeps));
   app.route("/", inviteRoutes(runtimeDeps));
+  app.route("/", emailTestRoutes(runtimeDeps));
   app.route("/", adminRoutes(runtimeDeps));
   app.route("/", accountRoutes(runtimeDeps));
   app.route("/", inlineRoutes(runtimeDeps));

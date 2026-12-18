@@ -529,3 +529,47 @@ func TestAPIErrorsRedactClientAndUserPasswords(t *testing.T) {
 		t.Fatalf("error lost server code: %q", text)
 	}
 }
+
+func TestSendTestEmailPostsAddressWithOperatorTokenAndDecodesBothOutcomes(t *testing.T) {
+	reply := map[string]any{"ok": true}
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, 200, reply)
+	}, "id", "secret", "op-token")
+	ctx := context.Background()
+
+	ok, err := h.client.SendTestEmail(ctx, "ops@example.com")
+	if err != nil || !ok.OK || ok.Reason != "" {
+		t.Fatalf("ok send: %+v %v", ok, err)
+	}
+	reply = map[string]any{"ok": false, "reason": "smtp_535"}
+	failed, err := h.client.SendTestEmail(ctx, "ops@example.com")
+	if err != nil || failed.OK || failed.Reason != "smtp_535" {
+		t.Fatalf("failed send: %+v %v", failed, err)
+	}
+
+	req := h.requests[0]
+	if req.method != http.MethodPost || req.path != "/v1/email/test" {
+		t.Fatalf("request = %s %s", req.method, req.path)
+	}
+	if req.authorization != "Bearer op-token" {
+		t.Errorf("authorization = %q, want operator bearer", req.authorization)
+	}
+	var body map[string]string
+	if err := json.Unmarshal([]byte(req.body), &body); err != nil || body["to"] != "ops@example.com" || len(body) != 1 {
+		t.Errorf("body = %q (%v)", req.body, err)
+	}
+}
+
+func TestSendTestEmailSurfacesRateLimitAndAuthErrors(t *testing.T) {
+	status := 429
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, status, map[string]any{"error": map[string]string{"code": "rate_limited", "message": "too many test emails; try again later"}})
+	}, "id", "secret", "op-token")
+	if _, err := h.client.SendTestEmail(context.Background(), "ops@example.com"); err == nil || !strings.Contains(err.Error(), "rate_limited") {
+		t.Fatalf("429: %v", err)
+	}
+	status = 401
+	if _, err := h.client.SendTestEmail(context.Background(), "ops@example.com"); err == nil || strings.Contains(err.Error(), "op-token") {
+		t.Fatalf("401: %v", err)
+	}
+}

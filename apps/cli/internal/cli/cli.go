@@ -71,6 +71,9 @@ Groups:
   headlessauthctl groups remove-user <group> <user>
   headlessauthctl groups user <user>
 
+Email:
+  headlessauthctl email test --to <address>
+
 Invites and audit:
   headlessauthctl invites list [--limit n] [--cursor cursor] [--sort created_at|expires_at] [--order asc|desc] [--status active|expired|consumed]
   headlessauthctl invites create [--label text] [--expires-in seconds]
@@ -102,7 +105,7 @@ Environment:
   Generic fallbacks: CLIENT_ID, CLIENT_SECRET, OPERATOR_TOKEN
 
 The operator token authorizes the management surface (/v1/users, /v1/roles,
-/v1/groups, /v1/invites, /v1/audit, /v1/stats, /metrics). The RP client
+/v1/groups, /v1/invites, /v1/email/test, /v1/audit, /v1/stats, /metrics). The RP client
 credentials remain in use for "users set-password"
 (POST /v1/inline/password/set) and "users verify-email"
 (POST /v1/inline/email/verify/start). "account" commands authenticate with the
@@ -498,8 +501,12 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 			fmt.Fprintln(stderr(runtime), "error:", err)
 			return 1
 		}
-	} else {
+	} else if result.failure == "" {
 		writeHuman(stdout(runtime), result.human)
+	}
+	if result.failure != "" {
+		fmt.Fprintln(stderr(runtime), "error:", redact(result.failure, resolved.ClientID, secretValues...))
+		return 1
 	}
 	return 0
 }
