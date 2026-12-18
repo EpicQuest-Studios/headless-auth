@@ -54,6 +54,20 @@ export interface TotpCredentialRow {
   created_at: number;
 }
 
+export interface EmailOutboxRow {
+  id: string;
+  user_id: string | null;
+  kind: string;
+  /** Sealed by the caller; the database never sees the address, subject or code in the clear. */
+  payload: string;
+  attempts: number;
+  next_attempt_at: number;
+  claimed_until: number | null;
+  claim_token: string | null;
+  expires_at: number;
+  created_at: number;
+}
+
 export interface RecoveryCodeRow {
   id: string;
   user_id: string;

@@ -181,6 +181,23 @@ CREATE INDEX IF NOT EXISTS email_verifications_user_idx
 CREATE INDEX IF NOT EXISTS email_verifications_expiry_idx
   ON email_verifications (expires_at);
 
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL,
+  claimed_until INTEGER,
+  claim_token TEXT,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_outbox_due_idx
+  ON email_outbox (next_attempt_at);
+CREATE INDEX IF NOT EXISTS email_outbox_expiry_idx
+  ON email_outbox (expires_at);
+
 CREATE TABLE IF NOT EXISTS pow_challenges (
   id TEXT PRIMARY KEY,
   challenge TEXT NOT NULL UNIQUE,
@@ -382,6 +399,23 @@ CREATE INDEX IF NOT EXISTS email_verifications_user_idx
   ON email_verifications (user_id, purpose);
 CREATE INDEX IF NOT EXISTS email_verifications_expiry_idx
   ON email_verifications (expires_at);
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id UUID PRIMARY KEY DEFAULT uuidv7(),
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at BIGINT NOT NULL,
+  claimed_until BIGINT,
+  claim_token TEXT,
+  expires_at BIGINT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_outbox_due_idx
+  ON email_outbox (next_attempt_at);
+CREATE INDEX IF NOT EXISTS email_outbox_expiry_idx
+  ON email_outbox (expires_at);
 
 CREATE TABLE IF NOT EXISTS pow_challenges (
   id UUID PRIMARY KEY DEFAULT uuidv7(),

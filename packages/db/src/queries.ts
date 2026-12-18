@@ -9,6 +9,7 @@ import type {
   AuditEventRow,
   AuthRequestRow,
   AuthorizationCodeRow,
+  EmailOutboxRow,
   EmailVerificationRow,
   PowChallengeRow,
   GroupRow,
@@ -1769,3 +1770,157 @@ export async function tableCounts(db: Db, at = now()): Promise<TableCounts> {
 }
 
 export type { AuditEventRow };
+
+
+// ── email outbox ────────────────────────────────────────────────────────────
+// A queue of sealed mail written in the same transaction as the code it carries.
+// Workers claim rows with a lease and a per-claim token; every write that follows
+// is conditional on that token, so a worker that stalled past its lease can never
+// undo the work of the one that took over.
+
+export async function enqueueEmailOutbox(
+  db: Db,
+  input: {
+    id: string;
+    userId: string | null;
+    kind: string;
+    payload: string;
+    expiresAt: number;
+    at?: number;
+  },
+): Promise<void> {
+  const at = input.at ?? now();
+  await db.run(
+    `INSERT INTO email_outbox (id, user_id, kind, payload, next_attempt_at, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    input.id,
+    input.userId,
+    input.kind,
+    input.payload,
+    at,
+    input.expiresAt,
+    at,
+  );
+}
+
+const EMAIL_OUTBOX_CLAIM_COLUMNS =
+  "id, user_id, kind, payload, attempts, next_attempt_at, claimed_until, claim_token, expires_at, created_at";
+
+/**
+ * Atomically pick up to `limit` due, unleased, unexpired rows and lease them to `token`.
+ * One statement, so concurrent workers never take the same row; on PostgreSQL the rows are
+ * picked with FOR UPDATE SKIP LOCKED so workers do not wait on each other either.
+ */
+export async function claimDueEmailOutbox(
+  db: Db,
+  input: { at: number; limit: number; leaseMs: number; token: string },
+): Promise<EmailOutboxRow[]> {
+  const leaseEnd = input.at + input.leaseMs;
+  if (db.dialect === "postgres") {
+    return db.all<EmailOutboxRow>(
+      `WITH due AS MATERIALIZED (
+         SELECT id FROM email_outbox
+         WHERE next_attempt_at <= ?
+           AND (claimed_until IS NULL OR claimed_until <= ?)
+           AND expires_at > ?
+         ORDER BY next_attempt_at, id
+         LIMIT ?
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE email_outbox o
+       SET claimed_until = ?, claim_token = ?, attempts = o.attempts + 1
+       FROM due
+       WHERE o.id = due.id
+       RETURNING ${EMAIL_OUTBOX_CLAIM_COLUMNS.split(", ").map((c) => `o.${c}`).join(", ")}`,
+      input.at,
+      input.at,
+      input.at,
+      input.limit,
+      leaseEnd,
+      input.token,
+    );
+  }
+  const rows = await db.all<EmailOutboxRow>(
+    `UPDATE email_outbox
+     SET claimed_until = ?, claim_token = ?, attempts = attempts + 1
+     WHERE id IN (
+       SELECT id FROM email_outbox
+       WHERE next_attempt_at <= ?
+         AND (claimed_until IS NULL OR claimed_until <= ?)
+         AND expires_at > ?
+       ORDER BY next_attempt_at, id
+       LIMIT ?
+     )
+     RETURNING ${EMAIL_OUTBOX_CLAIM_COLUMNS}`,
+    leaseEnd,
+    input.token,
+    input.at,
+    input.at,
+    input.at,
+    input.limit,
+  );
+  return rows.sort((a, b) => a.next_attempt_at - b.next_attempt_at || (a.id < b.id ? -1 : 1));
+}
+
+/** Delete a row this claim still owns. False means another worker took it over. */
+export async function deleteEmailOutbox(db: Db, id: string, token: string): Promise<boolean> {
+  return (
+    (await db.run(`DELETE FROM email_outbox WHERE id = ? AND claim_token = ?`, id, token))
+      .changes === 1
+  );
+}
+
+/** Try again at `nextAttemptAt`. False means this claim was lost. */
+export async function rescheduleEmailOutbox(
+  db: Db,
+  id: string,
+  token: string,
+  nextAttemptAt: number,
+): Promise<boolean> {
+  return (
+    (
+      await db.run(
+        `UPDATE email_outbox
+         SET next_attempt_at = ?, claimed_until = NULL, claim_token = NULL
+         WHERE id = ? AND claim_token = ?`,
+        nextAttemptAt,
+        id,
+        token,
+      )
+    ).changes === 1
+  );
+}
+
+/** Hand claimed-but-unstarted rows back at once, without counting the attempt. */
+export async function releaseEmailOutbox(db: Db, ids: string[], token: string): Promise<number> {
+  if (ids.length === 0) return 0;
+  const marks = ids.map(() => "?").join(", ");
+  return (
+    await db.run(
+      `UPDATE email_outbox
+       SET claimed_until = NULL, claim_token = NULL,
+           attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END
+       WHERE claim_token = ? AND id IN (${marks})`,
+      token,
+      ...ids,
+    )
+  ).changes;
+}
+
+/** Whole-database view for metrics: rows still deliverable and the age of the oldest. */
+export async function pendingEmailOutboxStats(
+  db: Db,
+  at = now(),
+): Promise<{ pending: number; oldestAgeSeconds: number }> {
+  const row = await db.get<{ pending: number | bigint; oldest: number | bigint | null }>(
+    `SELECT CAST(count(*) AS integer) AS pending, min(created_at) AS oldest
+     FROM email_outbox WHERE expires_at > ?`,
+    at,
+  );
+  const pending = Number(row?.pending ?? 0);
+  const oldest = row?.oldest === null || row?.oldest === undefined ? null : Number(row.oldest);
+  return {
+    pending,
+    oldestAgeSeconds: oldest === null ? 0 : Math.max(0, Math.floor((at - oldest) / 1000)),
+  };
+}
