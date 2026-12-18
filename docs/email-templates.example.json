@@ -1,0 +1,21 @@
+{
+  "verify_email": {
+    "subject": "Confirm your {{brand}} email",
+    "heading": "Confirm your email address",
+    "body": "Enter this code to confirm your email address.\n\nIt expires in {{expires_minutes}} minutes.",
+    "button_label": "Confirm email"
+  },
+  "password_reset": {
+    "subject": "Reset your {{brand}} password",
+    "heading": "Choose a new password",
+    "body": "Enter this code to choose a new password. It expires in {{expires_minutes}} minutes.",
+    "link_url": "https://app.example.com/reset-password"
+  },
+  "email_login": {
+    "subject": "Your {{brand}} sign-in code",
+    "heading": "Sign in",
+    "body": "Enter this code to sign in. It expires in {{expires_minutes}} minutes.",
+    "notice": "Didn't try to sign in? You can safely ignore this email.",
+    "button": false
+  }
+}

@@ -60,9 +60,11 @@ export function createWebhookProvider(options: WebhookProviderOptions): EmailPro
   return {
     name: "webhook",
     async send(message: EmailMessage): Promise<void> {
+      // userId only lets the queue erase a user's pending mail; the receiver does not need it.
+      const { userId: _internalUserId, ...visible } = message;
       const body = JSON.stringify({
         kind: message.kind,
-        message: { ...message, from: message.from ?? options.from },
+        message: { ...visible, from: message.from ?? options.from },
       });
       const timestamp = Math.floor(Date.now() / 1000);
       const start = performance.now();

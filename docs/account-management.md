@@ -227,9 +227,10 @@ curl -X POST http://localhost:3000/v1/inline/password/reset/confirm \
 # → 400 { "error": { "code": "invalid_code", … } } on a bad/expired token
 ```
 
-Delivery note: reset email goes through `EMAIL_PROVIDER` (`console` or
-`webhook`). With `EMAIL_PROVIDER=disabled` the challenge is stored but nothing
-is delivered. `EMAIL_AUTH_ENABLED` is **not** required for password reset —
+Delivery note: reset email is queued and sent through `EMAIL_PROVIDER`
+(`webhook` or `smtp`; `console` prints metadata only). See
+[Email delivery](#email-delivery). With `EMAIL_PROVIDER=disabled` the challenge
+is stored but nothing is delivered. `EMAIL_AUTH_ENABLED` is **not** required for password reset —
 the gate is `PASSWORD_AUTH_ENABLED` alone.
 
 ## 3. Email verification and passwordless email sign-in
@@ -348,6 +349,164 @@ own limit of 5 per 5 minutes, so they still work when the daily cap is used up.
 A user with TOTP and **no passkey** cannot use a recovery code at
 `/v1/inline/recover/*`: one code would otherwise replace both password and TOTP.
 Turning `TOTP_ENABLED` off only stops new set-up; enrolled users are still asked.
+
+## Email delivery
+
+The three emails headless-auth sends (`verify_email`, `password_reset`, `email_login`) carry the
+one-time code in the message itself and, when you configure a link, a button to a page in **your** app.
+headless-auth serves no HTML of its own.
+
+### How a mail is sent
+
+The mail is written to the `email_outbox` table **in the same transaction** as its code, and a timer inside the
+API sends it, normally within milliseconds of the request. Consequences:
+
+- A provider outage never fails a request. `reset/start`, `login/start`, `verify/start` and `register` answer the
+  same whether the provider is up or down, and the mail goes out after it recovers, while the code is still valid
+  (`EMAIL_VERIFICATION_TTL_SECONDS`).
+- A request that rolls back leaves no queued mail, and a queued mail always has its code.
+- Retries wait 5 s, 15 s, 45 s, 2 min, then every 5 min (each varied by +/-20 %), until the code expires. A permanent
+  failure (a rejected recipient or login, an HTTP 4xx other than 429) is dropped at once.
+- The queued row holds the address, subject and code only **sealed** with `EMAIL_QUEUE_ENCRYPTION_KEY`
+  (AES-256-GCM). Erasing a user deletes their queued mail.
+- Delivery is **at-least-once**. If a pod dies after the provider accepted a mail but before it recorded that,
+  the mail is sent again. The message `id` is stable across retries, so receivers should dedupe on it (SMTP
+  relays see the same `Message-ID`).
+- "Accepted" means the provider took the mail. Bounces, complaints and spam placement stay with your provider.
+
+### Cloudflare (or any SMTP service)
+
+```bash
+EMAIL_PROVIDER=smtp
+EMAIL_FROM="Acme <auth@example.com>"
+EMAIL_SMTP_HOST=smtp.mx.cloudflare.net
+EMAIL_SMTP_PORT=465          # implicit TLS
+EMAIL_SMTP_USER=api_token
+EMAIL_SMTP_PASSWORD=<your Cloudflare API token>
+```
+
+The sending domain must be onboarded with Cloudflare Email Service first, and the token needs its sending
+permission; some plans limit sending to verified recipients. Any other SMTP service (SES, Postmark, Mailgun,
+your own relay) works the same way with its own host, port and login. Port 465 uses TLS from the first byte;
+other ports must offer STARTTLS in production, and plain SMTP is refused there (it is allowed elsewhere so a
+local catcher works). Timeouts are 10 seconds. The connection and login are checked once at start-up and a
+failure only logs a warning (`email_smtp_check_failed` with an error code), because `/readyz` never depends on
+mail.
+
+Run the operator test send after configuring, to prove the whole path (the start-up check cannot):
+
+```bash
+headlessauthctl email test --to you@example.com
+curl -X POST http://localhost:3000/v1/email/test \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H 'content-type: application/json' \
+  -d '{"to":"you@example.com"}'
+# → 200 { "ok": true }   or   { "ok": false, "reason": "smtp_535" }
+```
+
+It sends one mail marked `[Test]` straight through the provider (not the queue), is limited to three per ten
+minutes, and is audited as `email.test_sent` without the address. The reason is a code only, never the provider's
+reply text.
+
+For local development run a mail catcher such as Mailpit (`docker run -p 1025:1025 -p 8025:8025
+axllent/mailpit`) and set `EMAIL_SMTP_HOST=127.0.0.1 EMAIL_SMTP_PORT=1025`. The `console` provider cannot show
+real mail: it prints the id, kind, recipient domain, subject and expiry, never the code, link or address.
+
+### Webhook receivers
+
+With `EMAIL_PROVIDER=webhook` the API posts `{ "kind", "message": { id, kind, to, subject, text, html, code,
+link?, expiresAt, from? } }` to `EMAIL_WEBHOOK_URL` (https in production, redirects are refused, 8 s timeout).
+Network errors, timeouts, 5xx and 429 are retried (a larger `Retry-After`, up to 5 minutes, wins); other 4xx are not.
+Every request is signed with `EMAIL_WEBHOOK_SECRET`:
+
+```text
+x-headless-auth-signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">
+```
+
+A receiver must compute the HMAC over the **raw** body, compare in constant time, reject a `t` more than five
+minutes old, and dedupe on `message.id`. A verification function is in
+[packages/email/README.md](../packages/email/README.md). To rotate the secret, have the receiver accept the old and
+new value, switch `EMAIL_WEBHOOK_SECRET`, then drop the old one. Fully custom HTML is possible here: the receiver
+gets the raw fields and can render its own mail.
+
+### Branding and wording
+
+| Setting | Meaning |
+| --- | --- |
+| `EMAIL_BRAND_NAME` | brand in subject and header; defaults to `RP_NAME`; one line |
+| `EMAIL_BRAND_COLOR` | accent colour, `#rrggbb` (default `#2563eb`) |
+| `EMAIL_BRAND_LOGO_URL`, `EMAIL_BRAND_LOGO_WIDTH` | public image (https in production), 16 to 400 px wide (default 120); alt text is the brand name |
+| `EMAIL_BRAND_FONT` | font stack, letters, digits, spaces, commas, hyphens and quotes only |
+| `EMAIL_FOOTER_TEXT` | up to 300 characters, e.g. a company address |
+| `EMAIL_BUTTON_COLOR`, `EMAIL_BUTTON_TEXT_COLOR`, `EMAIL_BUTTON_RADIUS` | button style; text colour defaults to black or white by brightness; radius 0 to 32 (default 6) |
+| `EMAIL_LINK_URL` | https in production, no `#`; the only source of the link host |
+| `EMAIL_TEMPLATES_FILE` | JSON file with wording per email, read once at start-up |
+
+Mail clients ignore downloaded web fonts (Gmail and Outlook among them), so the font stack only takes effect where
+its first font is installed; the logo is the dependable way to carry a brand. Everything is escaped, and the code is
+always in the mail: wording cannot remove it. Invalid settings stop start-up with a message naming the setting.
+
+`EMAIL_TEMPLATES_FILE` (example: [email-templates.example.json](email-templates.example.json)) may set, per kind,
+any of `subject`, `heading`, `body`, `notice`, `button_label`, `link_url` and `button`. Anything left out keeps the
+built-in English text. Rules:
+
+- Plain text only; blank lines in `body` start a new paragraph. At most 500 characters per field; subject, heading,
+  notice and button label are one line.
+- Placeholders are `{{brand}}` and `{{expires_minutes}}` only. An unknown placeholder, an unknown kind or field, or
+  `{{code}}` in wording stops start-up.
+- `"button": false` shows only the code. `registration` and later verification share `verify_email`.
+- Mails are rendered when queued, so a queued mail keeps the wording it was created with. Change the file, then
+  restart. Every replica should see the same file (a mounted ConfigMap in Kubernetes), though a difference only
+  changes wording.
+- Each deployment sends one language.
+
+### The link to your app
+
+The button goes to `EMAIL_LINK_URL#type=<kind>&code=<code>` (for example
+`https://app.example.com/auth#type=password_reset&code=prt_...`). A per-email `link_url` replaces it for that email;
+it may contain `{{code}}` and `{{type}}`, which are URL-encoded when inserted, and a `#` is allowed only together with
+`{{code}}`. The host comes **only** from settings, never from the request (`Origin`, `Host`, `redirect_uri`), and
+the link carries no address.
+
+The code is a bearer secret, so the page behind the link must:
+
+- use no third-party scripts and send a strict `Content-Security-Policy`;
+- read the fragment, then remove it from the address bar (`history.replaceState`) and never send it to analytics;
+- not submit the code itself anywhere except to the matching `/confirm` call;
+- ask the user for their email address on reset and verify pages (the confirm calls need it);
+- for email sign-in, tell the user to finish in the original page, because the sign-in is bound to the browser
+  that started it.
+
+Putting `{{code}}` in a query string instead of after `#` works if your page needs it, but the code then reaches
+server logs and referrers.
+
+### DNS, monitoring and replicas
+
+- Publish SPF and DKIM for the sending domain and a DMARC policy; the provider's onboarding shows the records.
+  Without them, mail from a new domain tends to land in spam.
+- Metrics: `headless_auth_email_submissions_total{kind,provider,result}` (`accepted`, `retry`, `failed`,
+  `undecryptable`; per pod, so sum them) and the gauges `headless_auth_email_outbox_pending` and
+  `headless_auth_email_outbox_oldest_age_seconds` (they describe the whole database, so every pod reports the same
+  value; take the **max**, not the sum). Log lines (`email_submission`) carry result, id, kind, provider, attempt and
+  error code only. An example alert:
+
+  ```yaml
+  - alert: HeadlessAuthEmailFailing
+    expr: |
+      sum(rate(headless_auth_email_submissions_total{result=~"retry|failed"}[10m]))
+        / clamp_min(sum(rate(headless_auth_email_submissions_total[10m])), 0.001) > 0.2
+    for: 15m
+  - alert: HeadlessAuthEmailBacklog
+    expr: max(headless_auth_email_outbox_oldest_age_seconds) > 300
+    for: 5m
+  ```
+
+- Several replicas (PostgreSQL): every pod runs the same timer and claims rows with `FOR UPDATE SKIP LOCKED`, so a
+  row is sent by one pod at a time; a stalled pod's lease ends after 60 seconds and its late write cannot undo the
+  new owner's. **Every replica must use the same `EMAIL_QUEUE_ENCRYPTION_KEY`.** A pod with a different key never
+  deletes a row it cannot read; it counts it as `undecryptable` and leaves it for a pod with the right key. Pods need
+  working clocks (NTP); a few seconds of skew is harmless. SQLite stays a single-instance setup.
+- Rolling back to a version without the queue leaves queued rows unsent until they expire, and only a version
+  with the queue deletes them. After a rollback run `DELETE FROM email_outbox` by hand.
 
 ## 4. Account recovery with recovery codes
 

@@ -85,6 +85,17 @@ spec:
                 secretKeyRef:
                   name: headless-auth-api
                   key: JWKS_ENCRYPTION_KEY
+            # Same value on every replica: it seals the queued email rows.
+            - name: EMAIL_QUEUE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: headless-auth-api
+                  key: EMAIL_QUEUE_ENCRYPTION_KEY
+            # Uncomment with EMAIL_PROVIDER=smtp / webhook (and add the keys to the Secret):
+            # - name: EMAIL_SMTP_PASSWORD
+            #   valueFrom: { secretKeyRef: { name: headless-auth-api, key: EMAIL_SMTP_PASSWORD } }
+            # - name: EMAIL_WEBHOOK_SECRET
+            #   valueFrom: { secretKeyRef: { name: headless-auth-api, key: EMAIL_WEBHOOK_SECRET } }
           startupProbe:
             httpGet:
               path: /healthz

@@ -26,6 +26,9 @@ Universal rules:
 | `OPERATOR_TOKEN` | The operator surface — `/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, `/metrics` | Restart; [below](#operator_token-and-client_secret-rotation) |
 | `APP_SUB_PEPPER` | Pairwise `sub` derivation and `recovery_codes` HMAC digests | [Data migration runbook](#app_sub_pepper-migration-runbook) |
 | `JWKS_ENCRYPTION_KEY` | AES-256-GCM envelope encryption of the stored ES256 private JWK | [Delete-and-regenerate](#jwks_encryption_key-rotation) with a new `kid` |
+| `EMAIL_QUEUE_ENCRYPTION_KEY` | AES-256-GCM sealing of queued email (address, subject, code) | [No migration](#email_queue_encryption_key-and-email_webhook_secret-rotation); queued mail is short-lived |
+| `EMAIL_WEBHOOK_SECRET` | HMAC signature on email webhook requests | Overlap on the receiver, [below](#email_queue_encryption_key-and-email_webhook_secret-rotation) |
+| `EMAIL_SMTP_PASSWORD` | SMTP login (for Cloudflare, the API token) | Create the new credential, update the setting, restart, revoke the old one |
 
 ## JWKS_ENCRYPTION_KEY rotation
 
@@ -299,6 +302,20 @@ again under the old pepper on rollback.
 - RP sessions resolve post-cutover; no orphaned `sess:by-sub` entries.
 - `sub-mapping.json` and the old pepper are securely destroyed after the
   rollback window.
+
+## EMAIL_QUEUE_ENCRYPTION_KEY and EMAIL_WEBHOOK_SECRET rotation
+
+**`EMAIL_QUEUE_ENCRYPTION_KEY`.** Queued mail lives only until its code expires (15 minutes by default), so no
+migration is needed. Every replica must use the same value. Set the new key on all replicas in one rollout.
+During the rollout a pod with the old key cannot open rows sealed by a pod with the new one (and the reverse): it
+never deletes them, counts them as `undecryptable`, and leaves them for a pod with the right key or for expiry.
+The affected users ask for a new code. Mail sealed with the old key and not yet sent when the last old pod stops is
+unreadable and is removed by the janitor an hour after it expires.
+
+**`EMAIL_WEBHOOK_SECRET`.** Make the receiver accept signatures from both the old and the new secret, deploy the new
+`EMAIL_WEBHOOK_SECRET` to every replica, wait until no old pod is running and the queue is empty
+(`headless_auth_email_outbox_pending` is 0), then drop the old secret from the receiver. Reject signatures with a
+timestamp more than five minutes old throughout.
 
 ## Related documents
 

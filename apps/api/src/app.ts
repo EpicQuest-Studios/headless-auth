@@ -186,8 +186,11 @@ user row contains an email address. Non-empty \`roles\` contains sorted effectiv
 RBAC roles and \`groups\` contains direct group memberships. \`ctx_hash\` echoes
 the base64url SHA-256 of the ceremony's action_context and \`act.sub\` echoes the
 delegated actor when the RP supplies action_context/actor at options time. Email
-OTP login is available when EMAIL_AUTH_ENABLED=true; recovery notices use the
-same configured \`EMAIL_PROVIDER\` delivery interface.
+OTP login is available when EMAIL_AUTH_ENABLED=true. Verification, reset and
+sign-in emails are queued in the database and sent through the configured
+\`EMAIL_PROVIDER\` (smtp, webhook or console), so a provider outage never fails
+a request; delivery is at-least-once. POST /v1/email/test (operator token) sends
+one sample email and reports success or a reason code.
 `;
 
 function registerErrorHandlers(app: Hono<{ Variables: { requestId: string } }>) {

@@ -95,6 +95,19 @@ describe("webhook provider", () => {
     expect(Math.abs(Number(match![1]) - Date.now() / 1000)).toBeLessThan(10);
   });
 
+  it("never sends the internal user id to the receiver", async () => {
+    const { calls, fetchImpl } = stubFetch(new Response(null, { status: 200 }));
+    const provider = createWebhookProvider({
+      url: "https://mailer.example.com/hook",
+      secret: SECRET,
+      fetch: fetchImpl,
+    });
+    await provider.send(message({ userId: "0198f3a2-aaaa-7000-8000-internaluser1" }));
+    const body = String(calls[0]!.init.body);
+    expect(body).not.toContain("internaluser1");
+    expect(JSON.parse(body).message).not.toHaveProperty("userId");
+  });
+
   it("keeps a per-message `from` over the provider default", async () => {
     const { calls, fetchImpl } = stubFetch(new Response(null, { status: 200 }));
     const provider = createWebhookProvider({

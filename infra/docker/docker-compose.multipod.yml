@@ -45,7 +45,14 @@ services:
       OPERATOR_TOKEN: dev-operator-token-change-me!!
       APP_SUB_PEPPER: dev-only-change-me-32-bytes-minimum!!
       JWKS_ENCRYPTION_KEY: dev-jwks-key-change-me-32-bytes-min!!
+      # Seals queued email at rest. Every replica MUST share this value.
+      EMAIL_QUEUE_ENCRYPTION_KEY: dev-email-queue-key-change-me-32-min!!
       EMAIL_PROVIDER: disabled
+      # To exercise delivery across replicas, point at a catcher such as Mailpit:
+      # EMAIL_PROVIDER: smtp
+      # EMAIL_FROM: auth@example.com
+      # EMAIL_SMTP_HOST: mailpit
+      # EMAIL_SMTP_PORT: 1025
       LOG_LEVEL: info
     expose:
       - "3000"

@@ -28,7 +28,7 @@ Tests run on `:memory:` SQLite by default and must not require external services
 - Zero-PII by default: `PASSWORD_AUTH_ENABLED` and `EMAIL_AUTH_ENABLED` are opt-in; never require email/PII for passkey-only accounts and never link identities by unverified email.
 - Push payloads/Tier-A authenticator work are out of scope for this repository.
 - Proof-of-work is optional and off by default: `POW_ENABLED`/`POW_PROTECT` gate unauthenticated initiation endpoints per flow group (login/register/recovery/password/email). Challenges are single-use, atomically consumed; the gate runs after cheap validation and rate limits but before password hashing, email dispatch, or row writes.
-- Never log `CLIENT_SECRET`, `OPERATOR_TOKEN`, passwords, password hashes, invite tokens, recovery codes, authorization codes, email OTPs/verification tokens, TOTP secrets/codes/challenge tokens, or private JWKS material.
+- Never log `CLIENT_SECRET`, `OPERATOR_TOKEN`, passwords, password hashes, invite tokens, recovery codes, authorization codes, email OTPs/verification tokens, TOTP secrets/codes/challenge tokens, or private JWKS material. The same goes for email addresses, message bodies and links, `EMAIL_WEBHOOK_SECRET`, `EMAIL_SMTP_PASSWORD` and `EMAIL_QUEUE_ENCRYPTION_KEY`: email logs, metrics labels and provider hooks carry error codes only.
 
 ## Implementation notes
 
@@ -36,6 +36,7 @@ Tests run on `:memory:` SQLite by default and must not require external services
 - Timestamps in SQLite are epoch milliseconds.
 - `rpId` for inline ceremonies is `new URL(redirect_uri).hostname`.
 - `ensureSigningKey(db, env.JWKS_ENCRYPTION_KEY)` must run on API boot and in test harness setup. `APP_SUB_PEPPER` derives pairwise subjects only; changing `JWKS_ENCRYPTION_KEY` makes the stored JWKS key undecryptable and requires deleting the `jwks_keys` row to regenerate.
+- Email is queued, not sent inline: routes insert the challenge and an `email_outbox` row (payload sealed with `EMAIL_QUEUE_ENCRYPTION_KEY`) in one transaction, then `kick()` after commit. A second timer (every 3 s, jittered) in `apps/api/src/lib/email-outbox.ts` claims due rows with a lease (`FOR UPDATE SKIP LOCKED` on PostgreSQL) and sends them through `@headless-auth/email`; every finish/reschedule is conditional on `claim_token`. All replicas must share the same queue key. `POST /v1/email/test` is the one direct, un-queued send.
 - The janitor is `await pruneExpired(db)` on a 60-second `unref()`ed timer; PostgreSQL runs are advisory-lock single-winner and also purge `ratelimit_counters`.
 - Sync triad for API changes: `openapi/openapi.yaml`, `apps/api/src/routes/*`, and tests must be updated together.
 - `apps/cli` is a Go 1.26 module (`github.com/EpicQuest-Studios/headless-auth/apps/cli`); its pnpm/turbo scripts are `go build -o dist/headlessauthctl ./cmd/headlessauthctl`, `go vet ./...`, and `go test -race ./...`. It uses Bubble Tea v2/Lip Gloss v2 and must keep client secrets, operator tokens, user passwords, and unexpected invite tokens out of output.

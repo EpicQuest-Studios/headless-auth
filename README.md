@@ -318,6 +318,7 @@ headlessauthctl users credentials alice
 headlessauthctl users revoke-credential alice CREDENTIAL_ID
 headlessauthctl users set-password alice --username alice --password "$NEW_PASSWORD"
 headlessauthctl users verify-email --sub SUB --email alice@example.com  # RP-credentialed /v1/inline/email/verify/start
+headlessauthctl email test --to ops@example.com   # one sample email through the configured provider (exit 1 with a reason code on failure)
 headlessauthctl users reset-totp alice
 headlessauthctl users erase alice
 
@@ -426,9 +427,17 @@ See [.env.example](.env.example). Important values:
 | `OPERATOR_TOKEN` | `dev-operator-token-change-me!!` | operator bearer token for the admin/management surface; change before production (24+ chars) |
 | `APP_SUB_PEPPER` | `dev-only-change-me-32-bytes-minimum!!` | pairwise-subject pepper; change before production |
 | `JWKS_ENCRYPTION_KEY` | `dev-jwks-key-change-me-32-bytes-min!!` | JWKS private-key encryption secret; change before production |
-| `EMAIL_PROVIDER` | `disabled` | `disabled`, `console`, or `webhook`; production requires `webhook` when `EMAIL_AUTH_ENABLED=true` (console redacts OTPs/tokens) |
-| `EMAIL_FROM` | unset | optional sender identity included in provider payloads |
+| `EMAIL_PROVIDER` | `disabled` | `disabled`, `console`, `webhook`, or `smtp`; production requires `webhook` or `smtp` when `EMAIL_AUTH_ENABLED=true` (console prints no codes) |
+| `EMAIL_FROM` | unset | sender identity (one line); required for `smtp` |
 | `EMAIL_WEBHOOK_URL` | unset | required when `EMAIL_PROVIDER=webhook`; must use https in production (http allowed elsewhere, e.g. localhost) |
+| `EMAIL_WEBHOOK_SECRET` | unset | required with the webhook provider; signs each request (`x-headless-auth-signature`); 16+ chars, 24+ in production |
+| `EMAIL_SMTP_HOST` / `EMAIL_SMTP_PORT` | unset / `465` | required host for `smtp`; 465 uses implicit TLS, other ports need STARTTLS in production |
+| `EMAIL_SMTP_USER` / `EMAIL_SMTP_PASSWORD` | unset | SMTP login, both or neither (Cloudflare: `api_token` and your API token) |
+| `EMAIL_QUEUE_ENCRYPTION_KEY` | dev default | seals queued mail at rest; change before production (24+ chars) and use the **same value on every replica** |
+| `EMAIL_BRAND_NAME`, `EMAIL_BRAND_COLOR`, `EMAIL_BRAND_LOGO_URL`, `EMAIL_BRAND_LOGO_WIDTH`, `EMAIL_BRAND_FONT`, `EMAIL_FOOTER_TEXT` | `RP_NAME`, `#2563eb`, unset, `120`, system stack, unset | email branding |
+| `EMAIL_BUTTON_COLOR`, `EMAIL_BUTTON_TEXT_COLOR`, `EMAIL_BUTTON_RADIUS` | brand colour, black/white by brightness, `6` | button style |
+| `EMAIL_LINK_URL` | unset | page in your app the email button opens, as `<url>#type=<kind>&code=<code>`; https in production |
+| `EMAIL_TEMPLATES_FILE` | unset | JSON file with per-email wording, button label and link ([example](docs/email-templates.example.json)); read once at start-up |
 | `EVENT_WEBHOOK_URL` | unset | optional signed security-event push target; lifecycle events (`user.erased`, `credential.revoked`, `account.recovered`, `password.reset`, role/group revocations) are POSTed as JSON; requires `EVENT_WEBHOOK_SECRET` and, in production, an https URL |
 | `EVENT_WEBHOOK_SECRET` | unset | HMAC-SHA256 secret for the `X-Headless-Auth-Signature` header (`t=<unix>,v1=<hex>` over `"<t>.<raw body>"`); 16+ chars, 24+ in production |
 | `HEADLESS_AUTH_OTEL` | `disabled` | `enabled` exports metrics over OTLP/HTTP via standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES` |
@@ -507,7 +516,7 @@ The janitor (`pruneExpired`) runs at boot and every 60 seconds — a single-winn
 
 ## Email delivery and verification
 
-`apps/api/src/lib/email.ts` defines `EmailProvider` with `sendOtp` and `sendRecoveryNotice`, plus disabled, console, and generic webhook implementations. The schema contains `email_verifications`, and users carry optional `email` / `email_verified_at` fields. With `EMAIL_AUTH_ENABLED=true`, verification, reset, and passwordless-login challenges are one-time, hashed at rest, purpose-scoped (`verify_email`, `password_reset`, `email_login`), and delivered through the configured provider. The console provider emits redacted delivery events for local adapter testing and never discloses OTPs or tokens; the webhook provider posts the complete delivery payload to your trusted endpoint. Unverified email is never used for identity linking, password login, or email OTP login; verified-email ownership conflicts return 409.
+With `EMAIL_AUTH_ENABLED=true`, verification, reset, and passwordless-login challenges are one-time, hashed at rest, purpose-scoped (`verify_email`, `password_reset`, `email_login`), and emailed with the code in the message. Mail is written to a database queue (`email_outbox`) in the same transaction as the code and sent by a timer inside the API (no separate worker service), so a provider outage never fails a request and a restart loses nothing; delivery is at-least-once and safe with several replicas on PostgreSQL. Providers: `smtp` (any SMTP service, including Cloudflare Email Service), a signed `webhook` to your own sender, and `console` (metadata only, for wiring checks). The emails are branded and editable (name, colour, logo, font, footer, button, per-email wording) and can link to a page in your own app. `headlessauthctl email test --to <address>` sends one sample through the configured provider. See [Email delivery](docs/account-management.md#email-delivery) and [packages/email](packages/email/README.md). Unverified email is never used for identity linking, password login, or email OTP login; verified-email ownership conflicts return 409.
 
 ## Security notes
 

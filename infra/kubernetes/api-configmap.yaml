@@ -35,4 +35,19 @@ data:
   # POW_PROTECT: login,register,recovery,password,email
   CLIENT_ID: default
   EMAIL_PROVIDER: disabled
+  # Email delivery (see docs/account-management.md#email-delivery). Cloudflare over SMTP:
+  # EMAIL_PROVIDER: smtp
+  # EMAIL_FROM: "Acme <auth@example.com>"
+  # EMAIL_SMTP_HOST: smtp.mx.cloudflare.net
+  # EMAIL_SMTP_PORT: "465"
+  # EMAIL_SMTP_USER: api_token
+  # Branding and link (all optional):
+  # EMAIL_BRAND_NAME: Acme
+  # EMAIL_BRAND_COLOR: "#2563eb"
+  # EMAIL_BRAND_LOGO_URL: https://cdn.example.com/logo.png
+  # EMAIL_LINK_URL: https://app.example.com/auth
+  # Per-email wording: put docs/email-templates.example.json (edited) in its own
+  # ConfigMap, mount it into the API pods and point this at the mounted file.
+  # Every replica should see the same file; restart the pods to apply a change.
+  # EMAIL_TEMPLATES_FILE: /etc/headless-auth/email-templates.json
   LOG_LEVEL: info
