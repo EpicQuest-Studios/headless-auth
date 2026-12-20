@@ -1,0 +1,85 @@
+# Example non-secret configuration file for headless-auth.
+#
+# In your deployment repo (for example _deployment/vars/prd.yaml), mount this
+# file into the API container and set:
+#   CONFIG_FILE=/etc/headless-auth/config.yaml
+#
+# Secrets must NOT be placed in this file — startup explicitly rejects secret
+# keys here. Deliver secrets as environment variables from your CI/CD pipeline
+# or secret manager (for example Kubernetes Secret / secretKeyRef):
+#   DATABASE_URL, CLIENT_SECRET, OPERATOR_TOKEN, APP_SUB_PEPPER,
+#   JWKS_ENCRYPTION_KEY, TOTP_ENCRYPTION_KEY, EMAIL_QUEUE_ENCRYPTION_KEY,
+#   EMAIL_SMTP_PASSWORD, EMAIL_WEBHOOK_SECRET, EVENT_WEBHOOK_SECRET.
+#
+# Environment variables always take precedence over values in this file.
+
+env: production
+
+server:
+  port: 3000
+  # bindHost: 0.0.0.0
+  # Single header your ingress/reverse proxy overwrites with the client IP.
+  # Leave unset for direct connections.
+  clientIpHeader: x-real-ip
+
+database:
+  # Keep DATABASE_URL in secrets/env because PostgreSQL URLs embed credentials.
+  schema: public
+  poolMax: 10
+
+auth:
+  rpId: auth.example.com
+  rpIdMode: configured
+  rpName: Acme
+  apiOrigin: https://auth.example.com
+  allowedOrigins:
+    - https://app.example.com
+    # - https://admin.example.com
+  registrationMode: open # open | invite | closed
+  passwordAuthEnabled: false
+  emailAuthEnabled: false
+  passwordMinLength: 12
+  emailVerificationTtlSeconds: 900
+  totpEnabled: false
+  clientId: default
+
+pow:
+  enabled: false
+  difficulty: 18
+  challengeTtlSeconds: 300
+  protect:
+    - login
+    - register
+    - recovery
+    - password
+    - email
+
+email:
+  provider: disabled # disabled | console | webhook | smtp
+  # from: "Acme <auth@example.com>"
+  # linkUrl: https://app.example.com/auth
+  # templatesFile: /etc/headless-auth/email-templates.json
+  brand:
+    # name: Acme
+    color: "#2563eb"
+    # logoUrl: https://cdn.example.com/logo.png
+    logoWidth: 120
+    # font: "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif"
+    # footerText: "Sent by Acme"
+  button:
+    # color: "#2563eb"
+    # textColor: "#ffffff"
+    radius: 6
+  # smtp:
+  #   host: smtp.mx.cloudflare.net
+  #   port: 465
+  #   user: api_token
+  # webhook:
+  #   url: https://hooks.example.com/email
+
+# webhooks:
+#   url: https://hooks.example.com/events
+
+telemetry:
+  logLevel: info # debug | info | warn | error
+  otel: disabled # disabled | enabled

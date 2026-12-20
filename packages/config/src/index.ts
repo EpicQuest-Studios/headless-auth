@@ -22,3 +22,7 @@ export {
   normalizeOrigin,
 } from "./domain-verify.js";
 export type { NormalizedOrigin } from "./domain-verify.js";
+export {
+  loadConfigFile,
+  SECRET_CONFIG_KEYS,
+} from "./config-file.js";

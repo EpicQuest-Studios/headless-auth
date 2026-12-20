@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadConfigFile } from "./config-file.js";
 import { normalizeOrigin, type NormalizedOrigin } from "./domain-verify.js";
 
 const oneLine = (value: string): boolean => !/[\r\n]/.test(value);
@@ -501,7 +502,15 @@ export function isOriginAllowed(
 }
 
 export function loadEnv(overrides: Partial<Record<keyof Env, unknown>> = {}): Env {
-  const parsed = envSchema.safeParse({ ...process.env, ...overrides });
+  const configFile = process.env.CONFIG_FILE?.trim();
+  const fileConfig = configFile ? loadConfigFile(configFile) : {};
+  const definedProcessEnv: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) {
+      definedProcessEnv[key] = value;
+    }
+  }
+  const parsed = envSchema.safeParse({ ...fileConfig, ...definedProcessEnv, ...overrides });
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((i) => `  ${i.path.join(".")}: ${i.message}`)

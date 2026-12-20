@@ -28,6 +28,12 @@ data:
   API_ORIGIN: http://localhost:3000
   ALLOWED_ORIGINS: http://localhost:3000,http://localhost:4000,http://localhost:5173
   REGISTRATION_MODE: open
+  # Optional auth factors (zero-PII passkey-only by default):
+  # PASSWORD_AUTH_ENABLED: "false"
+  # EMAIL_AUTH_ENABLED: "false"
+  # PASSWORD_MIN_LENGTH: "12"
+  # EMAIL_VERIFICATION_TTL_SECONDS: "900"
+  # TOTP_ENABLED: "false"
   # Optional proof-of-work abuse protection; the bundled web component solves
   # challenges transparently. Enable per flow group with POW_PROTECT.
   # POW_ENABLED: "true"
@@ -45,9 +51,18 @@ data:
   # EMAIL_BRAND_NAME: Acme
   # EMAIL_BRAND_COLOR: "#2563eb"
   # EMAIL_BRAND_LOGO_URL: https://cdn.example.com/logo.png
+  # EMAIL_BRAND_LOGO_WIDTH: "120"
+  # EMAIL_BRAND_FONT: "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif"
+  # EMAIL_FOOTER_TEXT: "Sent by Acme"
+  # EMAIL_BUTTON_COLOR: "#2563eb"
+  # EMAIL_BUTTON_TEXT_COLOR: "#ffffff"
+  # EMAIL_BUTTON_RADIUS: "6"
   # EMAIL_LINK_URL: https://app.example.com/auth
   # Per-email wording: put docs/email-templates.example.json (edited) in its own
   # ConfigMap, mount it into the API pods and point this at the mounted file.
   # Every replica should see the same file; restart the pods to apply a change.
   # EMAIL_TEMPLATES_FILE: /etc/headless-auth/email-templates.json
+  # Optional outbound lifecycle event webhook (pair with EVENT_WEBHOOK_SECRET in Secret):
+  # EVENT_WEBHOOK_URL: https://hooks.example.com/events
   LOG_LEVEL: info
+  # HEADLESS_AUTH_OTEL: disabled
