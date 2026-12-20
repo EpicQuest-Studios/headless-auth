@@ -5,7 +5,13 @@ import {
   PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
 import { createEmailProvider } from "../src/lib/email.js";
-import { initOtelMetrics, isOtelMetricsEnabled, shutdownOtelMetrics } from "../src/lib/otel.js";
+import {
+  initOtelMetrics,
+  isOtelMetricsEnabled,
+  parseOtelResourceAttributes,
+  resolveOtlpMetricsUrl,
+  shutdownOtelMetrics,
+} from "../src/lib/otel.js";
 import { createTestHarness } from "./helpers.js";
 
 describe("OpenTelemetry metrics", () => {
@@ -55,6 +61,56 @@ describe("OpenTelemetry metrics", () => {
         HEADLESS_AUTH_OTEL: "enabled",
       }),
     ).toBe(false);
+  });
+
+  it("normalizes OTLP metrics endpoint URLs and parses resource attributes", () => {
+    expect(resolveOtlpMetricsUrl(undefined)).toBeUndefined();
+    expect(resolveOtlpMetricsUrl("  ")).toBeUndefined();
+    expect(resolveOtlpMetricsUrl("http://collector:4318")).toBe(
+      "http://collector:4318/v1/metrics",
+    );
+    expect(resolveOtlpMetricsUrl("http://collector:4318/")).toBe(
+      "http://collector:4318/v1/metrics",
+    );
+    expect(resolveOtlpMetricsUrl("http://collector:4318/v1/metrics")).toBe(
+      "http://collector:4318/v1/metrics",
+    );
+
+    expect(
+      parseOtelResourceAttributes("deployment.environment=production, service.namespace = auth ,invalid,"),
+    ).toEqual({
+      "deployment.environment": "production",
+      "service.namespace": "auth",
+    });
+  });
+
+  it("applies OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES from options.env", async () => {
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const reader = new PeriodicExportingMetricReader({
+      exporter,
+      exportIntervalMillis: 60_000,
+    });
+
+    try {
+      const otel = await initOtelMetrics({
+        metricReader: reader,
+        env: {
+          NODE_ENV: "production",
+          OTEL_SERVICE_NAME: "acme-auth",
+          OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=production,service.namespace=auth",
+        },
+      });
+      await otel.forceFlush();
+
+      const metrics = exporter.getMetrics();
+      expect(metrics.length).toBeGreaterThan(0);
+      const attrs = metrics[0]?.resource.attributes;
+      expect(attrs?.["service.name"]).toBe("acme-auth");
+      expect(attrs?.["deployment.environment"]).toBe("production");
+      expect(attrs?.["service.namespace"]).toBe("auth");
+    } finally {
+      await shutdownOtelMetrics();
+    }
   });
 
   it("records http server, http client, runtime, and db metrics", async () => {

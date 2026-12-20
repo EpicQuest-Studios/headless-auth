@@ -15,7 +15,22 @@ await assertTotpKeyConfigured(db, env);
 await pruneExpired(db);
 
 let draining = false;
-const otel = await initOtelMetrics({ db, isDraining: () => draining });
+const otel = await initOtelMetrics({
+  db,
+  isDraining: () => draining,
+  env: {
+    ...process.env,
+    NODE_ENV: env.NODE_ENV,
+    HEADLESS_AUTH_OTEL: env.HEADLESS_AUTH_OTEL,
+    ...(env.OTEL_EXPORTER_OTLP_ENDPOINT
+      ? { OTEL_EXPORTER_OTLP_ENDPOINT: env.OTEL_EXPORTER_OTLP_ENDPOINT }
+      : {}),
+    ...(env.OTEL_SERVICE_NAME ? { OTEL_SERVICE_NAME: env.OTEL_SERVICE_NAME } : {}),
+    ...(env.OTEL_RESOURCE_ATTRIBUTES
+      ? { OTEL_RESOURCE_ATTRIBUTES: env.OTEL_RESOURCE_ATTRIBUTES }
+      : {}),
+  },
+});
 const { provider: emailProvider, verify: verifyEmail } = buildEmailProvider(env);
 const emailOutbox = createEmailOutbox({
   db,

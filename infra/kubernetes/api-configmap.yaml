@@ -66,3 +66,6 @@ data:
   # EVENT_WEBHOOK_URL: https://hooks.example.com/events
   LOG_LEVEL: info
   # HEADLESS_AUTH_OTEL: disabled
+  # OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.monitoring.svc.cluster.local:4318
+  # OTEL_SERVICE_NAME: headless-auth-api
+  # OTEL_RESOURCE_ATTRIBUTES: deployment.environment=production,service.namespace=auth

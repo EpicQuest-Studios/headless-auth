@@ -83,3 +83,8 @@ email:
 telemetry:
   logLevel: info # debug | info | warn | error
   otel: disabled # disabled | enabled
+  # otlpEndpoint: http://otel-collector.monitoring.svc.cluster.local:4318
+  # serviceName: headless-auth-api
+  # resourceAttributes:
+  #   deployment.environment: production
+  #   service.namespace: auth

@@ -218,6 +218,19 @@ export const envSchema = z
         z.enum(["disabled", "enabled"]),
       )
       .default("disabled"),
+    OTEL_EXPORTER_OTLP_ENDPOINT: httpUrl.optional(),
+    OTEL_SERVICE_NAME: z
+      .string()
+      .min(1)
+      .max(255)
+      .refine(oneLine, "must not contain line breaks")
+      .optional(),
+    OTEL_RESOURCE_ATTRIBUTES: z
+      .string()
+      .min(1)
+      .max(2048)
+      .refine(oneLine, "must not contain line breaks")
+      .optional(),
   })
   .superRefine((val, ctx) => {
     if (val.TRUST_PROXY !== undefined) {

@@ -60,6 +60,32 @@ function parseExportIntervalMs(env: NodeJS.ProcessEnv): number {
   return Number.isFinite(parsed) && parsed >= 1_000 ? parsed : DEFAULT_EXPORT_INTERVAL_MS;
 }
 
+/** Resolve the full OTLP/HTTP metrics endpoint URL from a base or full endpoint URL. */
+export function resolveOtlpMetricsUrl(endpoint?: string): string | undefined {
+  const trimmed = endpoint?.trim();
+  if (!trimmed) return undefined;
+  const normalized = trimmed.replace(/\/+$/, "");
+  return normalized.endsWith("/v1/metrics") ? normalized : `${normalized}/v1/metrics`;
+}
+
+/** Parse comma-separated `key=value` OpenTelemetry resource attributes. */
+export function parseOtelResourceAttributes(raw?: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  if (!raw) return attrs;
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const value = trimmed.slice(eq + 1).trim();
+    if (key) {
+      attrs[key] = value;
+    }
+  }
+  return attrs;
+}
+
 function registerRuntimeAndDbGauges(
   meter: Meter,
   eventLoopDelay: IntervalHistogram,
@@ -159,16 +185,29 @@ export async function initOtelMetrics(
     await shutdownOtelMetrics();
   }
 
+  const metricsUrl =
+    env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT?.trim() ||
+    resolveOtlpMetricsUrl(env.OTEL_EXPORTER_OTLP_ENDPOINT);
+
   const reader =
     options.metricReader ??
     new PeriodicExportingMetricReader({
-      exporter: new OTLPMetricExporter(),
+      exporter: new OTLPMetricExporter(metricsUrl ? { url: metricsUrl } : undefined),
       exportIntervalMillis: parseExportIntervalMs(env),
     });
 
-  const resource = defaultResource()
+  const envAttrs = parseOtelResourceAttributes(env.OTEL_RESOURCE_ATTRIBUTES);
+  const serviceName = env.OTEL_SERVICE_NAME?.trim();
+
+  let resource = defaultResource()
     .merge(resourceFromAttributes({ "service.name": "headless-auth-api" }))
     .merge(detectResources({ detectors: [envDetector] }));
+  if (Object.keys(envAttrs).length > 0) {
+    resource = resource.merge(resourceFromAttributes(envAttrs));
+  }
+  if (serviceName) {
+    resource = resource.merge(resourceFromAttributes({ "service.name": serviceName }));
+  }
 
   const provider = new MeterProvider({ resource, readers: [reader] });
   const meter = provider.getMeter("headless-auth-api");

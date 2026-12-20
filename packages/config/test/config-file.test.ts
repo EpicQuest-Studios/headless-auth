@@ -80,6 +80,11 @@ webhooks:
 telemetry:
   logLevel: warn
   otel: enabled
+  otlpEndpoint: http://collector:4318
+  serviceName: acme-auth
+  resourceAttributes:
+    deployment.environment: production
+    service.namespace: auth
 `,
     );
 
@@ -124,7 +129,38 @@ telemetry:
       EVENT_WEBHOOK_URL: "https://hooks.example.com/events",
       LOG_LEVEL: "warn",
       HEADLESS_AUTH_OTEL: "enabled",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
+      OTEL_SERVICE_NAME: "acme-auth",
+      OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=production,service.namespace=auth",
     });
+  });
+
+  it("supports telemetry.resourceAttributes as a comma-separated string", () => {
+    const file = writeTempYaml(
+      "otel.yaml",
+      `
+telemetry:
+  resourceAttributes: "deployment.environment=staging,service.version=1.2.3"
+`,
+    );
+
+    expect(loadConfigFile(file)).toEqual({
+      OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=staging,service.version=1.2.3",
+    });
+  });
+
+  it("rejects non-scalar values in telemetry.resourceAttributes", () => {
+    const file = writeTempYaml(
+      "bad-otel.yaml",
+      `
+telemetry:
+  resourceAttributes:
+    nested:
+      nope: true
+`,
+    );
+
+    expect(() => loadConfigFile(file)).toThrow(/telemetry\.resourceAttributes\.nested: map values must be scalars/);
   });
 
   it("rejects secret keys inside the YAML file", () => {

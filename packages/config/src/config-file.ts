@@ -64,6 +64,9 @@ const NESTED_KEY_MAP: Readonly<Record<string, keyof Env>> = {
   "webhooks.url": "EVENT_WEBHOOK_URL",
   "telemetry.logLevel": "LOG_LEVEL",
   "telemetry.otel": "HEADLESS_AUTH_OTEL",
+  "telemetry.otlpEndpoint": "OTEL_EXPORTER_OTLP_ENDPOINT",
+  "telemetry.serviceName": "OTEL_SERVICE_NAME",
+  "telemetry.resourceAttributes": "OTEL_RESOURCE_ATTRIBUTES",
 };
 
 /** Secret YAML key paths (rejected explicitly so secrets stay out of config files). */
@@ -86,6 +89,7 @@ const FORBIDDEN_NESTED_SECRET_PATHS: Readonly<Record<string, string>> = {
 };
 
 const LIST_KEYS = new Set<keyof Env>(["ALLOWED_ORIGINS", "POW_PROTECT"]);
+const MAP_KEYS = new Set<string>(["telemetry.resourceAttributes"]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -101,7 +105,7 @@ function flattenConfigObject(
     if (value === undefined || value === null) {
       continue;
     }
-    if (isPlainObject(value)) {
+    if (isPlainObject(value) && !MAP_KEYS.has(path)) {
       flattenConfigObject(value, path, out);
     } else {
       out.push({ path, value });
@@ -157,6 +161,24 @@ export function loadConfigFile(filePath: string): Partial<Record<keyof Env, unkn
     const envKey = NESTED_KEY_MAP[path];
     if (!envKey) {
       errors.push(`  ${path}: unknown configuration key`);
+      continue;
+    }
+
+    if (MAP_KEYS.has(path) && isPlainObject(value)) {
+      const pairs: string[] = [];
+      let valid = true;
+      for (const [attrKey, attrValue] of Object.entries(value)) {
+        if (attrValue === undefined || attrValue === null) continue;
+        if (typeof attrValue === "object") {
+          errors.push(`  ${path}.${attrKey}: map values must be scalars`);
+          valid = false;
+          continue;
+        }
+        pairs.push(`${attrKey}=${String(attrValue)}`);
+      }
+      if (valid && pairs.length > 0) {
+        result[envKey] = pairs.join(",");
+      }
       continue;
     }
 
