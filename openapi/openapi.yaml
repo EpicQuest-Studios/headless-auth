@@ -228,7 +228,7 @@ paths:
         authorization code. Send its totp_token here with exactly one of code
         (authenticator app) or recovery_code (single use). The challenge lives
         300 seconds and yields one authorization code. A code is never accepted
-        twice. Per user, code is limited to 5 attempts per 5 minutes and 100 per
+        twice. Per user, code is limited to 5 attempts per 5 minutes and 25 per
         24 hours; recovery_code has its own limit of 5 per 5 minutes.
         401 invalid_totp_token means start the sign-in again.
       requestBody:
@@ -482,7 +482,10 @@ paths:
         email addresses, inactive users, and wrong passwords all return the same
         401 invalid_credentials response. A dummy password-hash verification runs
         when no password credential is available to reduce enumeration timing
-        signal.
+        signal. Limited per 5 minutes to 10 attempts per IP, 5 per IP and
+        identifier, and 20 per identifier across all IPs. Send the device_token
+        from an earlier sign-in to get 10 attempts per device instead of the
+        shared 20, so other people's wrong guesses cannot lock the owner out.
       requestBody:
         required: true
         content:
@@ -1567,6 +1570,7 @@ components:
         expires_in: { type: integer }
         state: { type: string }
         redirect_uri: { type: string }
+        device_token: { type: string, description: after a password sign-in only; see PasswordAuthCodeResponse }
     InlineConfig:
       type: object
       required: [methods, registration, password_min_length, login_pow]
@@ -1634,6 +1638,7 @@ components:
         client_id: { type: string }
         identifier: { type: string, minLength: 1, maxLength: 320, description: normalized username or verified email }
         password: { type: string, minLength: 1, maxLength: 128, format: password }
+        device_token: { type: string, maxLength: 256, description: dvt_… token from an earlier sign-in on this device; gives it a limit of its own, and an invalid one is ignored }
         redirect_uri: { type: string, format: uri }
         code_challenge: { type: string, minLength: 43, maxLength: 128 }
         state: { type: string, maxLength: 512 }
@@ -1642,7 +1647,7 @@ components:
       additionalProperties: true
     PasswordAuthCodeResponse:
       type: object
-      required: [ok, code, redirect, redirect_uri]
+      required: [ok, code, redirect, redirect_uri, device_token]
       properties:
         ok: { type: boolean, enum: [true] }
         acr: { type: string, enum: ['urn:headless-auth:acr:password'] }
@@ -1650,6 +1655,7 @@ components:
         state: { type: string }
         redirect: { type: string, format: uri, description: redirect_uri with code/state query parameters }
         redirect_uri: { type: string, format: uri, description: original redirect_uri required at token exchange }
+        device_token: { type: string, description: keep it on this device and send it with the next password sign-in; it signs nobody in }
         email_verification_required: { type: boolean, description: registration responses only }
     PasswordSetRequest:
       type: object
@@ -1684,10 +1690,11 @@ components:
         password: { type: string, minLength: 1, maxLength: 128, format: password }
     PasswordResetConfirmResponse:
       type: object
-      required: [ok, password_reset]
+      required: [ok, password_reset, device_token]
       properties:
         ok: { type: boolean, enum: [true] }
         password_reset: { type: boolean, enum: [true] }
+        device_token: { type: string, description: keep it on this device and send it with the next password sign-in; it signs nobody in }
     EmailVerifyStartRequest:
       type: object
       required: [email]

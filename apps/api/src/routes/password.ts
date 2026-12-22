@@ -45,6 +45,7 @@ import {
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
+import { issueDeviceToken, knownDevice } from "../lib/device-token.js";
 import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
@@ -320,6 +321,7 @@ export function passwordRoutes(deps: AppDeps) {
         state: body.state,
         redirect,
         redirect_uri: body.redirect_uri,
+        device_token: issueDeviceToken(deps, { userId: result.user.id, passwordHash }),
         email_verification_required: Boolean(body.email && deps.env.EMAIL_AUTH_ENABLED),
       },
       201,
@@ -359,20 +361,6 @@ export function passwordRoutes(deps: AppDeps) {
     const powFailure = await requirePow(deps, c, body.pow, "password");
     if (powFailure) return powFailure;
 
-    if (
-      await rateLimitExceeded(deps, c, [
-        {
-          key: `password-login:${identifierHash}`,
-          limit: 20,
-          windowSeconds: 300,
-          perIp: false,
-        },
-      ])
-    ) {
-      c.header("retry-after", "300");
-      return c.json(err("rate_limited", "too many requests"), 429);
-    }
-
     let user: UserRow | undefined;
     if (identifier.includes("@")) {
       const candidate = await getUserByEmail(deps.db, normalizeEmail(identifier));
@@ -383,6 +371,24 @@ export function passwordRoutes(deps: AppDeps) {
       user = await getUserByUsername(deps.db, identifier);
     }
     const credential = user ? await getPasswordCredentialByUserId(deps.db, user.id) : undefined;
+
+    // Anyone can use up the limit for an account. A device that signed in before
+    // counts separately, so that does not lock the owner out.
+    const device = knownDevice(
+      deps,
+      body.device_token,
+      user && credential ? { userId: user.id, passwordHash: credential.password_hash } : null,
+    );
+    if (
+      await rateLimitExceeded(deps, c, [
+        device
+          ? { key: `password-login-device:${device}`, limit: 10, windowSeconds: 300, perIp: false }
+          : { key: `password-login:${identifierHash}`, limit: 20, windowSeconds: 300, perIp: false },
+      ])
+    ) {
+      c.header("retry-after", "300");
+      return c.json(err("rate_limited", "too many requests"), 429);
+    }
 
     let passwordValid = false;
     if (user?.status === "active" && credential) {
@@ -412,6 +418,13 @@ export function passwordRoutes(deps: AppDeps) {
     const result = await transact(deps.db, async (tx) => {
       const freshUser = await getUserById(tx, user.id);
       if (!freshUser || freshUser.status !== "active") abortTx("invalid_credentials");
+      // Read again: the hash may just have been upgraded.
+      const current = await getPasswordCredentialByUserId(tx, freshUser.id);
+      if (!current) abortTx("invalid_credentials");
+      const deviceToken = issueDeviceToken(deps, {
+        userId: freshUser.id,
+        passwordHash: current.password_hash,
+      });
       const sub = pairwiseSubForUser(deps, freshUser.id);
       if (await userRequiresTotp(tx, freshUser.id)) {
         const totpToken = await startTotpChallenge(tx, {
@@ -421,7 +434,7 @@ export function passwordRoutes(deps: AppDeps) {
           context: { ...compactContext(ctx), codeChallenge: ctx.codeChallenge },
         });
         await audit(tx, "totp.challenged", sub, `user:${sub}`, reqMeta(c, deps.env));
-        return { totpToken };
+        return { totpToken, deviceToken };
       }
       const grant = await insertPasswordAuthorizationGrant(tx, {
         user: freshUser,
@@ -430,7 +443,7 @@ export function passwordRoutes(deps: AppDeps) {
         ctx,
       });
       await audit(tx, "password.login", sub, `user:${sub}`, reqMeta(c, deps.env));
-      return { grant };
+      return { grant, deviceToken };
     });
 
     if ("error" in result) {
@@ -442,6 +455,7 @@ export function passwordRoutes(deps: AppDeps) {
         totp_required: true,
         totp_token: result.totpToken,
         expires_in: TOTP_CHALLENGE_TTL_SECONDS,
+        device_token: result.deviceToken,
         state: body.state,
         redirect_uri: body.redirect_uri,
       });
@@ -453,6 +467,7 @@ export function passwordRoutes(deps: AppDeps) {
       state: body.state,
       redirect: redirectWithCode(ctx, result.grant.code),
       redirect_uri: body.redirect_uri,
+      device_token: result.deviceToken,
     });
   });
 
@@ -653,7 +668,7 @@ export function passwordRoutes(deps: AppDeps) {
       await revokePendingAuthStateForUser(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "password.reset", sub, `user:${sub}`, reqMeta(c, deps.env));
-      return { sub };
+      return { sub, userId: user.id };
     });
 
     if ("error" in result) {
@@ -664,7 +679,11 @@ export function passwordRoutes(deps: AppDeps) {
       sub: result.sub,
       actor: `user:${result.sub}`,
     });
-    return c.json({ ok: true, password_reset: true });
+    return c.json({
+      ok: true,
+      password_reset: true,
+      device_token: issueDeviceToken(deps, { userId: result.userId, passwordHash }),
+    });
   });
 
   return app;

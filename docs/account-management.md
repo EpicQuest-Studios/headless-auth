@@ -188,6 +188,13 @@ otherwise return `404 feature_disabled`. Password strength is enforced against
 `PASSWORD_MIN_LENGTH` (`400 password_too_weak`). Passwords and hashes are never
 logged or returned.
 
+**Known devices.** Someone who guesses wrong passwords can use up an account's
+sign-in limit. So that this doesn't lock out the owner, password sign-in,
+sign-up and reset confirm return a `device_token`. Keep it on the device and send
+it as `device_token` with the next `/v1/inline/password/login`: that device then
+has its own limit. The SDK does this in `localStorage`. The token lasts 180 days,
+signs nobody in, and stops working when the password changes.
+
 ### Set or change — `POST /v1/inline/password/set`
 
 Upserts the account's single password credential; passkeys on the account are
@@ -847,6 +854,9 @@ so two simultaneous deletes cannot both pass the guard.
 
 ### Rate limits (per-route, in addition to the global `/v1/*` limiter)
 
+"Per IP" counts an IPv6 `/64` as one address, because a single customer usually
+gets at least that much. The audit log keeps the full address.
+
 | Endpoint | Limit | Window |
 | --- | --- | --- |
 | `/v1/inline/recover/options` | 10 per IP | 600 s |
@@ -857,7 +867,7 @@ so two simultaneous deletes cannot both pass the guard.
 | `/v1/inline/email/login/start` | 10 per IP + 5 per email | 600 s |
 | `/v1/inline/email/login/confirm` | 10 per IP | 600 s |
 | `/v1/inline/password/register` | 10 per IP + 5 per email (only when an email is given and email auth is on) | 600 s |
-| `/v1/inline/password/login` | 10 per IP + 5 per identifier | 300 s |
+| `/v1/inline/password/login` | 10 per IP + 5 per IP and identifier + 20 per identifier (a known device: 10 per device instead) | 300 s |
 | `/v1/inline/register/options` | 15 per IP | 600 s |
 
 ### Lifetimes

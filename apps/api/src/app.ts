@@ -33,6 +33,7 @@ import { createAuthEmailComposer, type AuthEmailComposer } from "./lib/email-cop
 import { createEmailOutbox, type EmailOutbox } from "./lib/email-outbox.js";
 import { loadEmailTemplates, type EmailTemplates } from "./lib/email-templates.js";
 import { audit, reqMeta } from "./lib/audit.js";
+import { rateLimitIp } from "./lib/client-ip.js";
 import { authenticateOperator } from "./lib/operator-auth.js";
 
 export interface AppDeps {
@@ -166,6 +167,8 @@ reset/start, and reset/confirm. Registration requires username or email plus a
 password, honors REGISTRATION_MODE and invite tokens, and returns the same { code,
 redirect_uri } PKCE exchange shape. Login identifiers are normalized usernames or
 verified email addresses only; failures use generic 401 invalid_credentials.
+Sign-in, sign-up and reset/confirm return a device_token; send it with the next
+login so that other people's wrong guesses cannot lock this device out.
 EMAIL_AUTH_ENABLED=true exposes POST /v1/inline/email/verify/start and confirm plus
 POST /v1/inline/email/login/start and confirm. Unverified email never signs in or
 links identities. Both verify steps need an account token or RP credentials+sub;
@@ -422,7 +425,7 @@ export function buildApp(
   const extractIp = (c: {
     req: { header: (name: string) => string | undefined };
     env?: unknown;
-  }) => reqMeta(c, deps.env).ip ?? "unknown";
+  }) => rateLimitIp(reqMeta(c, deps.env).ip);
 
   app.use("/v1/*", async (c, next) => {
     if (c.req.path === "/v1/elements.js" || c.req.method === "OPTIONS") return next();

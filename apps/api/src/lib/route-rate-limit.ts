@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 import { reqMeta } from "./audit.js";
+import { rateLimitIp } from "./client-ip.js";
 
 export async function rateLimitExceeded(
   deps: AppDeps,
@@ -9,7 +10,7 @@ export async function rateLimitExceeded(
 ): Promise<boolean> {
   const limiter = deps.rateLimiter;
   if (!limiter) return false;
-  const ip = reqMeta(c, deps.env).ip ?? "unknown";
+  const ip = rateLimitIp(reqMeta(c, deps.env).ip);
   for (const bucket of buckets) {
     const remaining = await limiter.check(
       bucket.perIp === false ? `acct:${bucket.key}` : `${ip}:${bucket.key}`,

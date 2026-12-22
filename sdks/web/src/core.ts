@@ -35,6 +35,29 @@ export interface PendingLogin {
   nonce: string;
 }
 
+const DEVICE_KEY = "headless_auth.device";
+
+/**
+ * The token that keeps strangers' wrong passwords from locking this browser out.
+ * It cannot sign anyone in.
+ */
+export function loadDeviceToken(): string | undefined {
+  try {
+    return localStorage.getItem(DEVICE_KEY) ?? undefined;
+  } catch {
+    return undefined; // Storage may be blocked; sign-in works without the token.
+  }
+}
+
+export function saveDeviceToken(json: { device_token?: string }): void {
+  if (!json.device_token) return;
+  try {
+    localStorage.setItem(DEVICE_KEY, json.device_token);
+  } catch {
+    // See above.
+  }
+}
+
 function savePending(pending: PendingLogin): void {
   const payload = JSON.stringify(pending);
   try {
@@ -210,6 +233,7 @@ export interface CompletedResponse extends ApiErrorBody {
   ok?: boolean;
   code?: string;
   redirect?: string;
+  device_token?: string;
 }
 
 /** Remembers the PKCE state for the callback page once a sign-in has succeeded. */

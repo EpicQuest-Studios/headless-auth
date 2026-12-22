@@ -79,6 +79,38 @@ describe("password sign-in", () => {
     expect(sdk.consumePending(result.state)?.codeVerifier).toBe(result.codeVerifier);
   });
 
+  it("remembers the device token and sends it with the next sign-in", async () => {
+    const local = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => void local.set(key, value),
+    });
+    const signIn = () =>
+      sdk.signInWithPasswordInline({ ...opts, identifier: "alice", password: "pw" });
+    serve(
+      [200, { ...totp, device_token: "dvt_1" }],
+      [200, { ...done, device_token: "dvt_2" }],
+      [401, failure("invalid_credentials")],
+      [201, { ...done, device_token: "dvt_3" }],
+      [200, { ok: true, password_reset: true, device_token: "dvt_4" }],
+      [200, done],
+    );
+    await signIn();
+    await signIn();
+    await expect(signIn()).rejects.toThrow();
+    await sdk.registerWithPasswordInline({ ...opts, username: "bob", password: "pw" });
+    await sdk.confirmPasswordResetInline({ ...opts, email: "a@b.c", token: "prt_1", password: "pw" });
+    await signIn();
+    expect(sent.map(({ body }) => body.device_token)).toEqual([
+      undefined,
+      "dvt_1",
+      "dvt_2",
+      undefined,
+      undefined,
+      "dvt_4",
+    ]);
+  });
+
   it("leaves nothing in storage when the password is wrong", async () => {
     serve([401, failure("invalid_credentials")]);
     await expect(

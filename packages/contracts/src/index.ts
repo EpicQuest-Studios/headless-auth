@@ -412,6 +412,7 @@ export const InlinePasswordRegisterResponseSchema = z.object({
   redirect: z.string(),
   redirect_uri: z.string(),
   email_verification_required: z.boolean(),
+  device_token: z.string(),
 });
 export type InlinePasswordRegisterResponse = z.infer<typeof InlinePasswordRegisterResponseSchema>;
 
@@ -419,6 +420,8 @@ export const InlinePasswordLoginRequestSchema = z.object({
   ...inlinePasswordBase,
   identifier: z.string().min(1).max(320),
   password: PasswordSecretSchema,
+  /** From an earlier sign-in on this device; an invalid one is ignored. */
+  device_token: z.string().max(256).optional(),
 });
 export type InlinePasswordLoginRequest = z.infer<typeof InlinePasswordLoginRequestSchema>;
 
@@ -428,6 +431,7 @@ export const InlinePasswordLoginResponseSchema = z.object({
   state: z.string().optional(),
   redirect: z.string(),
   redirect_uri: z.string(),
+  device_token: z.string(),
 });
 export type InlinePasswordLoginResponse = z.infer<typeof InlinePasswordLoginResponseSchema>;
 
@@ -469,6 +473,7 @@ export type PasswordResetConfirmRequest = z.infer<typeof PasswordResetConfirmReq
 export const PasswordResetConfirmResponseSchema = z.object({
   ok: z.literal(true),
   password_reset: z.literal(true),
+  device_token: z.string(),
 });
 export type PasswordResetConfirmResponse = z.infer<typeof PasswordResetConfirmResponseSchema>;
 

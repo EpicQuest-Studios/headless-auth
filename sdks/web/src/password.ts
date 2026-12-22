@@ -3,8 +3,10 @@ import {
   apiError,
   completeSignIn,
   initBody,
+  loadDeviceToken,
   newPkceSession,
   postInlineWithPow,
+  saveDeviceToken,
   type ApiErrorBody,
   type CompletedResponse,
   type InlineAuthResult,
@@ -17,13 +19,20 @@ export async function signInWithPasswordInline(
   opts: InlineBaseOptions & { identifier: string; password: string },
 ): Promise<InlineSignInResult> {
   const session = await newPkceSession();
+  const deviceToken = loadDeviceToken();
   const res = await postInlineWithPow(
     apiBase(opts),
     "/v1/inline/password/login",
-    { ...initBody(opts, session), identifier: opts.identifier, password: opts.password },
+    {
+      ...initBody(opts, session),
+      identifier: opts.identifier,
+      password: opts.password,
+      ...(deviceToken ? { device_token: deviceToken } : {}),
+    },
     opts,
   );
   const json = (await res.json().catch(() => ({}))) as CompletedResponse;
+  saveDeviceToken(json);
   return completeOrChallenge(res, json, session, "Password sign-in failed");
 }
 
@@ -64,6 +73,7 @@ export async function registerWithPasswordInline(
   const json = (await res.json().catch(() => ({}))) as CompletedResponse & {
     email_verification_required?: boolean;
   };
+  saveDeviceToken(json);
   return {
     ...completeSignIn(res, json, session, "Failed to create the account"),
     emailVerificationRequired: json.email_verification_required === true,
@@ -97,10 +107,7 @@ export async function confirmPasswordResetInline(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email: opts.email, token: opts.token.trim(), password: opts.password }),
   });
-  if (!res.ok) {
-    throw apiError(
-      (await res.json().catch(() => ({}))) as ApiErrorBody,
-      "Failed to reset the password",
-    );
-  }
+  const json = (await res.json().catch(() => ({}))) as CompletedResponse;
+  if (!res.ok) throw apiError(json, "Failed to reset the password");
+  saveDeviceToken(json);
 }
