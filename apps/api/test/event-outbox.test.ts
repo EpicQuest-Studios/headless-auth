@@ -7,7 +7,7 @@ import { createTestHarness, operatorAuth } from "./helpers.js";
 const SECRET = "test-webhook-secret-at-least-24c";
 const URL_ = "https://ops.example.com/hooks/headless-auth?key=hidden";
 const T0 = 1_800_000_000_000;
-const EVENT = { type: "credential.revoked", sub: "sub-1", actor: "operator", data: { credentialId: "c1" } };
+const EVENT = { type: "credential.revoked", sub: "sub-1", actor: "operator", data: { credentialId: "credential-1" } };
 
 let db: Db;
 let clock = T0;
@@ -122,7 +122,7 @@ describe("event webhook outbox", () => {
     expect(clock - T0).toBeLessThanOrEqual(72 * 3_600_000);
     expect(logs.at(-1)).toMatchObject({ level: "warn", result: "failed", kind: EVENT.type });
     const dump = JSON.stringify(logs);
-    for (const hidden of [SECRET, "key=hidden", "sub-1", "c1"]) expect(dump).not.toContain(hidden);
+    for (const hidden of [SECRET, "key=hidden", "sub-1", "credential-1"]) expect(dump).not.toContain(hidden);
   });
 
   it("works through a backlog larger than one batch in one go", async () => {
