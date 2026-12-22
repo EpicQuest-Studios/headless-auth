@@ -141,11 +141,14 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         ).changes,
       );
 
+      // A verified email is a sign-in method (email codes), so its owner is never an
+      // orphan: users may revoke their last passkey while they still have one.
       const orphanUsers = Number(
         (
           await tx.run(
             `DELETE FROM users
              WHERE created_at < ?
+               AND email_verified_at IS NULL
                AND NOT EXISTS (
                  SELECT 1 FROM webauthn_credentials c WHERE c.user_id = users.id
                )

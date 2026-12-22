@@ -10,7 +10,6 @@ import { normalizeEmail, sealSecret, sha256, uuidv7 } from "@headless-auth/crypt
 import {
   withTx,
   consumeEmailVerificationByTokenHash,
-  findLatestEmailVerificationByEmailAndPurpose,
   getUserByEmail,
   getUserById,
   insertAuthRequest,
@@ -18,6 +17,7 @@ import {
   insertEmailVerification,
   invalidateActiveEmailVerificationsForUserAndPurpose,
   updateUserEmail,
+  type UserRow,
 } from "@headless-auth/db";
 import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import type { AppDeps } from "../app.js";
@@ -79,6 +79,74 @@ function hashIdentifier(value: string): string {
 
 export function emailRoutes(deps: AppDeps) {
   const app = new Hono();
+
+  const verificationRateLimited = (c: Context) => {
+    c.header("retry-after", "600");
+    return c.json(err("rate_limited", "too many requests"), 429);
+  };
+
+  /**
+   * The account an email verification acts on, proven by a bearer id_token or by RP
+   * credentials plus `sub`. The emailed code alone is not enough: it proves who reads
+   * the inbox, not whose account asked, so a stranger's registration could otherwise
+   * claim the address when its owner follows the link.
+   */
+  async function authenticateVerificationCaller(
+    c: Context,
+    body: {
+      sub?: string | undefined;
+      client_id?: string | undefined;
+      client_secret?: string | undefined;
+    },
+    bucket: string,
+  ): Promise<{ user: UserRow } | { failure: Response }> {
+    const authorization = c.req.header("authorization");
+    const rpAuthenticated = bodyClientCredentialsValid(deps, body, authorization);
+    // An RP backend acts for all its users from one address, so it has no per-IP cap here.
+    if (
+      !rpAuthenticated &&
+      (await rateLimitExceeded(deps, c, [{ key: bucket, limit: 10, windowSeconds: 600 }]))
+    ) {
+      return { failure: verificationRateLimited(c) };
+    }
+
+    const bearer = await authenticateBearerIdToken(deps, authorization);
+    if (bearer.status === "invalid") {
+      return { failure: c.json(err("unauthorized", "invalid bearer id_token"), 401) };
+    }
+    if (bearer.status === "authenticated") return { user: bearer.user };
+
+    if (!rpAuthenticated) {
+      const triedRpCredentials =
+        body.client_id !== undefined ||
+        body.client_secret !== undefined ||
+        authorization?.startsWith("Basic ") === true;
+      return {
+        failure: triedRpCredentials
+          ? c.json(err("invalid_client", "unknown client credentials"), 401)
+          : c.json(
+              err(
+                "unauthorized",
+                "a bearer id_token or relying-party credentials with sub are required",
+              ),
+              401,
+            ),
+      };
+    }
+    if (!body.sub) {
+      return {
+        failure: c.json(
+          err("bad_request", "sub is required with relying-party credentials"),
+          400,
+        ),
+      };
+    }
+    const user = await resolveUserBySub(deps, body.sub);
+    if (!user || user.status !== "active") {
+      return { failure: c.json(err("not_found", "user not found"), 404) };
+    }
+    return { user };
+  }
 
   app.use("/v1/inline/email/*", async (c, next) => {
     const requestOrigin = c.req.header("origin");
@@ -276,165 +344,101 @@ export function emailRoutes(deps: AppDeps) {
   });
 
   app.post("/v1/inline/email/verify/start", async (c) => {
-    const raw = await c.req.json();
-    const body = EmailVerificationStartRequestSchema.parse(normalizeVerificationBody(raw));
-    const email = normalizeEmail(body.email);
-    const emailHash = hashIdentifier(email);
-    if (
-      await rateLimitExceeded(deps, c, [
-        { key: "email-verify-start", limit: 10, windowSeconds: 600 },
-      ])
-    ) {
-      c.header("retry-after", "600");
-      return c.json(err("rate_limited", "too many requests"), 429);
-    }
+    const body = EmailVerificationStartRequestSchema.parse(
+      normalizeVerificationBody(await c.req.json()),
+    );
+    const caller = await authenticateVerificationCaller(c, body, "email-verify-start");
+    if ("failure" in caller) return caller.failure;
+    const target = caller.user;
 
-    const authorization = c.req.header("authorization");
-    const bearer = await authenticateBearerIdToken(deps, authorization);
-    if (bearer.status === "invalid") {
-      return c.json(err("unauthorized", "invalid bearer id_token"), 401);
-    }
-
-    let target = bearer.status === "authenticated" ? bearer.user : undefined;
-    let callerAuthenticated = bearer.status === "authenticated";
-    if (!target) {
-      const hasRpCredential =
-        body.client_id !== undefined ||
-        body.client_secret !== undefined ||
-        authorization?.startsWith("Basic ") === true;
-      if (hasRpCredential) {
-        if (!bodyClientCredentialsValid(deps, body, authorization)) {
-          return c.json(err("invalid_client", "unknown client credentials"), 401);
-        }
-        if (!body.sub) {
-          return c.json(err("bad_request", "sub is required with relying-party credentials"), 400);
-        }
-        target = await resolveUserBySub(deps, body.sub);
-        if (!target || target.status !== "active") {
-          return c.json(err("not_found", "user not found"), 404);
-        }
-        callerAuthenticated = true;
-      }
-    }
-
-    if (!callerAuthenticated) {
-      const powFailure = await requirePow(deps, c, body.pow, "email");
-      if (powFailure) return powFailure;
-    }
-
-    if (
-      await rateLimitExceeded(deps, c, [
-        { key: `email-verify-start:${emailHash}`, limit: 5, windowSeconds: 600, perIp: false },
-      ])
-    ) {
-      c.header("retry-after", "600");
-      return c.json(err("rate_limited", "too many requests"), 429);
-    }
-
-    const startedAt = callerAuthenticated ? undefined : performance.now();
-    if (!target) {
-      const existingOwner = await getUserByEmail(deps.db, email);
-      if (existingOwner?.email_verified_at === null || existingOwner?.email_verified_at === undefined) {
-        const prior = await findLatestEmailVerificationByEmailAndPurpose(
-          deps.db,
-          email,
-          VERIFY_EMAIL_PURPOSE,
-        );
-        if (prior?.user_id) {
-          const candidate = await getUserById(deps.db, prior.user_id);
-          if (candidate?.status === "active" && candidate.email_verified_at === null) {
-            target = candidate;
-          }
-        }
-      }
-    }
-
-    let queued = false;
-    if (target) {
-      const owner = await getUserByEmail(deps.db, email);
-      if (owner && owner.id !== target.id) {
-        if (callerAuthenticated) {
-          return c.json(err("conflict", "email is already associated with another user"), 409);
-        }
-      } else {
-        const challenge = newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
-        await withTx(deps.db, async (tx) => {
-          await invalidateActiveEmailVerificationsForUserAndPurpose(
-            tx,
-            target.id,
-            VERIFY_EMAIL_PURPOSE,
-          );
-          await insertEmailVerification(tx, {
-            id: challenge.id,
-            userId: target.id,
-            email,
-            purpose: VERIFY_EMAIL_PURPOSE,
-            tokenHash: challenge.tokenHash,
-            expiresAt: challenge.expiresAt,
-          });
-          await queueEmailChallenge(deps, tx, {
-            kind: "verify_email",
-            to: email,
-            userId: target.id,
-            challenge,
-          });
-        });
-        deps.emailOutbox!.kick();
-        const sub = pairwiseSubForUser(deps, target.id);
-        await audit(
-          deps.db,
-          "email.verification_started",
-          sub,
-          `user:${sub}`,
-          reqMeta(c, deps.env),
-        );
-        queued = true;
-      }
-    }
-
-    if (!callerAuthenticated && startedAt !== undefined) {
-      if (!queued) {
-        const dummy = newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
-        sealSecret(Buffer.from(dummy.token, "utf8"), deps.env.EMAIL_QUEUE_ENCRYPTION_KEY, {
-          context: "email-outbox",
-          aad: `${dummy.id}:verify_email`,
-        });
-      }
-      await equalizeTiming(startedAt);
-    }
-
-    return c.json({ ok: true }, 202);
-  });
-
-  app.post("/v1/inline/email/verify/confirm", async (c) => {
-    const raw = await c.req.json();
-    const body = EmailVerificationConfirmRequestSchema.parse(normalizeVerificationBody(raw));
     const email = normalizeEmail(body.email);
     if (
       await rateLimitExceeded(deps, c, [
-        { key: "email-verify-confirm", limit: 10, windowSeconds: 600 },
         {
-          key: `email-verify-confirm:${hashIdentifier(email)}`,
+          key: `email-verify-start:${hashIdentifier(email)}`,
           limit: 5,
           windowSeconds: 600,
           perIp: false,
         },
       ])
     ) {
-      c.header("retry-after", "600");
-      return c.json(err("rate_limited", "too many requests"), 429);
+      return verificationRateLimited(c);
     }
 
+    const owner = await getUserByEmail(deps.db, email);
+    if (owner && owner.id !== target.id) {
+      return c.json(err("conflict", "email is already associated with another user"), 409);
+    }
+    const challenge = newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
+    await withTx(deps.db, async (tx) => {
+      await invalidateActiveEmailVerificationsForUserAndPurpose(
+        tx,
+        target.id,
+        VERIFY_EMAIL_PURPOSE,
+      );
+      await insertEmailVerification(tx, {
+        id: challenge.id,
+        userId: target.id,
+        email,
+        purpose: VERIFY_EMAIL_PURPOSE,
+        tokenHash: challenge.tokenHash,
+        expiresAt: challenge.expiresAt,
+      });
+      await queueEmailChallenge(deps, tx, {
+        kind: "verify_email",
+        to: email,
+        userId: target.id,
+        challenge,
+      });
+    });
+    deps.emailOutbox!.kick();
+    const sub = pairwiseSubForUser(deps, target.id);
+    await audit(
+      deps.db,
+      "email.verification_started",
+      sub,
+      `user:${sub}`,
+      reqMeta(c, deps.env),
+    );
+    return c.json({ ok: true }, 202);
+  });
+
+  app.post("/v1/inline/email/verify/confirm", async (c) => {
+    const body = EmailVerificationConfirmRequestSchema.parse(
+      normalizeVerificationBody(await c.req.json()),
+    );
+    const caller = await authenticateVerificationCaller(c, body, "email-verify-confirm");
+    if ("failure" in caller) return caller.failure;
+    // Per account, not per address: nobody else can use up the owner's attempts.
+    if (
+      await rateLimitExceeded(deps, c, [
+        {
+          key: `email-verify-confirm:${caller.user.id}`,
+          limit: 5,
+          windowSeconds: 600,
+          perIp: false,
+        },
+      ])
+    ) {
+      return verificationRateLimited(c);
+    }
+
+    const email = normalizeEmail(body.email);
     const result = await transact(deps.db, async (tx) => {
       const verification = await consumeEmailVerificationByTokenHash(
         tx,
         sha256(body.token),
         VERIFY_EMAIL_PURPOSE,
       );
-      if (!verification || normalizeEmail(verification.email) !== email || !verification.user_id) {
+      // Aborting rolls the consume back, so the code stays usable by its own account.
+      if (
+        !verification ||
+        normalizeEmail(verification.email) !== email ||
+        verification.user_id !== caller.user.id
+      ) {
         abortTx("invalid_code");
       }
-      const user = await getUserById(tx, verification.user_id);
+      const user = await getUserById(tx, caller.user.id);
       if (!user || user.status !== "active") abortTx("invalid_code");
       const owner = await getUserByEmail(tx, email);
       if (owner && owner.id !== user.id) abortTx("conflict");

@@ -203,6 +203,16 @@ async function signInPasskey(h: Harness, credentialId: string) {
   return { code: body.code, verifier };
 }
 
+/** RP client credentials acting for `username`, as an RP backend sends them. */
+async function rpActingFor(h: Harness, username: string) {
+  const user = await getUserByUsername(h.db, username);
+  return {
+    client_id: h.env.CLIENT_ID,
+    client_secret: h.env.CLIENT_SECRET,
+    sub: user!.pairwise_sub!,
+  };
+}
+
 const latestOtp = (h: Harness, email: string) => {
   const row = [...h.email.sent].reverse().find((entry) => entry.message.to === email);
   expect(row?.message.code).toBeTruthy();
@@ -313,6 +323,7 @@ describe("username, email, and password authentication foundations", () => {
     const confirmWrong = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
       email: "shared@example.com",
       token: "evt_wrong-token",
+      ...(await rpActingFor(h, "first")),
     }, { origin: RP_ORIGIN });
     expect(confirmWrong.status).toBe(400);
 
@@ -320,6 +331,7 @@ describe("username, email, and password authentication foundations", () => {
     const confirmFirst = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
       email: "SHARED@example.com",
       token: otps[0],
+      ...(await rpActingFor(h, "first")),
     }, { origin: RP_ORIGIN });
     expect(confirmFirst.status).toBe(200);
     expect((await getUserByEmail(h.db, "shared@example.com"))?.username).toBe("first");
@@ -327,6 +339,7 @@ describe("username, email, and password authentication foundations", () => {
     const confirmSecond = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
       email: "shared@example.com",
       token: otps[1],
+      ...(await rpActingFor(h, "second")),
     }, { origin: RP_ORIGIN });
     expect(confirmSecond.status).toBe(409);
 
@@ -339,33 +352,31 @@ describe("username, email, and password authentication foundations", () => {
     void firstOtp;
   });
 
-  it("resends verification through the inline start endpoint without exposing account existence", async () => {
+  it("resends verification for the authenticated account and voids the earlier code", async () => {
     const h = await createHarness();
     await passwordRegister(h, { username: "resend-me", email: "resend@example.com" });
+    const firstCode = latestOtp(h, "resend@example.com");
+    const caller = await rpActingFor(h, "resend-me");
     h.email.sent.length = 0;
     const start = await jsonRequest(h.app, "/v1/inline/email/verify/start", {
       email: "RESEND@example.com",
+      ...caller,
     }, { origin: RP_ORIGIN });
     expect(start.status).toBe(202);
     expect(h.email.sent).toHaveLength(1);
-    const unknown = await jsonRequest(h.app, "/v1/inline/email/verify/start", {
-      email: "unknown@example.com",
+
+    const stale = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
+      email: "resend@example.com",
+      token: firstCode,
+      ...caller,
     }, { origin: RP_ORIGIN });
-    expect(unknown.status).toBe(202);
-    expect(h.email.sent).toHaveLength(1);
+    expect(stale.status).toBe(400);
     const confirm = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
       email: "resend@example.com",
       token: latestOtp(h, "resend@example.com"),
+      ...caller,
     }, { origin: RP_ORIGIN });
     expect(confirm.status).toBe(200);
-
-    // Once verified, unauthenticated resend requests return 202 without sending redundant emails.
-    h.email.sent.length = 0;
-    const afterVerified = await jsonRequest(h.app, "/v1/inline/email/verify/start", {
-      email: "resend@example.com",
-    }, { origin: RP_ORIGIN });
-    expect(afterVerified.status).toBe(202);
-    expect(h.email.sent).toHaveLength(0);
   });
 
   it("resets passwords without account enumeration and rejects reset token replay", async () => {
@@ -374,6 +385,7 @@ describe("username, email, and password authentication foundations", () => {
     const verify = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
       email: "reset@example.com",
       token: latestOtp(h, "reset@example.com"),
+      ...(await rpActingFor(h, "reset-me")),
     }, { origin: RP_ORIGIN });
     expect(verify.status).toBe(200);
     h.email.sent.length = 0;

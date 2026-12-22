@@ -17,8 +17,8 @@ on this surface accepts more than one kind of authority:
 | Actor | Credential | Endpoints |
 | --- | --- | --- |
 | End user (browser, inline) | WebAuthn ceremony or emailed one-time code — no account credential required | `POST /v1/inline/*` (CORS-allowlisted, PKCE + `bindToken` bound) |
-| End user (step-up) | `Authorization: Bearer <id_token>` — a valid, unexpired ES256 id_token | `/v1/inline/credentials/add/options`, `/v1/inline/password/set`, `/v1/inline/email/verify/start`, `/v1/inline/account/*` |
-| RP backend (on behalf of a user) | `client_id` + `client_secret` (JSON body or HTTP Basic) plus the user's pairwise `sub` | `/v1/inline/password/set`, `/v1/inline/email/verify/start`, `POST /v1/token` |
+| End user (step-up) | `Authorization: Bearer <id_token>` — a valid, unexpired ES256 id_token | `/v1/inline/credentials/add/options`, `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `/v1/inline/account/*` |
+| RP backend (on behalf of a user) | `client_id` + `client_secret` (JSON body or HTTP Basic) plus the user's pairwise `sub` | `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `POST /v1/token` |
 | Operator | `Authorization: Bearer <OPERATOR_TOKEN>` | `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`, `DELETE /v1/users/:sub`, and the rest of the management surface |
 
 - The RP `CLIENT_ID`/`CLIENT_SECRET` pair does **not** authorize operator
@@ -247,31 +247,34 @@ the address usable for password login, password reset, and email OTP login.
 Unverified email is never used to link identities; if another user already
 owns the verified address the request fails with `409 conflict`.
 
-**Start.** Body: `{ "email": "…" }` plus an authentication mode:
+Both steps act on one account and need proof of it — the emailed code only shows
+who reads the inbox. Without that proof, someone could register with your user's
+address and take it over when the user follows the link. Send either:
 
-- `Authorization: Bearer <id_token>` — link the address to the signed-in user.
-- RP credentials (`client_id`/`client_secret` body or Basic) plus `sub` — RP
+- `Authorization: Bearer <id_token>` — the signed-in user.
+- RP credentials (`client_id`/`client_secret` body or Basic) plus `sub` — the RP
   on behalf of a user (`400 bad_request` without `sub`, `404 not_found` for an
   unknown/inactive subject).
-- No credentials — the unauthenticated resend path. It only re-sends when a
-  pending `verify_email` challenge already exists for that address (the normal
-  post-registration resend); this is the only branch gated by `pow` when the
-  `email` flow group is protected. Unknown or already-verified addresses get a
-  generic `202` — no enumeration signal.
 
-In every case a fresh `evt_…` token is dispatched for a resolved target and the
-response is `202 { "ok": true }`.
+Anything else is `401`. id_tokens live 120 seconds, usually less than it takes to
+open an email, so the normal setup is: the page behind the link posts the code to
+your backend, which confirms with RP credentials and the `sub` **from its own
+session**. Never take `sub` from the request. If nobody is signed in, ask the user
+to sign in first.
 
-**Confirm.** Body: `{ "email": "…", "token": "evt_…" }` — no authentication;
-the token itself is the authority. Atomically consumes the challenge and marks
-the email verified:
+**Start.** Body: `{ "email": "…" }`. Also the resend path. Sends a fresh `evt_…`
+code, voids the account's earlier ones and returns `202 { "ok": true }`.
+
+**Confirm.** Body: `{ "email": "…", "token": "evt_…" }`. Atomically consumes the
+challenge and marks the email verified. A code issued to another account is
+`invalid_code` and is not consumed:
 
 ```bash
 curl -X POST http://localhost:3000/v1/inline/email/verify/confirm \
-  -H "content-type: application/json" \
-  -d '{"email":"alice@example.com","token":"evt_…"}'
+  -u "$CLIENT_ID:$CLIENT_SECRET" -H "content-type: application/json" \
+  -d '{"sub":"…pairwise sub…","email":"alice@example.com","token":"evt_…"}'
 # → 200 { "ok": true, "email": "alice@example.com", "email_verified": true }
-# → 400 invalid_code | 409 conflict (verified elsewhere)
+# → 400 invalid_code | 401 no account proof | 409 conflict (verified elsewhere)
 ```
 
 ### Passwordless email OTP login — `POST /v1/inline/email/login/start` → `/confirm`
@@ -471,7 +474,8 @@ The code is a bearer secret, so the page behind the link must:
 
 - use no third-party scripts and send a strict `Content-Security-Policy`;
 - read the fragment, then remove it from the address bar (`history.replaceState`) and never send it to analytics;
-- not submit the code itself anywhere except to the matching `/confirm` call;
+- not submit the code itself anywhere except to the matching `/confirm` call — for `verify_email`, through your
+  backend, which confirms for the signed-in user ([Verify an email](#3-email-verification-and-passwordless-email-sign-in));
 - ask the user for their email address on reset and verify pages (the confirm calls need it);
 - for email sign-in, tell the user to finish in the original page, because the sign-in is bound to the browser
   that started it.
@@ -776,8 +780,8 @@ so two simultaneous deletes cannot both pass the guard.
 | `/v1/inline/recover/options` | 10 per IP | 600 s |
 | `/v1/inline/password/reset/start` | 10 per IP + 5 per email | 600 s |
 | `/v1/inline/password/reset/confirm` | 10 per IP + 5 per email | 600 s |
-| `/v1/inline/email/verify/start` | 10 per IP + 5 per email | 600 s |
-| `/v1/inline/email/verify/confirm` | 10 per IP + 5 per email | 600 s |
+| `/v1/inline/email/verify/start` | 10 per IP (not with RP credentials) + 5 per email | 600 s |
+| `/v1/inline/email/verify/confirm` | 10 per IP (not with RP credentials) + 5 per account | 600 s |
 | `/v1/inline/email/login/start` | 10 per IP + 5 per email | 600 s |
 | `/v1/inline/email/login/confirm` | 10 per IP | 600 s |
 | `/v1/inline/password/register` | 10 per IP + 5 per email (only when an email is given and email auth is on) | 600 s |
@@ -805,7 +809,7 @@ retentions:
 | --- | --- |
 | `authorization_codes` | consumed >24 h ago, or expired >24 h ago while unconsumed |
 | `pow_challenges` | consumed >24 h ago, or expired >24 h ago while unconsumed |
-| orphan `users` (no passkey, no password credential) | `created_at` >24 h ago |
+| orphan `users` (no passkey, no password credential, no verified email) | `created_at` >24 h ago |
 | `email_verifications` | consumed >7 d ago, or expired >7 d ago while unconsumed |
 | `registration_invites` | consumed >7 d ago, or expired >7 d ago while unconsumed |
 | `assertions` | `issued_at` >30 d ago |

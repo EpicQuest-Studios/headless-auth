@@ -279,14 +279,15 @@ describe("proof-of-work abuse protection", () => {
     expect(emailLogin.status).toBe(403);
     expect(((await emailLogin.json()) as PowErrorBody).error?.code).toBe("pow_required");
 
+    // Email verification needs account proof instead, so proof-of-work never applies to it.
     const emailVerify = await jsonRequest(
       h.app,
       "/v1/inline/email/verify/start",
       { email: "someone@example.com" },
       { origin: RP_ORIGIN },
     );
-    expect(emailVerify.status).toBe(403);
-    expect(((await emailVerify.json()) as PowErrorBody).error?.code).toBe("pow_required");
+    expect(emailVerify.status).toBe(401);
+    expect(((await emailVerify.json()) as PowErrorBody).error?.code).toBe("unauthorized");
   });
 
   it("does not gate authenticated email verification starts", async () => {

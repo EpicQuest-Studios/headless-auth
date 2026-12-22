@@ -1109,22 +1109,6 @@ export async function findActiveEmailVerificationByTokenHash(
   );
 }
 
-export async function findLatestEmailVerificationByEmailAndPurpose(
-  db: Db,
-  email: string,
-  purpose: string,
-): Promise<EmailVerificationRow | undefined> {
-  return db.get<EmailVerificationRow>(
-    `SELECT id, user_id, email, purpose, token_hash, expires_at, consumed_at, created_at
-     FROM email_verifications
-     WHERE email = ? AND purpose = ? AND consumed_at IS NULL
-     ORDER BY created_at DESC
-     LIMIT 1`,
-    email,
-    purpose,
-  );
-}
-
 export async function consumeEmailVerification(db: Db, id: string, at = now()): Promise<boolean> {
   const result = await db.run(
     `UPDATE email_verifications SET consumed_at = ?

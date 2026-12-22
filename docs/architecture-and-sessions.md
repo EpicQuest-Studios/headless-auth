@@ -772,7 +772,7 @@ so only one pod prunes per pass, and it additionally reaps expired
 | --- | --- |
 | `authorization_codes` | consumed >24 h ago, or expired >24 h ago while unconsumed |
 | `pow_challenges` | consumed >24 h ago, or expired >24 h ago while unconsumed |
-| orphan `users` (no passkey, no password credential) | `created_at` >24 h ago |
+| orphan `users` (no passkey, no password credential, no verified email) | `created_at` >24 h ago |
 | `email_verifications` | consumed >7 d ago, or expired >7 d ago while unconsumed |
 | `registration_invites` | consumed >7 d ago, or expired >7 d ago while unconsumed |
 | `assertions` | `issued_at` >30 d ago |

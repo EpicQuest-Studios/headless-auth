@@ -618,15 +618,13 @@ paths:
   /v1/inline/email/verify/start:
     post:
       tags: [relying-party]
-      summary: start email verification for an existing or newly registered user
+      summary: start or resend email verification for an authenticated account
       description: >
-        Opt-in EMAIL_AUTH_ENABLED endpoint. The normal unauthenticated resend
-        case is a pending registration email; linking an email to an existing
-        account requires a bearer id_token or RP client credentials plus sub.
-        Responses are intentionally generic for unauthenticated unknown email
-        addresses. Verification tokens are stored only as SHA-256 hashes and
-        delivered as structured secrets through EmailProvider.
-      security: [{ basicAuth: [] }, { bearerIdToken: [] }, {}]
+        Opt-in EMAIL_AUTH_ENABLED endpoint. Requires a bearer id_token, or RP
+        client credentials (HTTP Basic or JSON body) plus sub; there is no
+        anonymous resend. Verification tokens are stored only as SHA-256 hashes
+        and delivered as structured secrets through EmailProvider.
+      security: [{ basicAuth: [] }, { bearerIdToken: [] }]
       requestBody:
         required: true
         content:
@@ -635,8 +633,9 @@ paths:
       responses:
         '202': { description: verification request accepted, content: { application/json: { schema: { $ref: '#/components/schemas/OkResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/InvalidClient' }
+        '401': { description: missing or invalid id_token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: email already belongs to another user, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/email/verify/confirm:
@@ -644,9 +643,14 @@ paths:
       tags: [relying-party]
       summary: consume an email verification challenge and mark the email verified
       description: >
+        Requires the account that requested the verification: a bearer id_token,
+        or RP client credentials (HTTP Basic or JSON body) plus sub. The emailed
+        code alone is not accepted, and a code issued to another account returns
+        400 invalid_code without being consumed.
         Atomically consumes the purpose=verify_email token. If another user
         already owns the verified email the transaction fails with 409 conflict;
         unverified email is never used to merge or link identities.
+      security: [{ basicAuth: [] }, { bearerIdToken: [] }]
       requestBody:
         required: true
         content:
@@ -655,7 +659,9 @@ paths:
       responses:
         '200': { description: email verified, content: { application/json: { schema: { $ref: '#/components/schemas/EmailVerifyConfirmResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: missing or invalid id_token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: verified email conflict, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/pow/challenge:
@@ -1593,7 +1599,6 @@ components:
         sub: { type: string, description: pairwise subject when using RP client credentials }
         client_id: { type: string }
         client_secret: { type: string, format: password }
-        pow: { type: string, maxLength: 256, description: proof-of-work solution; only the unauthenticated resend path is gated when POW_ENABLED covers the email flow — bearer/RP-authenticated starts are exempt }
       additionalProperties: true
     EmailVerifyConfirmRequest:
       type: object
@@ -1601,6 +1606,9 @@ components:
       properties:
         email: { type: string, format: email, maxLength: 320 }
         token: { type: string, minLength: 6, maxLength: 128, description: one-time evt_… verification code }
+        sub: { type: string, description: pairwise subject when using RP client credentials }
+        client_id: { type: string }
+        client_secret: { type: string, format: password }
     EmailVerifyConfirmResponse:
       type: object
       required: [ok, email, email_verified]

@@ -65,4 +65,35 @@ describe("username and password credential storage", () => {
       await db.close();
     }
   });
+
+  it("does not prune users whose only sign-in method is a verified email", async () => {
+    const db = await createDb(":memory:");
+    try {
+      const old = Date.now() - 2 * 24 * 60 * 60 * 1000;
+      await insertUser(db, {
+        id: "email-only",
+        email: "email-only@example.com",
+        emailVerifiedAt: old,
+        createdAt: old,
+      });
+      const report = await pruneExpired(db, Date.now());
+      expect(report.orphanUsers).toBe(0);
+      expect((await listUsers(db)).map((user) => user.id)).toContain("email-only");
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("still prunes credential-less users whose email was never verified", async () => {
+    const db = await createDb(":memory:");
+    try {
+      const old = Date.now() - 2 * 24 * 60 * 60 * 1000;
+      await insertUser(db, { id: "unverified", email: "unverified@example.com", createdAt: old });
+      const report = await pruneExpired(db, Date.now());
+      expect(report.orphanUsers).toBe(1);
+      expect(await listUsers(db)).toHaveLength(0);
+    } finally {
+      await db.close();
+    }
+  });
 });

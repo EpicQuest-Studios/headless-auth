@@ -22,7 +22,7 @@ Universal rules:
 
 | Secret | What it authorizes/derives | Rotation cost |
 | --- | --- | --- |
-| `CLIENT_ID` + `CLIENT_SECRET` | `POST /v1/token` and the RP-credentialed `/v1/inline/*` on-behalf-of endpoints (`password/set`, `email/verify/start`) | Restart; see [below](#operator_token-and-client_secret-rotation). Changing `CLIENT_ID` itself is a [subject migration](#app_sub_pepper-migration-runbook). |
+| `CLIENT_ID` + `CLIENT_SECRET` | `POST /v1/token` and the RP-credentialed `/v1/inline/*` on-behalf-of endpoints (`password/set`, `email/verify/*`) | Restart; see [below](#operator_token-and-client_secret-rotation). Changing `CLIENT_ID` itself is a [subject migration](#app_sub_pepper-migration-runbook). |
 | `OPERATOR_TOKEN` | The operator surface — `/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, `/metrics` | Restart; [below](#operator_token-and-client_secret-rotation) |
 | `APP_SUB_PEPPER` | Pairwise `sub` derivation and `recovery_codes` HMAC digests | [Data migration runbook](#app_sub_pepper-migration-runbook) |
 | `JWKS_ENCRYPTION_KEY` | AES-256-GCM envelope encryption of the stored ES256 private JWK | [Delete-and-regenerate](#jwks_encryption_key-rotation) with a new `kid` |
@@ -100,7 +100,7 @@ configuration change plus process restart.
      (`HEADLESS_AUTH_OPERATOR_TOKEN` / `operatorTokenEnv` or `--operator-token`).
    - **`CLIENT_SECRET` consumers**: the RP backend's `/v1/token` exchange
      (`client_secret` body field or HTTP Basic), RP on-behalf-of calls to
-     `/v1/inline/password/set` and `/v1/inline/email/verify/start`, and
+     `/v1/inline/password/set` and `/v1/inline/email/verify/*`, and
      `headlessauthctl` profiles (`HEADLESS_AUTH_CLIENT_SECRET` / `clientSecretEnv`).
 4. Verify: a `POST /v1/token` exchange succeeds with the new secret, and an
    operator call (e.g. `GET /v1/stats`) succeeds with the new token.
@@ -161,7 +161,7 @@ The two visible breakages for clients:
   returning `400 invalid_code` for every pre-rotation code.
 - **Every old `sub` reference dies** — RP sessions keyed by `sub` orphan,
   on-behalf-of calls passing `sub` (`/v1/inline/password/set`,
-  `/v1/inline/email/verify/start`) return `404 not_found`, and
+  `/v1/inline/email/verify/*`) return `404 not_found`, and
   operator/`resolve` lookups by old sub fail until the column is rewritten.
 
 ### Step 0 — decide whether a migration is even needed

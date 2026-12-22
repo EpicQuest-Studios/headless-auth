@@ -305,7 +305,6 @@ export const EmailVerificationStartRequestSchema = z.object({
   sub: z.string().min(1).max(256).optional(),
   client_id: z.string().min(1).max(256).optional(),
   client_secret: z.string().min(8).max(512).optional(),
-  pow: z.string().max(256).optional(),
 });
 export type EmailVerificationStartRequest = z.infer<typeof EmailVerificationStartRequestSchema>;
 
@@ -317,6 +316,9 @@ export type EmailVerificationStartResponse = z.infer<typeof EmailVerificationSta
 export const EmailVerificationConfirmRequestSchema = z.object({
   email: EmailAddressSchema,
   token: EmailVerificationTokenSchema,
+  sub: z.string().min(1).max(256).optional(),
+  client_id: z.string().min(1).max(256).optional(),
+  client_secret: z.string().min(8).max(512).optional(),
 });
 export type EmailVerificationConfirmRequest = z.infer<typeof EmailVerificationConfirmRequestSchema>;
 

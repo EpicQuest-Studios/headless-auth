@@ -456,7 +456,7 @@ Primary endpoints:
 - `POST /v1/inline/recover/options` / `POST /v1/inline/recover/verify`
 - `POST /v1/inline/credentials/add/options` / `POST /v1/inline/credentials/add/verify`
 - `POST /v1/inline/password/register`, `/login`, `/set`, `/reset/start`, `/reset/confirm` when enabled
-- `POST /v1/inline/email/verify/start` / `POST /v1/inline/email/verify/confirm` when enabled
+- `POST /v1/inline/email/verify/start` / `POST /v1/inline/email/verify/confirm` when enabled (bearer id_token, or RP credentials plus `sub`)
 - `POST /v1/inline/email/login/start` / `POST /v1/inline/email/login/confirm` when enabled
 - `POST /v1/inline/totp/verify`; `POST /v1/inline/account/totp/enroll`, `/confirm`, `DELETE /v1/inline/account/totp`; `DELETE /v1/users/:sub/totp` — see [TOTP second factor](docs/account-management.md#totp-second-factor)
 - `POST /v1/pow/challenge` when `POW_ENABLED=true`
@@ -488,7 +488,7 @@ The authoritative machine-readable contract is [openapi/openapi.yaml](openapi/op
 | `register` | `/v1/inline/register/options`, `/v1/inline/password/register` |
 | `recovery` | `/v1/inline/recover/options` |
 | `password` | `/v1/inline/password/login`, `/v1/inline/password/reset/start` |
-| `email` | `/v1/inline/email/login/start`, `/v1/inline/email/verify/start` (unauthenticated resend path only; bearer/RP-authenticated starts are exempt) |
+| `email` | `/v1/inline/email/login/start` |
 
 Verify/confirm endpoints are not gated because they require prior state that itself costs proof-of-work to obtain. When a solution is missing or invalid, protected endpoints return `403` with `pow_required`/`pow_invalid` and embed a fresh single-use challenge in the error envelope, so clients solve and retry without an extra roundtrip; `POST /v1/pow/challenge` exists for prefetching and non-SDK clients. Challenges are single-use, expire after `POW_CHALLENGE_TTL_SECONDS`, and are purged by the janitor. The browser SDK solves challenges transparently with a time-sliced solver (the UI never freezes) and `<headless-auth-login>` shows a "Verifying your browser…" status while solving; `onPowProgress` is available for custom progress UI.
 
@@ -506,7 +506,7 @@ The janitor (`pruneExpired`) runs at boot and every 60 seconds — a single-winn
 | --- | --- |
 | `authorization_codes` | consumed more than 24 h ago, or expired more than 24 h ago while unconsumed |
 | `pow_challenges` | consumed more than 24 h ago, or expired more than 24 h ago while unconsumed |
-| orphan `users` (no passkey and no password credential) | `created_at` older than 24 h |
+| orphan `users` (no passkey, password credential or verified email) | `created_at` older than 24 h |
 | `email_verifications` | consumed more than 7 days ago, or expired more than 7 days ago while unconsumed |
 | `registration_invites` | consumed more than 7 days ago, or expired more than 7 days ago while unconsumed |
 | `assertions` | `issued_at` older than 30 days |

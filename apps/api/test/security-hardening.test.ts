@@ -201,12 +201,22 @@ async function registerVerifiedPasswordUser(h: Harness, username: string, email:
   const confirm = await jsonRequest(
     h.app,
     "/v1/inline/email/verify/confirm",
-    { email, token: evt },
+    { email, token: evt, ...(await rpActingFor(h, username)) },
     { origin: RP_ORIGIN },
   );
   expect(confirm.status).toBe(200);
   const token = await exchange(h, regBody.code, verifier);
   return { token, sub: String(decodeClaims(token).sub) };
+}
+
+/** RP client credentials acting for `username`, as an RP backend sends them. */
+async function rpActingFor(h: Harness, username: string) {
+  const user = await getUserByUsername(h.db, username);
+  return {
+    client_id: h.env.CLIENT_ID,
+    client_secret: h.env.CLIENT_SECRET,
+    sub: user!.pairwise_sub!,
+  };
 }
 
 async function currentTotpCode(h: Harness, username: string, offset = 0): Promise<string> {
@@ -497,7 +507,11 @@ describe("security hardening regressions", () => {
         await jsonRequest(
           hPow.app,
           "/v1/inline/email/verify/confirm",
-          { email: "victim@example.com", token: evt },
+          {
+            email: "victim@example.com",
+            token: evt,
+            ...(await rpActingFor(hPow, "powvictim")),
+          },
           { origin: RP_ORIGIN },
         )
       ).status,

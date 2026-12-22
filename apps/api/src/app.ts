@@ -147,7 +147,8 @@ redirect_uri } PKCE exchange shape. Login identifiers are normalized usernames o
 verified email addresses only; failures use generic 401 invalid_credentials.
 EMAIL_AUTH_ENABLED=true exposes POST /v1/inline/email/verify/start and confirm plus
 POST /v1/inline/email/login/start and confirm. Unverified email never signs in or
-links identities; passwordless email login dispatches a one-time eml_… code only
+links identities. Both verify steps need a bearer id_token or RP credentials+sub;
+the emailed code alone is not accepted. Passwordless email login dispatches a one-time eml_… code only
 for active users with verified email while the start endpoint returns generic 202
 responses. Password-issued id_tokens use acr urn:headless-auth:acr:password and amr
 ["pwd"], email-OTP id_tokens use acr urn:headless-auth:acr:email and amr ["otp"];
