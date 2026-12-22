@@ -118,13 +118,22 @@ Serve the element bundle from the authentication service and place the component
 </headless-auth-login>
 ```
 
-Inline mode is intrinsic and default: registration, sign-in, and recovery all run WebAuthn directly on your relying-party origin (`rpId = redirect_uri` hostname). There is no hosted `/authorize` page and no broker session cookie.
+Everything runs inline on your relying-party origin; WebAuthn uses `rpId = redirect_uri` hostname. There is no hosted `/authorize` page and no broker session cookie.
 
-When `REGISTRATION_MODE=invite`, pass the RP-minted token with the `invite-token` attribute (or let the element reveal its invite input after an `invite_required` response):
+The element shows **every sign-in method the server has enabled**: passkeys always, plus passwords with `PASSWORD_AUTH_ENABLED` and emailed codes with `EMAIL_AUTH_ENABLED`. It covers sign-in, sign-up, password reset, passkey recovery and the TOTP step, and hides sign-up when `REGISTRATION_MODE=closed`. Optional attributes:
 
-```html
-<headless-auth-login invite-token="pki_..." ...></headless-auth-login>
-```
+| Attribute | Effect |
+| --- | --- |
+| `methods="passkey email"` | Show only these of the enabled methods |
+| `mode` | First screen: `signin` (default), `register` or `recover` |
+| `label` | Text of the passkey sign-in button |
+| `invite-token` | Prefills the invite field shown when `REGISTRATION_MODE=invite` |
+| `hide-links` | Hides the sign-up and recovery links, for pages with their own |
+| `disabled` | Disables the form |
+
+Style it with `::part(button)`, `::part(input)` and the `--headless-auth-*` custom properties, such as `--headless-auth-bg`, `--headless-auth-fg` and `--headless-auth-radius`.
+
+On success the element fires `headless-auth-success`, then goes to `redirect-uri` unless you call `preventDefault()`. Failures fire `headless-auth-error` with `{ message, code }`. After a password sign-up with an email address, `event.detail.emailVerificationRequired` is `true`: ask for the emailed code and let **your backend** confirm it, as the [demo](apps/demo/src/index.ts) does. Until then the user signs in with their username.
 
 By default the element is unbranded. To display the optional attribution badge, add `show-badge`:
 
@@ -136,11 +145,24 @@ Headless exports are available from the same module:
 
 ```ts
 import {
+  // Passkeys
   signInInline,
   registerInline,
   recoverInline,
   addCredentialInline,
+  // Passwords
+  signInWithPasswordInline,
+  registerWithPasswordInline,
+  startPasswordResetInline,
+  confirmPasswordResetInline,
+  // Emailed codes and the TOTP step
+  startEmailSignInInline,
+  confirmEmailSignInInline,
+  verifyTotpInline,
+  // Your callback page, and what the server has enabled
   consumePending,
+  getInlineConfig,
+  // Account settings
   getAccountCredentials,
   revokeAccountCredential,
   rotateRecoveryCodes,
@@ -151,7 +173,19 @@ import {
 } from "http://localhost:3000/v1/elements.js";
 ```
 
-The last four helpers wrap the `/v1/inline/account/*` self-service surface (see [Credential lifecycle](#credential-lifecycle)) and take `{ apiUrl, accountToken }`.
+Password and email sign-in return either the usual result or, for accounts with TOTP, a challenge to finish:
+
+```ts
+const base = { apiUrl, clientId, redirectUri };
+let result = await signInWithPasswordInline({ ...base, identifier, password });
+if (result.totpRequired) {
+  const code = await askForCode(); // your own prompt
+  result = await verifyTotpInline({ ...base, challenge: result, code }); // or { recoveryCode }
+}
+location.href = result.redirect;
+```
+
+The account settings helpers wrap the `/v1/inline/account/*` self-service surface (see [Credential lifecycle](#credential-lifecycle)) and take `{ apiUrl, accountToken }`.
 
 A successful ceremony produces `{ code, codeVerifier, state, nonce, redirect }`. Registration/recovery also returns ten single-use `pkr-…` recovery codes exactly once. Pass `accountName` to choose the name the user's password manager shows for the new passkey; the service never stores it. Invite-gated registration accepts the token as `inviteToken`:
 
@@ -456,6 +490,7 @@ The JWKS ES256 keypair is generated automatically on first boot. The private JWK
 
 Primary endpoints:
 
+- `GET /v1/inline/config` — enabled sign-in methods and registration mode, for login forms
 - `POST /v1/inline/auth/options` / `POST /v1/inline/auth/verify`
 - `POST /v1/inline/register/options` / `POST /v1/inline/register/verify`
 - `POST /v1/inline/recover/options` / `POST /v1/inline/recover/verify`

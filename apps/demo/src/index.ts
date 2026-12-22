@@ -33,7 +33,9 @@ const page = (title: string, body: string) => `<!doctype html>
   body{background:#0b0e14;color:#e6e9ef;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;display:grid;place-items:center;min-height:100vh;margin:0;padding:16px;-webkit-font-smoothing:antialiased}
   .card{background:#131722;border:1px solid #232a3a;border-radius:12px;padding:32px;max-width:520px;width:100%}
   h1{font-size:18px;font-weight:600;letter-spacing:-.02em;margin:0 0 6px}.sub{color:#8b93a7;font-size:13px;line-height:1.55;margin:0 0 20px}
-  a{color:#4f7cff} code{background:#1c2233;padding:2px 6px;border-radius:4px;font-size:12px;word-break:break-all}
+  a{color:#8aa6ff} label{display:block;font-size:13px;margin:0 0 12px} label input{display:block;width:100%;margin-top:4px;padding:10px;border:1px solid #6b7489;border-radius:8px;background:none;color:inherit;font:inherit;font-size:16px}
+  .btn{background:#e6e9ef;color:#0b0e14;border:0;border-radius:8px;padding:11px 18px;font:inherit;font-weight:600;cursor:pointer}
+  headless-auth-login{max-width:none;--headless-auth-bg:#e6e9ef;--headless-auth-bg-hover:#fff;--headless-auth-fg:#0b0e14} code{background:#1c2233;padding:2px 6px;border-radius:4px;font-size:12px;word-break:break-all}
   pre{background:#1c2233;padding:12px;border-radius:8px;font-size:12px;overflow:auto}
 </style></head><body><main class="card">${body}</main></body></html>`;
 
@@ -59,7 +61,7 @@ app.get("/", (c) => {
     page(
       "login",
       `<h1>Demo relying-party site</h1>
-<p class="sub">Origin: <code>${esc(origin)}</code> — background passkey broker: <code>${esc(API_URL)}</code>. Zero password, zero email, zero redirect out of this site.</p>
+<p class="sub">Origin: <code>${esc(origin)}</code> — authentication service: <code>${esc(API_URL)}</code>. The form shows every method that service has enabled, without leaving this site.</p>
 <headless-auth-login api-url="${esc(API_URL)}" client-id="${esc(CLIENT_ID)}" redirect-uri="${esc(origin)}/callback"></headless-auth-login>`,
     ),
   );
@@ -146,7 +148,48 @@ app.post("/api/exchange", async (c) => {
   }
 });
 
-app.get("/app", (c) => {
+// The emailed code proves the address, and this server proves whose account it is:
+// `sub` comes from the session, never from the request.
+app.post("/verify-email", async (c) => {
+  const sub = sessions.get(getCookie(c)["headless_auth_demo"] ?? "")?.sub;
+  if (!sub) return c.redirect("/");
+  const form = await c.req.parseBody();
+  const res = await fetch(`${API_URL}/v1/inline/email/verify/confirm`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      email: String(form.email ?? ""),
+      token: String(form.token ?? "").trim(),
+      sub,
+      client_id: CLIENT_ID,
+      client_secret: SECRET,
+    }),
+  });
+  return c.redirect(res.ok ? "/app?email=verified" : "/app?email=failed");
+});
+
+async function emailEnabled(): Promise<boolean> {
+  const res = await fetch(`${API_URL}/v1/inline/config`).catch(() => null);
+  const config = (await res?.json().catch(() => null)) as { methods?: string[] } | null;
+  return config?.methods?.includes("email") ?? false;
+}
+
+const verifyEmailForm = (result: string | undefined) => `
+<h1>Verify your email</h1>
+<p class="sub" role="status">${
+  result === "verified"
+    ? "Email verified. You can now sign in with it and reset your password."
+    : result === "failed"
+      ? "That code did not work for this email address. Check both and try again."
+      : "If you signed up with an email address, enter the code we sent to it."
+}</p>
+<form method="post" action="/verify-email">
+  <label>Email <input type="email" name="email" autocomplete="email" required></label>
+  <label>Code from the email <input name="token" autocomplete="one-time-code" required></label>
+  <button class="btn" type="submit">Verify email</button>
+</form>`;
+
+app.get("/app", async (c) => {
   const sid = getCookie(c)["headless_auth_demo"];
   const claims = sid ? sessions.get(sid) : undefined;
   if (!claims) return c.redirect("/");
@@ -157,7 +200,8 @@ app.get("/app", (c) => {
 <p class="sub">Your pairwise subject (unlinkable across sites):</p>
 <code>${esc(claims.sub ?? "")}</code>
 <pre>${esc(JSON.stringify(claims, null, 2))}</pre>
-<form method="post" action="/logout" style="margin:0"><p class="sub"><button type="submit" style="background:none;border:0;padding:0;color:#4f7cff;font:inherit;cursor:pointer;text-decoration:underline">log out</button> · session is local to this demo site</p></form>`,
+${(await emailEnabled()) ? verifyEmailForm(c.req.query("email")) : ""}
+<form method="post" action="/logout" style="margin:20px 0 0"><p class="sub"><button type="submit" style="background:none;border:0;padding:0;color:#4f7cff;font:inherit;cursor:pointer;text-decoration:underline">log out</button> · session is local to this demo site</p></form>`,
     ),
   );
 });

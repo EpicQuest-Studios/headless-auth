@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
-import { AccountNameSchema } from "@headless-auth/contracts";
+import { powProtectsGroup } from "@headless-auth/config";
+import { AccountNameSchema, type InlineConfigResponse } from "@headless-auth/contracts";
 import { z } from "zod";
 import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import {
@@ -202,7 +203,7 @@ export function inlineRoutes(deps: AppDeps) {
     const requestOrigin = c.req.header("origin");
     if (requestOrigin && isOriginAllowed(deps.env, requestOrigin)) {
       c.header("access-control-allow-origin", normalizeOrigin(requestOrigin).origin);
-      c.header("access-control-allow-methods", "POST, OPTIONS");
+      c.header("access-control-allow-methods", "GET, POST, OPTIONS");
       c.header("access-control-allow-headers", "content-type, authorization");
       c.header("access-control-max-age", "600");
       c.header("vary", "Origin");
@@ -242,6 +243,25 @@ export function inlineRoutes(deps: AppDeps) {
           : "redirect_uri origin is not allowed";
     return c.json(err(validation.error, message), validation.status);
   };
+
+  // ── What the login element should offer ──────────────────────────────────
+  app.get("/v1/inline/config", (c) => {
+    const origin = c.req.header("origin");
+    if (origin && !isOriginAllowed(deps.env, origin)) {
+      return c.json(err("invalid_origin", "origin is not allowed"), 403);
+    }
+    const config: InlineConfigResponse = {
+      methods: [
+        "passkey",
+        ...(deps.env.PASSWORD_AUTH_ENABLED ? (["password"] as const) : []),
+        ...(deps.env.EMAIL_AUTH_ENABLED ? (["email"] as const) : []),
+      ],
+      registration: deps.env.REGISTRATION_MODE,
+      password_min_length: deps.env.PASSWORD_MIN_LENGTH,
+      login_pow: powProtectsGroup(deps.env, "login"),
+    };
+    return c.json(config);
+  });
 
   // ── Inline login: options ────────────────────────────────────────────────
   app.post("/v1/inline/auth/options", async (c) => {

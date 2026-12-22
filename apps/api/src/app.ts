@@ -86,8 +86,19 @@ the cancelable \`headless-auth-success\`
 event to receive \`{ code, codeVerifier, state, nonce, recoveryCodes }\` in-page,
 or allow the default navigation to \`redirect_uri?code=…&state=…\`.
 
+The element shows every sign-in method the server has enabled (GET
+/v1/inline/config): passkey, password (with sign-up and reset), emailed code and
+the TOTP step. Narrow it with methods="passkey email". After a password sign-up
+with an email, detail.emailVerificationRequired is true: send the emailed code to
+your backend, which confirms it at /v1/inline/email/verify/confirm with its
+client credentials and the sub from its own session.
+
 Headless SDK exports: \`signInInline\`, \`registerInline\`, \`recoverInline\`,
-\`addCredentialInline\`, \`consumePending\`, plus the self-service account
+\`addCredentialInline\`, \`signInWithPasswordInline\`,
+\`registerWithPasswordInline\`, \`startPasswordResetInline\`,
+\`confirmPasswordResetInline\`, \`startEmailSignInInline\`,
+\`confirmEmailSignInInline\`, \`verifyTotpInline\`, \`getInlineConfig\`,
+\`consumePending\`, plus the self-service account
 helpers \`getAccountCredentials\`, \`revokeAccountCredential\`,
 \`rotateRecoveryCodes\`, and \`deleteAccount\` (each takes \`{ apiUrl,
 accountToken }\`). \`addCredentialInline\` runs the passkey-gated two-phase ceremony
@@ -425,7 +436,9 @@ export function buildApp(
       c.req.path.startsWith("/v1/email/") ||
       c.req.path.startsWith("/v1/roles") ||
       c.req.path.startsWith("/v1/groups");
-    const limit = serverToServer ? 300 : 30;
+    // Loaded with every login page, so an office behind one address needs more room.
+    const pageLoad = c.req.path === "/v1/inline/config";
+    const limit = serverToServer ? 300 : pageLoad ? 120 : 30;
     if (limiter) {
       const bucketPath = c.req.path.split("/").slice(0, 4).join("/");
       const remaining = await limiter.check(`${extractIp(c)}:${bucketPath}`, limit, 60);

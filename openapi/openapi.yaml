@@ -43,6 +43,22 @@ tags:
   - name: operations
     description: health, discovery, static integration assets, and metrics
 paths:
+  /v1/inline/config:
+    get:
+      tags: [relying-party]
+      summary: what a login form for this deployment should offer
+      description: >
+        Public and free of secrets. Browser-callable from ALLOWED_ORIGINS only.
+        The login element loads it to decide what to show. Limited to 120
+        requests a minute per IP.
+      responses:
+        '200':
+          description: enabled sign-in methods and registration settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InlineConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/auth/options:
     post:
       tags: [relying-party]
@@ -1549,6 +1565,14 @@ components:
         expires_in: { type: integer }
         state: { type: string }
         redirect_uri: { type: string }
+    InlineConfig:
+      type: object
+      required: [methods, registration, password_min_length, login_pow]
+      properties:
+        methods: { type: array, items: { type: string, enum: [passkey, password, email] } }
+        registration: { type: string, enum: [open, invite, closed], description: REGISTRATION_MODE }
+        password_min_length: { type: integer }
+        login_pow: { type: boolean, description: passkey sign-in needs a proof-of-work solution }
     InlineInit:
       type: object
       required: [client_id, redirect_uri, code_challenge]

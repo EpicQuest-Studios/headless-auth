@@ -177,6 +177,11 @@ await addCredentialInline({
 
 ## 2. Setting, changing, and resetting a password
 
+The login element covers password sign-up, sign-in and reset. For your own forms,
+the SDK has `registerWithPasswordInline`, `signInWithPasswordInline`,
+`startPasswordResetInline` and `confirmPasswordResetInline`. Their
+requests are described below.
+
 All `/v1/inline/password/*` endpoints require `PASSWORD_AUTH_ENABLED=true` and
 otherwise return `404 feature_disabled`. Password strength is enforced against
 `PASSWORD_MIN_LENGTH` (`400 password_too_weak`). Passwords and hashes are never

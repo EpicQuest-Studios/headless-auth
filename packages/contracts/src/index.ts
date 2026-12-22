@@ -299,6 +299,16 @@ export const AccountNameSchema = z
   .max(64)
   .regex(/^[^\p{Cc}\u202a-\u202e\u2066-\u2069]+$/u, "account_name contains unsupported characters");
 
+/** What a login form for this deployment should offer. Public; holds no secrets. */
+export const InlineConfigResponseSchema = z.object({
+  methods: z.array(z.enum(["passkey", "password", "email"])),
+  registration: z.enum(["open", "invite", "closed"]),
+  password_min_length: z.number().int(),
+  /** Passkey sign-in needs a proof-of-work solution. */
+  login_pow: z.boolean(),
+});
+export type InlineConfigResponse = z.infer<typeof InlineConfigResponseSchema>;
+
 export const PasswordSecretSchema = z.string().min(1).max(128);
 export const EmailAddressSchema = z.email().max(320);
 export const EmailVerificationTokenSchema = z.string().min(6).max(128);

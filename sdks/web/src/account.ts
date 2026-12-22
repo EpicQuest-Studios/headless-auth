@@ -1,0 +1,197 @@
+import { apiError } from "./core.js";
+
+export interface AccountRequestOptions {
+  apiUrl: string;
+  /**
+   * `account_token` your backend received from `POST /v1/token` with
+   * `scope: "account"`. It expires 15 minutes after the sign-in (then `401
+   * unauthorized`) and can delete the account: keep it in memory only.
+   */
+  accountToken: string;
+}
+
+export interface AccountCredentialDescriptor {
+  credentialId: string;
+  deviceName: string | null;
+  transports: string[];
+  aaguid: string | null;
+  backupEligible: boolean | null;
+  backupState: boolean | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface AccountCredentialsResponse {
+  sub: string;
+  username: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  hasPassword: boolean;
+  totpEnabled: boolean;
+  credentials: AccountCredentialDescriptor[];
+}
+
+export interface RevokeCredentialResponse {
+  ok: true;
+  remainingCredentials: number;
+}
+
+export interface RotateRecoveryCodesResponse {
+  /** Exactly ten fresh single-use pkr-… codes — returned once, then never again. */
+  recoveryCodes: string[];
+}
+
+export interface TotpEnrollResponse {
+  /** Base32 secret for manual entry into an authenticator app. */
+  secret: string;
+  /** Render as a QR code. */
+  otpauth_uri: string;
+}
+
+export interface TotpConfirmResponse {
+  ok: true;
+  /** Present only when the account had no unused recovery codes — shown once. */
+  recoveryCodes?: string[] | undefined;
+}
+
+export interface EraseAccountResponse {
+  ok: true;
+  erased: true;
+}
+
+async function accountFetch(
+  opts: AccountRequestOptions,
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  const base = opts.apiUrl.replace(/\/$/, "");
+  const authorization = `Bearer ${opts.accountToken}`;
+  return fetch(`${base}${path}`, {
+    method,
+    ...(body === undefined
+      ? { headers: { authorization } }
+      : {
+          headers: { authorization, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+  });
+}
+
+/** List the signed-in account's passkeys plus username/email/password metadata. */
+export async function getAccountCredentials(
+  opts: AccountRequestOptions,
+): Promise<AccountCredentialsResponse> {
+  const res = await accountFetch(opts, "GET", "/v1/inline/account/credentials");
+  const json = (await res.json().catch(() => ({}))) as AccountCredentialsResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || typeof json.sub !== "string" || !Array.isArray(json.credentials)) {
+    throw apiError(json, "Failed to load account credentials");
+  }
+  return json;
+}
+
+/**
+ * Revoke one of the signed-in account's own passkeys. Requires a fresh
+ * `auth_time` (≤ 15 min). Fails with `last_credential` (409) when the target
+ * is the account's final sign-in method — add another credential or delete
+ * the account instead.
+ */
+export async function revokeAccountCredential(
+  opts: AccountRequestOptions & { credentialId: string },
+): Promise<RevokeCredentialResponse> {
+  const res = await accountFetch(
+    opts,
+    "DELETE",
+    `/v1/inline/account/credentials/${encodeURIComponent(opts.credentialId)}`,
+  );
+  const json = (await res.json().catch(() => ({}))) as RevokeCredentialResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || json.ok !== true) {
+    throw apiError(json, "Failed to revoke passkey");
+  }
+  return json;
+}
+
+/**
+ * Replace all of the account's recovery codes with ten fresh pkr-… codes.
+ * The new codes are returned exactly
+ * once — show them to the user immediately; they cannot be fetched again.
+ */
+export async function rotateRecoveryCodes(
+  opts: AccountRequestOptions,
+): Promise<RotateRecoveryCodesResponse> {
+  const res = await accountFetch(opts, "POST", "/v1/inline/account/recovery-codes/rotate");
+  const json = (await res.json().catch(() => ({}))) as RotateRecoveryCodesResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || !Array.isArray(json.recoveryCodes)) {
+    throw apiError(json, "Failed to rotate recovery codes");
+  }
+  return json;
+}
+
+/**
+ * Start TOTP set-up. Nothing is enforced until {@link confirmTotp} succeeds.
+ */
+export async function enrollTotp(opts: AccountRequestOptions): Promise<TotpEnrollResponse> {
+  const res = await accountFetch(opts, "POST", "/v1/inline/account/totp/enroll");
+  const json = (await res.json().catch(() => ({}))) as TotpEnrollResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || typeof json.secret !== "string") {
+    throw apiError(json, "Failed to start TOTP set-up");
+  }
+  return json;
+}
+
+/** Turn TOTP on by proving one authenticator code. */
+export async function confirmTotp(
+  opts: AccountRequestOptions & { code: string },
+): Promise<TotpConfirmResponse> {
+  const res = await accountFetch(opts, "POST", "/v1/inline/account/totp/confirm", {
+    code: opts.code,
+  });
+  const json = (await res.json().catch(() => ({}))) as TotpConfirmResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || json.ok !== true) {
+    throw apiError(json, "Failed to enable TOTP");
+  }
+  return json;
+}
+
+/** Turn TOTP off. Requires a current TOTP or recovery code. */
+export async function disableTotp(
+  opts: AccountRequestOptions & ({ code: string } | { recoveryCode: string }),
+): Promise<{ ok: true }> {
+  const payload = "code" in opts ? { code: opts.code } : { recovery_code: opts.recoveryCode };
+  const res = await accountFetch(opts, "DELETE", "/v1/inline/account/totp", payload);
+  const json = (await res.json().catch(() => ({}))) as { ok: true } & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || json.ok !== true) {
+    throw apiError(json, "Failed to disable TOTP");
+  }
+  return json;
+}
+
+/**
+ * Permanently erase the signed-in account (GDPR Art. 17): the user row,
+ * passkeys, password credential, recovery codes, email verification rows, and
+ * RBAC assignments are deleted. Irreversible — clear the RP session afterwards.
+ */
+export async function deleteAccount(
+  opts: AccountRequestOptions,
+): Promise<EraseAccountResponse> {
+  const res = await accountFetch(opts, "DELETE", "/v1/inline/account");
+  const json = (await res.json().catch(() => ({}))) as EraseAccountResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || json.ok !== true || json.erased !== true) {
+    throw apiError(json, "Failed to erase account");
+  }
+  return json;
+}
