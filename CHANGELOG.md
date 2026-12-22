@@ -1,0 +1,208 @@
+# Release notes
+
+headless-auth is at 0.x and makes clean breaks: a minor version can contain
+breaking changes, and the old way is removed rather than kept alongside.
+
+**Upgrading?** Go through every version between yours and the new one, oldest
+first. Each breaking change says what to look for in your app, what to change,
+and, where nothing would fail visibly, what goes wrong if you skip it.
+
+- [0.5.0](#050--2026-12-22)
+- [0.4.0](#040--2026-12-22)
+- 0.3.2 and earlier: see the git history
+
+## 0.5.0 — 2026-12-22
+
+Closes the remaining findings of a security review: account lockouts, weak
+passwords, revealing sign-up answers, silent account changes and lost webhooks.
+
+### Breaking changes
+
+#### Sign-up no longer reports a taken email
+
+`POST /v1/inline/password/register` and `POST /v1/inline/email/verify/start`
+answer the same for a taken address as for a free one. The address is not
+attached, no code is sent, and its owner is told by email.
+
+- **Look for:** `email_taken`, a `409` from `email/verify/start`, and messages
+  such as "email confirmed" or "email available" after sign-up.
+- **Change:** remove the `email_taken` handling. After sign-up, say that a code is
+  on its way and to check the inbox. Treat an email as the user's only once it is
+  verified.
+- **If you skip it:** nothing fails, but people may be told that an address is
+  theirs when it is not.
+- `409 username_taken` is unchanged. `POST /v1/users` and `/v1/users/import`
+  (operator only) still report `email_taken`.
+- Without `EMAIL_AUTH_ENABLED`, the email given at sign-up is ignored: ask for a
+  username.
+
+#### Easy-to-guess passwords are refused
+
+A new password made only of common words, keyboard runs, repeats or the account's
+own details gets `400 password_too_common`. Existing and imported passwords keep
+working.
+
+- **Look for:** `password_too_weak`, in every form that sets a password: sign-up,
+  reset, change, and operator tools.
+- **Change:** handle `password_too_common` next to it. Replace test and seed
+  passwords such as `password1234`.
+- **Optional:** set `PASSWORD_BLOCKLIST_FILE` to refuse more passwords, one per line.
+
+#### Recovery removes the old password too
+
+Using a recovery code now removes the password together with the old passkeys.
+
+- **Look for:** your `/v1/inline/recover/verify` or `recoverInline` handling.
+- **Change:** when the response has `passwordRemoved: true`, offer to set a new
+  password. Send `revoke_existing: false` to keep the passkeys and the password.
+- **If you skip it:** people try their old password after recovery and get
+  `401 invalid_credentials`.
+
+#### Webhooks can repeat, and there are more of them
+
+Events are queued in the database and retried for 72 hours, instead of being sent
+once and lost on failure. Only relevant when `EVENT_WEBHOOK_URL` is set.
+
+- **Look for:** the handler that checks `X-Headless-Auth-Signature`.
+- **Change:**
+  - Store each event `id` and skip those you have already handled.
+  - Don't rely on arrival order; compare `occurredAt`.
+  - Allow `sub` to be `null`, as it is for `group.role.assigned` and
+    `group.role.revoked`.
+  - Answer `2xx` to event types you don't use. Newly sent: `credential.enrolled`,
+    `credential.added`, `credentials.purged_on_recovery`, `user.role.assigned`,
+    `user.group.assigned`, `group.role.assigned`, `group.role.revoked`.
+  - Answer within 5 seconds. Anything but `2xx` is sent again.
+- **If you skip it:** an event may be processed twice, or a handler may crash on
+  `null` and receive the same event for three days.
+- `token.exchanged` was listed as a webhook but never sent. It is in the audit log
+  only.
+
+#### Account changes email the owner
+
+A verified address now gets a notice when its email, password or passkeys change,
+when TOTP is turned off, or when a recovery code is used. There is no off switch.
+
+- **Look for:** `EMAIL_PROVIDER=webhook` and the service that receives those mails.
+- **Change:** accept messages without `code`, and the new `kind` values
+  `email_changed`, `password_changed`, `passkey_added`, `passkey_removed`,
+  `account_recovered`, `totp_disabled` and `address_in_use`.
+- **Optional:** reword them in `EMAIL_TEMPLATES_FILE`.
+- In code that uses `@headless-auth/email`: `renderCodeEmail` is now `renderEmail`,
+  `CodeEmailInput` is now `EmailContent`, and `code` is optional.
+
+#### A mismatched `RP_ID` stops startup
+
+This applies only with `RP_ID_MODE=configured`. The default, `origin`, is not
+affected.
+
+- **Look for:** `RP_ID` (`auth.rpId` in a `CONFIG_FILE`) and `ALLOWED_ORIGINS`.
+- **Change:** `RP_ID` must be the host, or a parent domain, of every allowed origin:
+  `example.com` for `https://app.example.com`, not `auth.example.com`. The
+  Kubernetes example had this mistake; check it if you copied from it.
+
+### Added
+
+- Failed passwords, TOTP codes and recovery codes are in the audit log as
+  `password.login_failed`, `totp.verify_failed` and `recovery_code.verify_failed`.
+- Password sign-in, sign-up and reset return a `device_token`. Send it with the next
+  password sign-in, and other people's wrong guesses cannot lock that device out.
+  The SDK and login element do this for you.
+- `TOKEN_RATE_LIMIT_PER_MINUTE` sets the `/v1/token` limit per IP. The default is
+  3000; it was fixed at 300.
+- Metrics for the webhook queue: `headless_auth_webhook_outbox_pending`,
+  `headless_auth_webhook_outbox_oldest_age_seconds` and
+  `headless_auth_event_webhook_submissions_total`.
+
+### Fixed
+
+- Junk requests can no longer block someone else's password reset.
+- Rate limits count an IPv6 /64 as one address.
+- CI runs the PostgreSQL tests.
+
+### Database
+
+A `webhook_outbox` table is created at startup. There is nothing to run by hand.
+
+## 0.4.0 — 2026-12-22
+
+Users can be suspended, created and imported, the login element covers every
+sign-in method, and two serious bugs are fixed.
+
+### Security fixes
+
+- **Email hijack.** The emailed code alone could confirm an address, so someone who
+  registered with your address could have it verified on their own account.
+  Verification now needs proof of the account.
+- **Deleted accounts.** The cleanup job deleted users older than 24 hours who had a
+  verified email but no passkey or password. They are now kept. Accounts already
+  deleted can only come back from a backup, and those deletions left no audit event.
+
+### Breaking changes
+
+#### An account token replaces the `id_token` for account changes
+
+`/v1/inline/account/*`, `/v1/inline/credentials/add/options`,
+`/v1/inline/password/set` and `/v1/inline/email/verify/*` no longer accept an
+`id_token`.
+
+- **Look for:** `id_token` sent as `Authorization: Bearer`, `idToken:` passed to SDK
+  functions, and `--id-token` or `HEADLESS_AUTH_ID_TOKEN` in scripts.
+- **Change:**
+  - When the user opens their settings, have your backend add `scope: "account"` to
+    its `/v1/token` call, and use the `account_token` it returns.
+  - SDK: pass `accountToken` instead of `idToken`.
+  - CLI: use `--account-token` or `HEADLESS_AUTH_ACCOUNT_TOKEN`.
+- The token works until 15 minutes after the sign-in and can delete the account.
+  Keep it in memory and don't ask for it on ordinary sign-ins.
+
+#### Email verification needs proof of the account
+
+Starting and confirming a verification returns `401` without an account token, or
+your client credentials plus the user's `sub`. The anonymous resend is gone.
+
+- **Look for:** browser calls to `/v1/inline/email/verify/start` and `/confirm`.
+- **Change:** have the page behind the emailed link send the code to your backend,
+  which confirms it with the client credentials. Take `sub` from your own session,
+  never from the request, or the hijack above becomes possible again.
+
+#### `assertion` is gone from the `/v1/token` response
+
+- **Look for:** `.assertion` where your backend reads the token response.
+- **Change:** read `id_token`; it held the same value. The WebAuthn `assertion` in
+  passkey requests is unrelated and unchanged.
+
+#### Request bodies accept snake_case only
+
+- **Look for:** these names in JSON sent to headless-auth: `clientId`,
+  `clientSecret`, `redirectUri`, `codeChallenge`, `recoveryCode`, `inviteToken`,
+  `totpToken`, `deviceName`, `revokeExisting`, `actionContext`,
+  `authorizationDetails`, `expiresInSeconds`.
+- **Change:** use `client_id`, `client_secret`, `redirect_uri` and so on;
+  `authorizationDetails` becomes `action_context`. SDK options stay camelCase.
+
+#### The login element shows every enabled method
+
+`<headless-auth-login>` reads `GET /v1/inline/config` and shows each sign-in method
+the server has enabled, not only passkeys. Its `start()` method is gone.
+
+- **Look for:** `.start()` calls, and pages that have their own password or email
+  form next to the element.
+- **Change:** let people use the element's own buttons, or call `signInInline`. Set
+  `methods="passkey"` to keep showing passkeys only.
+- **If you skip it:** a page with its own form shows two.
+
+### Added
+
+- Suspend and reactivate users: `POST /v1/users/:sub/suspend` and `/reactivate`, with
+  matching `headlessauthctl` commands. End your own sessions on `user.suspended`.
+- Create and import users with bcrypt or argon2id password hashes: `POST /v1/users`,
+  `POST /v1/users/import`, `headlessauthctl users create` and `users import`. Until an
+  imported bcrypt user first signs in, slower wrong-password replies can reveal that
+  the account exists.
+- SDK functions for password, email code and TOTP sign-in, sign-up and reset.
+- Readable passkey names from `account_name` (`accountName` in the SDK). The name is
+  never stored on the server.
+- Passkey autofill in username and email fields: `autofillSignInInline`, built into
+  the login element.
+- Settings from a YAML file with `CONFIG_FILE`, including OpenTelemetry.

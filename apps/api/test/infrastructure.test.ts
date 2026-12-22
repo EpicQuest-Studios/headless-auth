@@ -474,6 +474,7 @@ describe("HTTP surface, documentation assets, metrics, and invariants", () => {
     const llmsText = await llms.text();
     expect(llmsText).toContain("inline-first");
     expect(llmsText).toContain("REGISTRATION_MODE=open|invite|closed");
+    expect(llmsText).toContain("/blob/main/CHANGELOG.md");
     const llmsFull = await h.app.request("http://test.local/llms-full.txt");
     expect(await llmsFull.text()).toContain("OpenAPI 3.1 Specification");
 

@@ -21,6 +21,7 @@ After token verification your backend owns the session entirely: headless-auth s
 
 ## Contents
 
+- [Release notes and upgrade steps](CHANGELOG.md)
 - [Protocol positioning](#protocol-positioning)
 - [Five-minute Docker Compose quickstart](#five-minute-docker-compose-quickstart-sqlite-single-node)
 - [Multi-pod PostgreSQL example](#multi-pod-postgresql-example)

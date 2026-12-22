@@ -60,6 +60,10 @@ export interface AppDeps {
 const LLMS_TXT = `# headless-auth — open-source single-tenant API-first authentication service
 > Out-of-the-box passkey authentication with optional username/email/password and passwordless verified-email OTP login, combined accounts, RBAC roles/groups, operator inventory/audit/stats, and an OIDC-shaped token/JWKS surface. SQLite is the zero-config single-node default; PostgreSQL enables horizontally scaled multi-pod deployments with shared state, coordinated JWKS bootstrap/janitor work, and shared rate limiting. Browser ceremonies run inline on the relying-party origin; the backend exchanges a one-time authorization code for a short-lived ES256 id_token verified against public JWKS.
 
+## Upgrading an app
+Breaking changes per version, with what to look for and what to change:
+https://github.com/EpicQuest-Studios/headless-auth/blob/main/CHANGELOG.md
+
 ## Deployment modes
 - SQLite (default): one stateful pod, embedded database file, in-process rate limiting.
 - PostgreSQL: multiple stateless pods/replicas, shared UNLOGGED rate-limit counters,
