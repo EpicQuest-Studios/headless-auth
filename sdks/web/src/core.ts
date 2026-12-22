@@ -192,6 +192,10 @@ export interface InlineAuthResult {
   recoveryCodes?: string[] | undefined;
   /** After recovery: the old password was removed, so offer to set a new one. */
   passwordRemoved?: boolean | undefined;
+  /** After recovery: the verified email still on the account, for the owner to check. */
+  email?: string | null | undefined;
+  /** After recovery: TOTP is still on. One of the new recovery codes turns it off. */
+  totpEnabled?: boolean | undefined;
   /** Never set here; tells this apart from a {@link TotpChallenge}. */
   totpRequired?: undefined;
 }

@@ -233,9 +233,9 @@ reports as gone.
 To lock someone out without deleting anything, use `POST
 /v1/users/:sub/suspend`, and `POST /v1/users/:sub/reactivate` to undo it.
 A suspended user fails every sign-in method, recovery, and the code exchange
-with the same generic errors as an unknown user, and tokens they already hold
-stop working on headless-auth. Unused codes, half-finished sign-ins, and emailed
-login or reset codes are voided for good. Passkeys, password, TOTP, and roles
+with the same generic errors as an unknown user. Account tokens, unused codes,
+half-finished sign-ins, and emailed codes are voided for good, so none of them
+works again after a reactivation. Passkeys, password, TOTP, and roles
 are kept.
 
 Like erasure, suspension does nothing to sessions your application already

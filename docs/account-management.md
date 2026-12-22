@@ -45,8 +45,9 @@ curl -X POST http://localhost:3000/v1/token -u "$CLIENT_ID:$CLIENT_SECRET" \
 It works for any number of changes until **15 minutes after the sign-in**; then
 calls return `401 unauthorized` and the user signs in again. If the account has
 TOTP on, the sensitive calls also need a sign-in that used it, or they return
-`403 reauth_required`. Suspending or erasing the user stops the token at once.
-Changing the password does not.
+`403 reauth_required`. Suspending or erasing the user, resetting the password by
+email and [recovering the account](#4-account-recovery-with-recovery-codes) stop
+the token at once, for good. Changing the password with `password/set` does not.
 
 **Its holder can add a passkey, change the password and delete the account.** So:
 
@@ -617,17 +618,30 @@ response }` with the new attestation. One transaction then:
 2. enrolls the replacement passkey (with the optional `device_name`),
 3. **revokes every pre-existing passkey and removes the password** unless
    `revoke_existing: false` was passed at options time — a lost or stolen passkey
-   or password can no longer sign in,
+   or password can no longer sign in. Everything still in progress ends with
+   them: account tokens, unused codes, half-finished sign-ins and passkey
+   additions, emailed codes and unconfirmed TOTP,
 4. consumes all remaining recovery codes and mints a fresh set of ten,
 5. mints the one-time authorization `code`.
 
 ```json
 { "ok": true, "acr": "urn:headless-auth:acr:passkey", "code": "…", "state": "…",
-  "redirect": "…", "recoveryCodes": ["pkr-…", "… (10 total)"], "passwordRemoved": true }
+  "redirect": "…", "recoveryCodes": ["pkr-…", "… (10 total)"], "passwordRemoved": true,
+  "email": "alice@example.com", "totpEnabled": true }
 ```
 
 When `passwordRemoved` is `true`, offer the user to set a new password with
 `/v1/inline/password/set`. The login element tells them the old one is gone.
+
+**The email and TOTP stay on the account**, because most recoveries are lost
+devices. But someone who took the account over may have set them, and could sign in
+or reset the password with that email again. `email` (the verified address, or
+`null`) and `totpEnabled` say what is left: show both and ask whether they are
+theirs. The login element does. To put it right, the user
+
+- verifies their own address, which replaces the other one, and
+- turns TOTP off with one of the new recovery codes:
+  `DELETE /v1/inline/account/totp` with `{ "recovery_code": "pkr-…" }`.
 
 `revoke_existing: false` exists for intentionally keeping other authenticators
 (e.g. recovery used on a new device while the old ones are still trusted). For

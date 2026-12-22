@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { envSchema, type Env } from "@headless-auth/config";
-import { createDb, type Db } from "@headless-auth/db";
+import { createDb, getUserByPairwiseSub, type Db } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
 import { issueAccountToken } from "../src/lib/account-token.js";
 import { ensureSigningKey, loadSigningKey } from "../src/lib/jwks.js";
@@ -50,6 +50,7 @@ export async function mintAccountToken(
     sub: input.sub,
     acr: input.acr ?? "urn:headless-auth:acr:passkey",
     amr: input.amr,
+    epoch: (await getUserByPairwiseSub(h.db, input.sub))?.account_token_epoch ?? 0,
     authTime: Math.floor(Date.now() / 1000) - (input.authAgeSeconds ?? 0),
   });
   return token;

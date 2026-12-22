@@ -5,6 +5,8 @@ export interface UserRow {
   email: string | null;
   email_verified_at: number | null;
   status: string;
+  /** Account tokens carry it; raising it ends every token issued before. */
+  account_token_epoch: number;
   created_at: number;
 }
 

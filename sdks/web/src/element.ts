@@ -1008,22 +1008,18 @@ export class HeadlessAuthLogin extends HTMLElement {
     saved.addEventListener("change", () => {
       proceed.disabled = !saved.checked;
     });
+    const hints = [
+      result.passwordRemoved &&
+        "Your old password no longer works. You can set a new one in your account settings.",
+      result.email &&
+        `This account uses the email ${result.email}. If it isn’t yours, change it in your account settings now.`,
+      result.totpEnabled &&
+        "This account uses an authenticator app. If you didn’t set it up, turn it off in your account settings with one of these codes.",
+      "Each one gets you back in once if you lose your passkey. They are shown only now.",
+    ].filter((text): text is string => Boolean(text));
     this.#body.replaceChildren(
       title,
-      ...(result.passwordRemoved
-        ? [
-            h("div", {
-              className: "hint",
-              textContent:
-                "Your old password no longer works. You can set a new one in your account settings.",
-            }),
-          ]
-        : []),
-      h("div", {
-        className: "hint",
-        textContent:
-          "Each one gets you back in once if you lose your passkey. They are shown only now.",
-      }),
+      ...hints.map((textContent) => h("div", { className: "hint", textContent })),
       h(
         "div",
         { className: "codes-grid" },

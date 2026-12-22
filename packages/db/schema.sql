@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE,
   email_verified_at INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
+  account_token_epoch INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 

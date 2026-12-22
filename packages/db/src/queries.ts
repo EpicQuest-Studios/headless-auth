@@ -55,35 +55,35 @@ export async function insertUser(
 
 export async function getUserById(db: Db, id: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, created_at FROM users WHERE id = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE id = ?`,
     id,
   );
 }
 
 export async function getUserByEmail(db: Db, email: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, created_at FROM users WHERE email = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE email = ?`,
     email,
   );
 }
 
 export async function getUserByUsername(db: Db, username: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, created_at FROM users WHERE username = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE username = ?`,
     username,
   );
 }
 
 export async function getUserByPairwiseSub(db: Db, pairwiseSub: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, created_at FROM users WHERE pairwise_sub = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE pairwise_sub = ?`,
     pairwiseSub,
   );
 }
 
 export async function listUsers(db: Db): Promise<UserRow[]> {
   return db.all<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, created_at FROM users ORDER BY created_at`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users ORDER BY created_at`,
   );
 }
 
@@ -971,11 +971,21 @@ export async function consumeAuthorizationCode(db: Db, id: string, at = now()): 
   return result.changes === 1;
 }
 
+/**
+ * End everything someone may have started or been given for this account: account
+ * tokens, unused codes, half-finished sign-ins and passkey additions, emailed codes
+ * and unconfirmed TOTP. `exceptRequestId` is the request that is doing this.
+ */
 export async function revokePendingAuthStateForUser(
   db: Db,
   userId: string,
-  at = now(),
+  options: { exceptRequestId?: string; at?: number } = {},
 ): Promise<void> {
+  const at = options.at ?? now();
+  await db.run(
+    `UPDATE users SET account_token_epoch = account_token_epoch + 1 WHERE id = ?`,
+    userId,
+  );
   await db.run(
     `UPDATE authorization_codes SET consumed_at = ?
      WHERE consumed_at IS NULL
@@ -983,14 +993,16 @@ export async function revokePendingAuthStateForUser(
     at,
     userId,
   );
+  const except = options.exceptRequestId;
   await db.run(
     `UPDATE auth_requests SET status = 'expired'
-     WHERE user_id = ? AND status IN ('pending', 'approved')`,
+     WHERE user_id = ? AND status IN ('pending', 'approved')${except ? " AND id <> ?" : ""}`,
     userId,
+    ...(except ? [except] : []),
   );
   await db.run(
     `UPDATE email_verifications SET consumed_at = ?
-     WHERE user_id = ? AND purpose IN ('password_reset', 'email_login') AND consumed_at IS NULL`,
+     WHERE user_id = ? AND consumed_at IS NULL`,
     at,
     userId,
   );
@@ -1300,7 +1312,7 @@ export interface AuditQueryOptions {
   to?: number | undefined;
 }
 
-export interface UserQueryRow extends UserRow {
+export interface UserQueryRow extends Omit<UserRow, "account_token_epoch"> {
   passkeyCount: number;
   hasPassword: boolean;
   totpEnabled: boolean;
@@ -1502,7 +1514,7 @@ const USER_SORT_SPECS: Record<UserQuerySort, SortSpec> = {
   email: { expression: "u.email", type: "text", nullableText: true },
 };
 
-interface UserQuerySqlRow extends UserRow {
+interface UserQuerySqlRow extends Omit<UserRow, "account_token_epoch"> {
   passkey_count: number | bigint;
   has_password: number | boolean;
   totp_enabled: number | boolean;

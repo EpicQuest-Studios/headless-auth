@@ -118,7 +118,8 @@ at /v1/inline/credentials/add/* so a signed-in user can enroll additional
 passkeys (phone + laptop) on the same sub.
 
 Recovery revokes all prior passkeys and the password by default (revoke_existing=true at the
-recover/options step). Users self-manage their own account with
+recover/options step), and ends account tokens and anything in progress. The verified email and
+TOTP stay: show \`email\` and \`totpEnabled\` from the response so the owner can spot one that is not theirs. Users self-manage their own account with
 Authorization: Bearer <account_token> at /v1/inline/account/*: GET
 credentials inventory, DELETE credentials/:credentialId, POST
 recovery-codes/rotate (ten fresh pkr-… codes shown once), and DELETE

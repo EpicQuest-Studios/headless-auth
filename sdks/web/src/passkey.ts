@@ -283,11 +283,15 @@ export async function recoverInline(opts: InlineRecoverOptions): Promise<InlineA
   const verJson = (await verRes.json().catch(() => ({}))) as CompletedResponse & {
     recoveryCodes?: string[];
     passwordRemoved?: boolean;
+    email?: string | null;
+    totpEnabled?: boolean;
   };
   return {
     ...completeSignIn(verRes, verJson, session, "Inline passkey recovery verification failed"),
     recoveryCodes: verJson.recoveryCodes,
     passwordRemoved: verJson.passwordRemoved === true,
+    email: verJson.email ?? null,
+    totpEnabled: verJson.totpEnabled === true,
   };
 }
 

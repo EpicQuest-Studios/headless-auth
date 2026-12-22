@@ -336,6 +336,34 @@ describe("passkey", () => {
     expect(events).toMatchObject([{ type: "success", detail: { passwordRemoved: true } }]);
   });
 
+  it("shows the email and TOTP that recovery left on the account", async () => {
+    await mount([200, everything]);
+    replies["recover/options"] = [[201, creation]];
+    const left = { email: "<b>a@example.com", totpEnabled: true };
+    replies["recover/verify"] = [[200, { ...done, recoveryCodes: ["pkr-1"], ...left }]];
+    await press("Lost your passkey?");
+    type("Recovery code", "pkr-1234");
+    await press("Create a new passkey");
+    // As text: the address may be one an attacker chose.
+    expect(root().textContent).toContain("<b>a@example.com");
+    expect(root().textContent).toContain("authenticator app");
+    root().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await press("Continue");
+    expect(events).toMatchObject([{ type: "success", detail: left }]);
+  });
+
+  it("mentions neither when recovery left none", async () => {
+    await mount([200, everything]);
+    replies["recover/options"] = [[201, creation]];
+    replies["recover/verify"] = [
+      [200, { ...done, recoveryCodes: ["pkr-1"], email: null, totpEnabled: false }],
+    ];
+    await press("Lost your passkey?");
+    type("Recovery code", "pkr-1234");
+    await press("Create a new passkey");
+    expect(root().textContent).not.toMatch(/authenticator app|this account uses/i);
+  });
+
   it("recovers an account with a recovery code", async () => {
     await mount([200, everything]);
     replies["recover/options"] = [[201, creation]];

@@ -230,7 +230,10 @@ export function tokenRoutes(deps: AppDeps) {
 
     // Opt-in: an ordinary sign-in should not produce a token that can delete the account.
     const account = body.scope?.split(" ").includes("account")
-      ? await issueAccountToken(deps.env, signingKey, authentication)
+      ? await issueAccountToken(deps.env, signingKey, {
+          ...authentication,
+          epoch: prepared.user.account_token_epoch,
+        })
       : null;
 
     return c.json({

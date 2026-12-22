@@ -126,6 +126,29 @@ describe("suspending and reactivating users", () => {
       headers: { authorization: `Bearer ${accountToken}` },
     });
     expect(res.status).toBe(401);
+
+    // Whoever held it does not get back in with the owner.
+    await operator("POST", `/v1/users/${sub}/reactivate`);
+    const later = await h.app.request("http://test.local/v1/inline/account/credentials", {
+      headers: { authorization: `Bearer ${accountToken}` },
+    });
+    expect(later.status).toBe(401);
+  });
+
+  it("voids an email change that was waiting for its code", async () => {
+    const { sub } = await createAlice();
+    const change = {
+      client_id: h.env.CLIENT_ID,
+      client_secret: h.env.CLIENT_SECRET,
+      sub,
+      email: "other@example.com",
+    };
+    await post("/v1/inline/email/verify/start", change);
+    const token = h.email.sent.at(-1)!.message.code;
+    await operator("POST", `/v1/users/${sub}/suspend`);
+    await operator("POST", `/v1/users/${sub}/reactivate`);
+    const res = await post("/v1/inline/email/verify/confirm", { ...change, token });
+    expect(res.status).toBe(400);
   });
 
   it("blocks passkey sign-in and recovery", async () => {

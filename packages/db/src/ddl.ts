@@ -10,6 +10,7 @@ export const SQLITE_SCHEMA_DDL = `CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE,
   email_verified_at INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
+  account_token_epoch INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 
@@ -246,6 +247,7 @@ export const POSTGRES_SCHEMA_DDL = `CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE,
   email_verified_at BIGINT,
   status TEXT NOT NULL DEFAULT 'active',
+  account_token_epoch BIGINT NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL
 );
 

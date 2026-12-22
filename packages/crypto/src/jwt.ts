@@ -185,6 +185,8 @@ export interface AccountTokenClaims {
   amr: string[];
   /** Epoch seconds of the sign-in. */
   authTime: number;
+  /** The user's token epoch. The token is dead once the user's has moved on. */
+  epoch: number;
   /** Epoch seconds. */
   expiresAt: number;
 }
@@ -195,7 +197,12 @@ export async function signAccountToken(
   claims: AccountTokenClaims,
 ): Promise<string> {
   const privateKey = await importJWK(key.privateJwk, "ES256");
-  return new SignJWT({ acr: claims.acr, amr: claims.amr, auth_time: claims.authTime })
+  return new SignJWT({
+    acr: claims.acr,
+    amr: claims.amr,
+    auth_time: claims.authTime,
+    epoch: claims.epoch,
+  })
     .setProtectedHeader({ alg: "ES256", kid: key.kid, typ: ACCOUNT_TOKEN_TYP })
     .setIssuer(claims.iss)
     .setAudience(claims.aud)

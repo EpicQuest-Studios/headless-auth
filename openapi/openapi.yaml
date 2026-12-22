@@ -2158,7 +2158,9 @@ components:
                 minItems: 10
                 maxItems: 10
                 items: { type: string }
-              passwordRemoved: { type: boolean, description: recovery only; true when the account's old password was removed, so offer to set a new one }
+              passwordRemoved: { type: boolean, description: "recovery only; true when the account's old password was removed, so offer to set a new one" }
+              email: { type: [string, 'null'], description: "recovery only; the verified email still on the account. Show it, so the owner notices one that is not theirs" }
+              totpEnabled: { type: boolean, description: "recovery only; TOTP is still on. One of the new recovery codes can turn it off" }
     InlineCredentialAdd:
       description: >
         Two shapes: stage=create carries fresh registration options and a

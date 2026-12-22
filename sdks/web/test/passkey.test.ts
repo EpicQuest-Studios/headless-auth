@@ -61,6 +61,8 @@ describe("accountName", () => {
     serve({ "recover/options": [begun], "recover/verify": [done] });
     expect(await sdk.recoverInline({ ...opts, recoveryCode: "pkr-1" })).toMatchObject({
       passwordRemoved: false,
+      email: null,
+      totpEnabled: false,
     });
     expect(sent[0]).toMatchObject({ path: "recover/options", body: { account_name: "Alice" } });
 

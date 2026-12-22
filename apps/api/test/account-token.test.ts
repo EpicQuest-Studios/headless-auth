@@ -82,7 +82,7 @@ describe("account token", () => {
     const id = decodeJwt(id_token);
     const account = decodeJwt(account_token!);
     expect(Object.keys(account).sort()).toEqual(
-      ["acr", "amr", "aud", "auth_time", "exp", "iat", "iss", "jti", "sub"],
+      ["acr", "amr", "aud", "auth_time", "epoch", "exp", "iat", "iss", "jti", "sub"],
     );
     expect(account).toMatchObject({
       sub: id.sub,
@@ -175,6 +175,23 @@ describe("account token", () => {
     await operator("POST", `/v1/users/${sub}/reactivate`);
     expect((await operator("DELETE", `/v1/users/${sub}`)).status).toBe(200);
     expect((await inventory(account_token!)).status).toBe(401);
+  });
+
+  it("stops working when the password is reset", async () => {
+    const { id_token, account_token } = await signUp("account");
+    const email = "alice@example.com";
+    await h.db.run("UPDATE users SET email = ?, email_verified_at = 1", email);
+    await jsonRequest(h.app, "/v1/inline/password/reset/start", { email });
+    const reset = await jsonRequest(h.app, "/v1/inline/password/reset/confirm", {
+      email,
+      token: h.email.sent.at(-1)!.message.code,
+      password: `${PASSWORD} again`,
+    });
+    expect(reset.status).toBe(200);
+    expect((await inventory(account_token!)).status).toBe(401);
+    // One from a sign-in after the reset is fine.
+    const sub = decodeJwt(id_token).sub!;
+    expect((await inventory(await mintAccountToken(h, { sub }))).status).toBe(200);
   });
 
   it("is what the test helper mints", async () => {

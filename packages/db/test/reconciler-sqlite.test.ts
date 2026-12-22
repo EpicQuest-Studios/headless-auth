@@ -169,9 +169,9 @@ describe("SQLite schema reconciliation", () => {
       expect(await tableNames(db)).toContain("webauthn_credentials");
 
       const user = await db.get<{ username: string; email_verified_at: number | null }>(
-        "SELECT username, email_verified_at FROM users WHERE id = 'u1'",
+        "SELECT username, email_verified_at, account_token_epoch FROM users WHERE id = 'u1'",
       );
-      expect(user).toEqual({ username: "alice", email_verified_at: null });
+      expect(user).toEqual({ username: "alice", email_verified_at: null, account_token_epoch: 0 });
       const audit = await db.get<{ action: string }>(
         "SELECT action FROM audit_events WHERE id = 'e1'",
       );

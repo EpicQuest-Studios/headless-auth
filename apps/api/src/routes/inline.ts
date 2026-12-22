@@ -9,7 +9,6 @@ import {
   consumeRegistrationInvite,
   deleteCredentialsForUserExcept,
   deletePasswordCredentialByUserId,
-  expirePendingPasswordLogins,
   findActiveRecoveryCodeByHmac,
   findActiveRegistrationInviteByTokenHash,
   getAuthRequest,
@@ -22,6 +21,7 @@ import {
   insertUser,
   listCredentialsForUser,
   parseTransports,
+  revokePendingAuthStateForUser,
   setAuthRequestStatus,
   setAuthRequestUser,
   touchCredential,
@@ -734,7 +734,8 @@ export function inlineRoutes(deps: AppDeps) {
           credential.id,
         );
         passwordRemoved = await deletePasswordCredentialByUserId(tx, user.id);
-        if (passwordRemoved) await expirePendingPasswordLogins(tx, user.id);
+        // Nor may anything they started or were given outlive the recovery.
+        await revokePendingAuthStateForUser(tx, user.id, { exceptRequestId: req.id });
       }
 
       // Recovery codes are single-use and rotate as a set after every enrollment
@@ -827,7 +828,15 @@ export function inlineRoutes(deps: AppDeps) {
         state: ctx.state,
         redirect: redirectWithCode(ctx, code),
         recoveryCodes,
-        ...(req.kind === "recover" ? { passwordRemoved } : {}),
+        // The email and TOTP stay: losing a device is far more common than losing an
+        // account. Showing them lets the owner notice one that somebody else set.
+        ...(req.kind === "recover"
+          ? {
+              passwordRemoved,
+              email: user.email_verified_at === null ? null : user.email,
+              totpEnabled: await userRequiresTotp(tx, user.id),
+            }
+          : {}),
         pairwiseSub,
       };
     });

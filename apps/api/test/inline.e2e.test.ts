@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet, type JWTPayload } from "jose";
 import { randomBytes } from "node:crypto";
 import {
+  confirmTotpCredential,
   countActiveRecoveryCodesForUser,
   getRegistrationInviteById,
   listCredentialsForUser,
   listUsers,
   updateUserEmail,
   updateUserUsername,
+  upsertPendingTotpCredential,
 } from "@headless-auth/db";
 import { envSchema } from "@headless-auth/config";
 import { buildApp } from "../src/app.js";
@@ -717,6 +719,91 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     expect(
       await h.db.all("SELECT actor FROM audit_events WHERE action = 'password.removed_on_recovery'"),
     ).toEqual(removed ? [{ actor: `user:${user!.pairwise_sub}` }] : []);
+  });
+
+  it.each([
+    ["ends everything in progress", undefined, false],
+    ["leaves it alone with revoke_existing=false", false, true],
+  ])("recovery %s", async (_name, revokeExisting, survives) => {
+    const h = await createEmailHarness();
+    const registration = await registerPasskey(h);
+    const [user] = await listUsers(h.db);
+    const sub = user!.pairwise_sub!;
+    const authorization = `Bearer ${await mintAccountToken(h, { sub })}`;
+    const withToken = { origin: RP_ORIGIN, headers: { authorization } };
+
+    // What someone in control of the account could have waiting.
+    const signIn = await signInPasskey(h, registration.credentialId);
+    const adding = await (await jsonRequest(h.app, "/v1/inline/credentials/add/options", {
+      client_id: h.env.CLIENT_ID,
+      redirect_uri: REDIRECT_URI,
+      code_challenge: pkcePair().challenge,
+    }, withToken)).json() as { requestId: string; bindToken: string };
+    const email = "attacker@example.com";
+    await jsonRequest(h.app, "/v1/inline/email/verify/start", { email }, withToken);
+    const emailCode = h.email.sent.at(-1)!.message.code;
+
+    const { verifier, challenge } = pkcePair();
+    const begun = await (await jsonRequest(h.app, "/v1/inline/recover/options", {
+      client_id: h.env.CLIENT_ID,
+      redirect_uri: REDIRECT_URI,
+      code_challenge: challenge,
+      recovery_code: registration.recoveryCodes[0]!,
+      ...(revokeExisting === undefined ? {} : { revoke_existing: revokeExisting }),
+    }, { origin: RP_ORIGIN })).json() as { requestId: string; bindToken: string };
+    const recoveredId = randomBytes(16).toString("base64url");
+    const recovered = await jsonRequest(h.app, "/v1/inline/recover/verify", {
+      ...begun,
+      response: { id: recoveredId, rawId: recoveredId },
+    }, { origin: RP_ORIGIN });
+    expect(recovered.status).toBe(200);
+    const { code } = await recovered.json() as { code: string };
+
+    const oldToken = await h.app.request("http://test.local/v1/inline/account/credentials", {
+      headers: { authorization },
+    });
+    expect(oldToken.status).toBe(survives ? 200 : 401);
+    expect((await exchangeCode(h, signIn)).status).toBe(survives ? 200 : 400);
+    const addedId = randomBytes(16).toString("base64url");
+    const added = await jsonRequest(h.app, "/v1/inline/credentials/add/verify", {
+      requestId: adding.requestId,
+      bindToken: adding.bindToken,
+      response: { id: addedId, rawId: addedId },
+    }, { origin: RP_ORIGIN });
+    expect(added.status).toBe(survives ? 200 : 400);
+    const confirmed = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
+      client_id: h.env.CLIENT_ID,
+      client_secret: h.env.CLIENT_SECRET,
+      sub,
+      email,
+      token: emailCode,
+    });
+    expect(confirmed.status).toBe(survives ? 200 : 400);
+
+    // The recovery itself still signs in.
+    await exchangeAndVerify(h, code, verifier);
+  });
+
+  it("recovery shows which email and TOTP are still on the account", async () => {
+    const h = await createEmailHarness();
+    const registration = await registerPasskey(h);
+    const plain = await recoverPasskey(h, registration.recoveryCodes[0]!);
+    expect(plain).toMatchObject({ email: null, totpEnabled: false });
+
+    const [user] = await listUsers(h.db);
+    // An address nobody confirmed cannot sign in, so it is not worth a warning.
+    await updateUserEmail(h.db, user!.id, "person@example.com", null);
+    const unverified = await recoverPasskey(h, plain.recoveryCodes[0]!);
+    expect(unverified).toMatchObject({ email: null });
+
+    await updateUserEmail(h.db, user!.id, "person@example.com", Date.now());
+    const secret = "sealed";
+    await upsertPendingTotpCredential(h.db, { userId: user!.id, secret });
+    await confirmTotpCredential(h.db, user!.id, secret, 1);
+    expect(await recoverPasskey(h, unverified.recoveryCodes[0]!)).toMatchObject({
+      email: "person@example.com",
+      totpEnabled: true,
+    });
   });
 
   it("recovery reports no removed password when there was none", async () => {

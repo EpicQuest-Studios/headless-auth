@@ -24,7 +24,14 @@ const audience = (env: Pick<Env, "API_ORIGIN">) => `${env.API_ORIGIN}/v1/inline/
 export async function issueAccountToken(
   env: Pick<Env, "API_ORIGIN">,
   key: SigningKey,
-  auth: { sub: string; acr: string; amr?: string[] | undefined; authTime: number },
+  auth: {
+    sub: string;
+    acr: string;
+    amr?: string[] | undefined;
+    authTime: number;
+    /** `account_token_epoch` of the user. */
+    epoch: number;
+  },
 ): Promise<{ token: string; expiresIn: number }> {
   const expiresAt = auth.authTime + ACCOUNT_TOKEN_WINDOW_SECONDS;
   const token = await signAccountToken(key, {
@@ -35,6 +42,7 @@ export async function issueAccountToken(
     acr: auth.acr,
     amr: auth.amr ?? PASSKEY_AMR,
     authTime: auth.authTime,
+    epoch: auth.epoch,
     expiresAt,
   });
   return { token, expiresIn: Math.max(0, expiresAt - Math.floor(Date.now() / 1000)) };
@@ -64,6 +72,7 @@ export async function authenticateAccountToken(
     });
     const user = await resolveUserBySub(deps, payload.sub!);
     if (!user || user.status !== "active") return { status: "invalid" };
+    if (payload.epoch !== user.account_token_epoch) return { status: "invalid" };
     return { status: "authenticated", user, claims: payload };
   } catch {
     return { status: "invalid" };

@@ -33,6 +33,32 @@ common presets are well inside them.
 - **If you skip it:** users already imported with such a hash get
   `401 invalid_credentials` for the right password until they reset it.
 
+#### Recovery and password reset end account tokens
+
+Using a recovery code or resetting the password by email now ends every account token,
+unused code, half-finished sign-in or passkey addition, and emailed code of that user.
+Suspending does too, and they stay dead after a reactivation.
+
+- **Look for:** a settings page that stays open while the user recovers the account or
+  resets the password, and code that treats `401` from account calls as an error.
+- **Change:** on `401 unauthorized`, have the user sign in again. This was already
+  needed after 15 minutes.
+- Account tokens issued before the upgrade stop working once. `revoke_existing: false`
+  still leaves everything alone.
+
+#### Recovery shows the email and TOTP that are left
+
+Recovery keeps the verified email and TOTP, so someone who changed the email while they
+controlled the account could use it to get back in. The response now has `email` and
+`totpEnabled`.
+
+- **Look for:** your own `/v1/inline/recover/verify` or `recoverInline` screen.
+- **Change:** show both and ask whether they are the user's. If not, have them verify
+  their own address, and turn TOTP off with one of the new recovery codes. The login
+  element shows them for you.
+- **If you skip it:** nothing fails, but the owner may not notice that somebody else can
+  still sign in.
+
 ## 0.5.0 — 2026-12-22
 
 Closes the remaining findings of a security review: account lockouts, weak
