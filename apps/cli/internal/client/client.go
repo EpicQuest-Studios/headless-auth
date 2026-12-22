@@ -39,6 +39,8 @@ type OperatorAPI interface {
 	SetPassword(ctx context.Context, req PasswordSetRequest) (PasswordSetResponse, error)
 	StartEmailVerification(ctx context.Context, req EmailVerifyStartRequest) error
 	ResetTotp(ctx context.Context, sub string) error
+	SuspendUser(ctx context.Context, sub string) (UserStatus, error)
+	ReactivateUser(ctx context.Context, sub string) (UserStatus, error)
 	EraseUser(ctx context.Context, sub string) error
 
 	// End-user self-service endpoints. These authenticate with the account's
@@ -476,6 +478,18 @@ func (c *Client) StartEmailVerification(ctx context.Context, req EmailVerifyStar
 func (c *Client) ResetTotp(ctx context.Context, sub string) error {
 	var out okResponse
 	return c.doJSON(ctx, http.MethodDelete, "/v1/users/"+segment(sub)+"/totp", nil, nil, &out)
+}
+
+func (c *Client) SuspendUser(ctx context.Context, sub string) (UserStatus, error) {
+	var out UserStatus
+	err := c.doJSON(ctx, http.MethodPost, "/v1/users/"+segment(sub)+"/suspend", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) ReactivateUser(ctx context.Context, sub string) (UserStatus, error) {
+	var out UserStatus
+	err := c.doJSON(ctx, http.MethodPost, "/v1/users/"+segment(sub)+"/reactivate", nil, nil, &out)
+	return out, err
 }
 
 func (c *Client) EraseUser(ctx context.Context, sub string) error {

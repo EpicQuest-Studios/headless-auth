@@ -753,3 +753,32 @@ func TestJWKSRotationCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestUsersSuspendAndReactivateCommands(t *testing.T) {
+	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/users/resolve":
+			jsonResponse(t, w, 200, map[string]any{"sub": "sub-1", "username": "alice", "email": nil, "emailVerified": false})
+		case r.URL.Path == "/v1/users/sub-1/suspend" && r.Method == http.MethodPost:
+			jsonResponse(t, w, 200, map[string]any{"ok": true, "sub": "sub-1", "status": "suspended"})
+		case r.URL.Path == "/v1/users/sub-1/reactivate" && r.Method == http.MethodPost:
+			jsonResponse(t, w, 200, map[string]any{"ok": true, "sub": "sub-1", "status": "active"})
+		default:
+			jsonResponse(t, w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "not found"}})
+		}
+	})
+	configPath := filepath.Join(t.TempDir(), "config.json")
+
+	for action, want := range map[string]string{
+		"suspend":    "user suspended: sub-1",
+		"reactivate": "user active: sub-1",
+	} {
+		got := runTestCLI(t, h, append(baseArgs(h), "users", action, "alice"), nil, configPath)
+		if got.code != 0 || strings.TrimSpace(got.stdout) != want {
+			t.Fatalf("%s = %d %q %q", action, got.code, got.stdout, got.stderr)
+		}
+		if last := h.requests[len(h.requests)-1]; last.auth != "Bearer "+testOperatorToken {
+			t.Fatalf("%s auth = %q", action, last.auth)
+		}
+	}
+}

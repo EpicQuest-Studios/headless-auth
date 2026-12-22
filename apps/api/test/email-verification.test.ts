@@ -1,15 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getUserByEmail } from "@headless-auth/db";
-import { buildApp } from "../src/app.js";
-import {
-  captureEmail,
-  createTestHarness,
-  jsonRequest,
-  pkcePair,
-  settleEmailAfterRequests,
-  type CapturedEmail,
-  type TestHarness,
-} from "./helpers.js";
+import { createEmailHarness, jsonRequest, pkcePair, type EmailHarness } from "./helpers.js";
 
 const RP_ORIGIN = "http://localhost:4000";
 const REDIRECT_URI = `${RP_ORIGIN}/callback`;
@@ -23,27 +14,10 @@ interface Account {
 }
 
 describe("email verification is bound to the account that asked for it", () => {
-  let h: TestHarness & { email: CapturedEmail };
-
-  async function start(opts: { rateLimiter?: boolean } = {}) {
-    const base = await createTestHarness({
-      PASSWORD_AUTH_ENABLED: true,
-      EMAIL_AUTH_ENABLED: true,
-      EMAIL_PROVIDER: "console",
-    });
-    const email = captureEmail(base.db, base.env);
-    const app = settleEmailAfterRequests(
-      buildApp(
-        { env: base.env, db: base.db, email: email.provider, emailOutbox: email.outbox },
-        opts.rateLimiter ? {} : { rateLimiter: false },
-      ),
-      email.outbox,
-    );
-    return { ...base, app, email };
-  }
+  let h: EmailHarness;
 
   beforeEach(async () => {
-    h = await start();
+    h = await createEmailHarness();
   });
   afterEach(async () => {
     await h.db.close();
@@ -155,7 +129,7 @@ describe("email verification is bound to the account that asked for it", () => {
 
   it("does not apply the per-browser IP limit to an RP backend confirming many users", async () => {
     await h.db.close();
-    h = await start({ rateLimiter: true });
+    h = await createEmailHarness({}, { rateLimiter: true });
     const backend = { "x-real-ip": "192.0.2.10" };
     for (let i = 0; i < 12; i++) {
       const email = `user${i}@example.com`;
@@ -167,7 +141,7 @@ describe("email verification is bound to the account that asked for it", () => {
 
   it("limits code guesses per account", async () => {
     await h.db.close();
-    h = await start({ rateLimiter: true });
+    h = await createEmailHarness({}, { rateLimiter: true });
     const victim = await register("victim-password");
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) {

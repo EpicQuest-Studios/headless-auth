@@ -105,7 +105,9 @@ server-to-server management
 status, hasPassword, passkeyCount, createdAt), GET
 /v1/users/:sub/credentials (safe metadata incl. deviceName, createdAt,
 lastUsedAt), DELETE /v1/users/:sub/credentials/:credentialId (409
-last_credential protects the final sign-in method), DELETE /v1/users/:sub for erasure.
+last_credential protects the final sign-in method), POST /v1/users/:sub/suspend
+and /reactivate (blocks every sign-in and token without deleting anything; end
+your own sessions on user.suspended), DELETE /v1/users/:sub for erasure.
 Erasure cascades credentials, recovery codes, email verifications, and RBAC
 rows; auth_requests.user_id and registration_invites.consumed_by_user_id
 become NULL, a user.erased audit event is committed in the same transaction,

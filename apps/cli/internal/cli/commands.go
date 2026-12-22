@@ -502,6 +502,23 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 			return commandResult{}, err
 		}
 		return commandResult{payload: map[string]any{"ok": true, "sub": user.Sub}, human: "TOTP reset for user: " + user.Sub}, nil
+	case "suspend", "reactivate":
+		if err := expectArgs(args, 1, "users "+action+" <user>"); err != nil {
+			return commandResult{}, err
+		}
+		user, err := resolveUser(ctx, api, args[0])
+		if err != nil {
+			return commandResult{}, err
+		}
+		change := api.SuspendUser
+		if action == "reactivate" {
+			change = api.ReactivateUser
+		}
+		changed, err := change(ctx, user.Sub)
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: changed, human: "user " + changed.Status + ": " + changed.Sub}, nil
 	case "erase":
 		if err := expectArgs(args, 1, "users erase <user>"); err != nil {
 			return commandResult{}, err
@@ -515,7 +532,7 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		}
 		return commandResult{payload: map[string]any{"ok": true, "sub": user.Sub}, human: "user erased: " + user.Sub}, nil
 	}
-	return commandResult{}, &usageError{"unknown users action; expected list, resolve, get, credentials, revoke-credential, set-password, verify-email, reset-totp, or erase"}
+	return commandResult{}, &usageError{"unknown users action; expected list, resolve, get, credentials, revoke-credential, set-password, verify-email, reset-totp, suspend, reactivate, or erase"}
 }
 
 // accountCommand covers the end-user self-service surface. Every action

@@ -19,7 +19,7 @@ on this surface accepts more than one kind of authority:
 | End user (browser, inline) | WebAuthn ceremony or emailed one-time code — no account credential required | `POST /v1/inline/*` (CORS-allowlisted, PKCE + `bindToken` bound) |
 | End user (step-up) | `Authorization: Bearer <id_token>` — a valid, unexpired ES256 id_token | `/v1/inline/credentials/add/options`, `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `/v1/inline/account/*` |
 | RP backend (on behalf of a user) | `client_id` + `client_secret` (JSON body or HTTP Basic) plus the user's pairwise `sub` | `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `POST /v1/token` |
-| Operator | `Authorization: Bearer <OPERATOR_TOKEN>` | `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`, `DELETE /v1/users/:sub`, and the rest of the management surface |
+| Operator | `Authorization: Bearer <OPERATOR_TOKEN>` | `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`, `POST /v1/users/:sub/suspend` and `/reactivate`, `DELETE /v1/users/:sub`, and the rest of the management surface |
 
 - The RP `CLIENT_ID`/`CLIENT_SECRET` pair does **not** authorize operator
   endpoints, and `OPERATOR_TOKEN` is never accepted on `/v1/inline/*`.
@@ -579,6 +579,13 @@ curl -X DELETE -H "authorization: Bearer $OPERATOR_TOKEN" \
 # → 200 { "ok": true, "remainingCredentials": 1 }
 # → 404 not_found (unknown sub, or credentialId not on that sub)
 # → 409 last_credential
+
+# Suspend the account: every sign-in method and token stops working, nothing is
+# deleted. End your own sessions for the sub too.
+curl -X POST -H "authorization: Bearer $OPERATOR_TOKEN" \
+  http://localhost:3000/v1/users/$SUB/suspend
+# → 200 { "ok": true, "sub": "…", "status": "suspended" }
+# Undo with POST …/reactivate → "status": "active"
 
 # Erase the account — GDPR Art. 17
 curl -X DELETE -H "authorization: Bearer $OPERATOR_TOKEN" \

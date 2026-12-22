@@ -47,6 +47,8 @@ Users:
   headlessauthctl users reset-totp <user>
   headlessauthctl users set-password <user> --password <password> [--username <username>]
   headlessauthctl users verify-email --sub <sub> [--email <email>]
+  headlessauthctl users suspend <user>
+  headlessauthctl users reactivate <user>
   headlessauthctl users erase <user>
 
 Account (end-user self-service, authenticated by the user's id_token):

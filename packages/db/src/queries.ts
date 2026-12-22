@@ -128,6 +128,21 @@ export async function updateUserPairwiseSub(
   return result.changes === 1;
 }
 
+/** False when the user is missing or already has this status. */
+export async function updateUserStatus(
+  db: Db,
+  userId: string,
+  status: "active" | "suspended",
+): Promise<boolean> {
+  const result = await db.run(
+    `UPDATE users SET status = ? WHERE id = ? AND status <> ?`,
+    status,
+    userId,
+    status,
+  );
+  return result.changes === 1;
+}
+
 export async function deleteUser(db: Db, userId: string): Promise<boolean> {
   return (await db.run(`DELETE FROM users WHERE id = ?`, userId)).changes === 1;
 }

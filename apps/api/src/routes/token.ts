@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import {
   consumeAuthorizationCode,
@@ -14,7 +14,9 @@ import {
   listEffectiveRolesForUser,
   listGroupsForUser,
   parseTransports,
+  revokePendingAuthStateForUser,
   setAuthRequestStatus,
+  updateUserStatus,
   withTx,
 } from "@headless-auth/db";
 import {
@@ -32,7 +34,7 @@ import { audit, reqMeta } from "../lib/audit.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { clientCredentialsValid, parseBasicAuth } from "../lib/rp-auth.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
-import { abortTx, transact } from "../lib/tx.js";
+import { abortTx, lockUser, transact } from "../lib/tx.js";
 import { resolveUserBySub } from "../lib/user-resolution.js";
 import { emitSecurityEvent } from "../lib/webhooks.js";
 
@@ -273,6 +275,35 @@ export function tokenRoutes(deps: AppDeps) {
     void emitSecurityEvent(deps, { type: "user.erased", sub, actor: "operator" });
     return c.json({ ok: true });
   });
+
+  // Suspension keeps the account and its credentials but closes every way in.
+  // Sign-ins already under way are voided rather than paused, so none of them
+  // completes after a later reactivation.
+  const setUserStatus = async (c: Context, status: "active" | "suspended") => {
+    if (!operatorAuthorized(c, deps)) {
+      return c.json(err("unauthorized", "invalid operator token"), 401);
+    }
+    const sub = c.req.param("sub") ?? "";
+    const user = await resolveUserBySub(deps, sub);
+    if (!user) return c.json(err("not_found", "user not found"), 404);
+
+    const type = status === "suspended" ? "user.suspended" : "user.reactivated";
+    const result = await transact(deps.db, async (tx) => {
+      await lockUser(tx, user.id);
+      if (!(await getUserById(tx, user.id))) abortTx("not_found");
+      const changed = await updateUserStatus(tx, user.id, status);
+      if (changed) {
+        if (status === "suspended") await revokePendingAuthStateForUser(tx, user.id);
+        await audit(tx, type, sub, "operator", reqMeta(c, deps.env));
+      }
+      return { changed };
+    });
+    if ("error" in result) return c.json(err("not_found", "user not found"), 404);
+    if (result.changed) void emitSecurityEvent(deps, { type, sub, actor: "operator" });
+    return c.json({ ok: true, sub, status });
+  };
+  app.post("/v1/users/:sub/suspend", (c) => setUserStatus(c, "suspended"));
+  app.post("/v1/users/:sub/reactivate", (c) => setUserStatus(c, "active"));
 
   // Operator-authenticated credential inventory for a pairwise subject. Returns
   // safe metadata only — public key material, counters, and handles never leave.

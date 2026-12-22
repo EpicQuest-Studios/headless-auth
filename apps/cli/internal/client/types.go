@@ -144,6 +144,13 @@ type PasswordSetRequest struct {
 	Password string `json:"password"`
 }
 
+// UserStatus is the result of suspending or reactivating a user.
+type UserStatus struct {
+	OK     bool   `json:"ok"`
+	Sub    string `json:"sub"`
+	Status string `json:"status"`
+}
+
 type PasswordSetResponse struct {
 	OK          bool    `json:"ok"`
 	Sub         string  `json:"sub"`

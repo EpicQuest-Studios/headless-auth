@@ -467,6 +467,7 @@ Primary endpoints:
 - `GET /v1/users`, `GET /v1/users/:sub`, `GET /v1/audit`, `GET /v1/stats`
 - `GET/PUT/DELETE /v1/users/:sub/roles…`, `GET/PUT/DELETE /v1/users/:sub/groups…`, `GET /v1/users/resolve`
 - `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`
+- `POST /v1/users/:sub/suspend`, `POST /v1/users/:sub/reactivate`
 - `DELETE /v1/users/:sub`
 - `GET /v1/inline/account/credentials`, `DELETE /v1/inline/account/credentials/:credentialId`, `POST /v1/inline/account/recovery-codes/rotate`, `DELETE /v1/inline/account` — end-user self-service via `Authorization: Bearer <id_token>`
 - `GET /.well-known/openid-configuration`

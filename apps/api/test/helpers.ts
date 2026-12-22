@@ -100,3 +100,27 @@ export function settleEmailAfterRequests<A extends { request: (...args: never[])
   };
   return app;
 }
+
+export type EmailHarness = TestHarness & { email: CapturedEmail };
+
+/** A harness with password and email sign-in on, whose requests resolve after mail is delivered. */
+export async function createEmailHarness(
+  overrides: Partial<Record<keyof Env, unknown>> = {},
+  opts: { rateLimiter?: boolean } = {},
+): Promise<EmailHarness> {
+  const base = await createTestHarness({
+    PASSWORD_AUTH_ENABLED: true,
+    EMAIL_AUTH_ENABLED: true,
+    EMAIL_PROVIDER: "console",
+    ...overrides,
+  });
+  const email = captureEmail(base.db, base.env);
+  const app = settleEmailAfterRequests(
+    buildApp(
+      { env: base.env, db: base.db, email: email.provider, emailOutbox: email.outbox },
+      opts.rateLimiter ? {} : { rateLimiter: false },
+    ),
+    email.outbox,
+  );
+  return { ...base, app, email };
+}

@@ -1215,6 +1215,40 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/users/{sub}/suspend:
+    post:
+      tags: [operator]
+      summary: suspend a user — server side only
+      description: >
+        Blocks every sign-in method, recovery, and token of the account without
+        deleting anything. Unused authorization codes, pending sign-ins, and
+        emailed login or reset codes are voided and stay void after
+        reactivation. Idempotent; a real change commits a user.suspended audit
+        event and is pushed to the event webhook. End your own sessions for
+        this sub when you receive it.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: sub, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: user is suspended, content: { application/json: { schema: { $ref: '#/components/schemas/UserStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/users/{sub}/reactivate:
+    post:
+      tags: [operator]
+      summary: reactivate a suspended user — server side only
+      description: >
+        Restores the existing sign-in methods. Idempotent; a real change commits
+        a user.reactivated audit event and is pushed to the event webhook.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: sub, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: user is active, content: { application/json: { schema: { $ref: '#/components/schemas/UserStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/users/{sub}:
     get:
       tags: [operator]
@@ -1835,6 +1869,13 @@ components:
         username: { type: string, nullable: true }
         email: { type: string, nullable: true }
         emailVerified: { type: boolean }
+    UserStatus:
+      type: object
+      required: [ok, sub, status]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        sub: { type: string }
+        status: { type: string, enum: [active, suspended] }
     UserDescriptor:
       type: object
       required: [sub, username, email, emailVerified, status, createdAt, hasPassword, passkeyCount, totpEnabled]

@@ -140,7 +140,7 @@ subjects with live sessions:
   session recorded to detect revocations and new-device enrollments.
 - `GET /v1/users?status=<status>` / the full `GET /v1/users` inventory →
   per-user `status` descriptor for lifecycle checks (see
-  [disabled vs. erased](#5-disabled-vs-erased-users) below).
+  [suspended vs. erased](#5-suspended-vs-erased-users) below).
 - `GET /v1/users/{sub}/roles`, `GET /v1/users/{sub}/groups` → authorization
   drift against session-cached claims.
 
@@ -182,6 +182,8 @@ Session-relevant actions emitted today:
 | `action` | `actor` | `target` | Suggested reaction |
 | --- | --- | --- | --- |
 | `user.erased` | `operator` | `<sub>` | Evict **all** sessions for the sub. |
+| `user.suspended` | `operator` | `<sub>` | Evict **all** sessions for the sub. Also sent to the event webhook. |
+| `user.reactivated` | `operator` | `<sub>` | The user may sign in again; no session to restore. Also sent to the event webhook. |
 | `credential.revoked` | `operator` | `<sub>` | Evict or require step-up; a device was removed. |
 | `account.recovered` | `user:<sub>` | `<sub>` | Recovery minted a replacement credential — with default destructive recovery all prior credentials were revoked; evict other sessions for the sub. |
 | `credentials.purged_on_recovery` | `count:<n>` | `<sub>` | Companion event confirming `n` credentials were wiped. |
@@ -200,7 +202,7 @@ Note the two `target` shapes: account-level events carry the bare pairwise
 — filter by `action` and parse the `user:<sub>` prefix rather than matching
 `target` exactly.
 
-### 5. Disabled vs. erased users
+### 5. Suspended vs. erased users
 
 headless-auth's offboarding primitive is **`DELETE /v1/users/:sub`** (operator) —
 `DELETE /v1/inline/account` runs the same erasure for the signed-in user with
@@ -226,16 +228,18 @@ destroy the session and delete or anonymize local account state according to
 your own retention policy. Do not keep serving a "profile" for a sub headless-auth
 reports as gone.
 
-The `users.status` lifecycle column (`active` by default) gates every sign-in
-and the code exchange: non-`active` users fail with the same generic
-`invalid_credentials` / `forbidden` / `invalid_grant` errors as unknown
-users, so a disabled account can mint **no new sessions** — but, exactly like
-erasure, it does nothing to sessions already established. Status is surfaced
-on the `GET /v1/users` inventory descriptors (there is no per-sub status
-endpoint; `resolve` intentionally omits it), so an application that needs to
-honor disabled accounts should either page `GET /v1/users?status=active` and
-diff against its session subjects, or treat any non-`active`/`404` re-check
-result as an eviction signal. The practical rule is the same in both cases:
+To lock someone out without deleting anything, use `POST
+/v1/users/:sub/suspend`, and `POST /v1/users/:sub/reactivate` to undo it.
+A suspended user fails every sign-in method, recovery, and the code exchange
+with the same generic errors as an unknown user, and tokens they already hold
+stop working on headless-auth. Unused codes, half-finished sign-ins, and emailed
+login or reset codes are voided for good. Passkeys, password, TOTP, and roles
+are kept.
+
+Like erasure, suspension does nothing to sessions your application already
+established. Evict them on `user.suspended` from the audit feed or the webhook,
+or treat a `status` other than `active` from `GET /v1/users/:sub` as an eviction
+signal in your periodic re-check. The practical rule is the same in both cases:
 **headless-auth state changes bound future authentication; your re-check/audit
 pipeline bounds existing sessions.**
 
@@ -655,9 +659,9 @@ async function recheckLiveSubs(): Promise<void> {
 setInterval(recheckLiveSubs, 5 * 60_000).unref();
 ```
 
-`resolve` intentionally omits lifecycle `status` — to honor disabled accounts,
+`resolve` intentionally omits lifecycle `status` — to honor suspended accounts,
 page `GET /v1/users?status=active` and diff against `liveSubs()` as described
-in [disabled vs. erased users](#5-disabled-vs-erased-users).
+in [suspended vs. erased users](#5-suspended-vs-erased-users).
 
 **(c) Local triggers.** When *your own application* initiates the credential
 change — an admin console or a user-facing "remove this passkey" / "change
@@ -741,7 +745,7 @@ function verifyHeadlessAuthSignature(
 
 Event `type` values use the same action vocabulary as the audit log — see the
 session-relevant actions table under [audit-driven eviction](#4-audit-driven-eviction):
-`user.erased`, `credential.revoked`, `credential.enrolled`,
+`user.erased`, `user.suspended`, `user.reactivated`, `credential.revoked`, `credential.enrolled`,
 `credential.added`, `account.recovered`, `credentials.purged_on_recovery`,
 `password.reset`, `password.set`, `user.role.assigned`, `user.role.revoked`,
 `user.group.assigned`, `user.group.revoked`, `group.role.assigned`,

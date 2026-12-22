@@ -102,6 +102,12 @@ func (f *fakeAPI) StartEmailVerification(_ context.Context, req client.EmailVeri
 	return nil
 }
 func (f *fakeAPI) ResetTotp(context.Context, string) error { return nil }
+func (f *fakeAPI) SuspendUser(_ context.Context, sub string) (client.UserStatus, error) {
+	return client.UserStatus{OK: true, Sub: sub, Status: "suspended"}, nil
+}
+func (f *fakeAPI) ReactivateUser(_ context.Context, sub string) (client.UserStatus, error) {
+	return client.UserStatus{OK: true, Sub: sub, Status: "active"}, nil
+}
 func (f *fakeAPI) EraseUser(_ context.Context, sub string) error {
 	f.record("users:erase:" + sub)
 	return nil
