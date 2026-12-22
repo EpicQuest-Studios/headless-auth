@@ -46,7 +46,8 @@ import {
   regOptions,
   regVerify,
 } from "../lib/webauthn.js";
-import { audit, reqMeta } from "../lib/audit.js";
+import { audit, auditFailure, reqMeta } from "../lib/audit.js";
+import { pairwiseSubForUser } from "../lib/user-resolution.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { userRequiresTotp } from "../lib/totp.js";
@@ -525,18 +526,21 @@ export function inlineRoutes(deps: AppDeps) {
       deps.db,
       hmacSha256(deps.env.APP_SUB_PEPPER, p.recovery_code),
     );
-    if (!recovery) return c.json(err("invalid_code", "code invalid or already used"), 400);
-    const user = await getUserById(deps.db, recovery.user_id);
-    if (!user || user.status !== "active") {
+    const refuse = async (sub: string | null) => {
+      await auditFailure(deps, c, "recovery_code.verify_failed", sub);
       return c.json(err("invalid_code", "code invalid or already used"), 400);
-    }
+    };
+    if (!recovery) return refuse(null);
+    const user = await getUserById(deps.db, recovery.user_id);
+    if (!user) return refuse(null);
+    if (user.status !== "active") return refuse(pairwiseSubForUser(deps, user.id));
     // A password account with TOTP and no passkey: its recovery codes are only
     // the second step, or one code would replace both password and TOTP.
     if (
       (await userRequiresTotp(deps.db, user.id)) &&
       (await listCredentialsForUser(deps.db, user.id)).length === 0
     ) {
-      return c.json(err("invalid_code", "code invalid or already used"), 400);
+      return refuse(pairwiseSubForUser(deps, user.id));
     }
 
     const powFailure = await requirePow(deps, c, p.pow, "recovery");

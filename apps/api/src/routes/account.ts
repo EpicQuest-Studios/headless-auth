@@ -29,7 +29,7 @@ import {
   uuidv7,
 } from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
-import { audit, reqMeta } from "../lib/audit.js";
+import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { userRequiresTotp } from "../lib/totp.js";
@@ -355,6 +355,13 @@ export function accountRoutes(deps: AppDeps) {
     });
     if ("error" in result) {
       if (result.error === "invalid_code") {
+        await auditFailure(
+          deps,
+          c,
+          body.recovery_code === undefined ? "totp.verify_failed" : "recovery_code.verify_failed",
+          auth.sub,
+          `user:${auth.sub}`,
+        );
         return c.json(err("invalid_code", "code is invalid"), 401);
       }
       return c.json(err("not_found", "TOTP is not enabled"), 404);

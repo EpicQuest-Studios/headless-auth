@@ -43,7 +43,7 @@ import {
   type UserRow,
 } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
-import { audit, reqMeta } from "../lib/audit.js";
+import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import { issueDeviceToken, knownDevice } from "../lib/device-token.js";
 import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
@@ -397,6 +397,12 @@ export function passwordRoutes(deps: AppDeps) {
       await verifyDummyPassword(body.password);
     }
     if (!passwordValid || !user) {
+      await auditFailure(
+        deps,
+        c,
+        "password.login_failed",
+        user ? pairwiseSubForUser(deps, user.id) : null,
+      );
       return c.json(err("invalid_credentials", "invalid username, email, or password"), 401);
     }
     // Imported bcrypt hashes move to argon2id once the password is known.

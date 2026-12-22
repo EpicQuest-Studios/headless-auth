@@ -928,10 +928,16 @@ Operator visibility via `GET /v1/audit` (`action` filter):
 | `recovery_codes.rotated` | user rotated their recovery-code set via `/v1/inline/account/recovery-codes/rotate` |
 | `user.erased` | operator or owning user erased the account |
 | `password.registered` / `password.login` / `password.set` | password account lifecycle |
+| `password.login_failed` | wrong password, or a sign-in to an unknown or suspended account |
+| `totp.verify_failed` / `recovery_code.verify_failed` | wrong authenticator or recovery code, at sign-in, at recovery or when turning TOTP off |
 | `password.reset_started` / `password.reset` | password reset start/confirm |
 | `email.verification_started` / `email.verified` | email verification dispatched/confirmed |
 | `email.login_started` / `email.login` | email OTP dispatched/confirmed |
 | `token.exchanged` | authorization code exchanged |
+
+The `…_failed` actions have actor `anonymous` (or the signed-in user when turning
+TOTP off). `target` is the account that was tried, or `null` when none matched: what
+was typed is never stored. Attempts refused by a rate limit are not recorded.
 
 ## Related documents
 

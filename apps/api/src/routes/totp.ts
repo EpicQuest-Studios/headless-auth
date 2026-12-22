@@ -21,7 +21,7 @@ import {
   updateAuthRequest,
 } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
-import { audit, reqMeta } from "../lib/audit.js";
+import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser } from "../lib/user-resolution.js";
@@ -181,6 +181,14 @@ export function totpRoutes(deps: AppDeps) {
     });
 
     if ("error" in result) {
+      if (result.error === "invalid_code") {
+        await auditFailure(
+          deps,
+          c,
+          body.recovery_code === undefined ? "totp.verify_failed" : "recovery_code.verify_failed",
+          pairwiseSubForUser(deps, userId),
+        );
+      }
       return result.error === "invalid_totp_token"
         ? c.json(deadChallenge, 401)
         : c.json(err("invalid_code", "code is invalid"), 401);

@@ -2,6 +2,8 @@ import { isIP } from "node:net";
 import type { Env } from "@headless-auth/config";
 import { computeAuditEventMac, uuidv7 } from "@headless-auth/crypto";
 import { insertAuditEvent, type Db } from "@headless-auth/db";
+import type { Context } from "hono";
+import type { AppDeps } from "../app.js";
 
 export interface AuditMeta {
   ip?: string | null | undefined;
@@ -77,4 +79,24 @@ export async function audit(
     createdAt,
     integrityMac,
   });
+}
+
+export type FailedFactor =
+  | "password.login_failed"
+  | "totp.verify_failed"
+  | "recovery_code.verify_failed";
+
+/**
+ * Record a wrong password or code. Call it after the transaction, which rolls
+ * back on failure. `sub` is null when nothing matched: what was typed may be a
+ * password in the wrong field, so it is never stored.
+ */
+export async function auditFailure(
+  deps: Pick<AppDeps, "db" | "env">,
+  c: Context,
+  action: FailedFactor,
+  sub: string | null,
+  actor = "anonymous",
+): Promise<void> {
+  await audit(deps.db, action, sub ?? undefined, actor, reqMeta(c, deps.env));
 }
