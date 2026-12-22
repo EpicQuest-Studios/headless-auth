@@ -181,6 +181,24 @@ describe("SQLite schema reconciliation", () => {
     }
   });
 
+  it("leaves foreign keys enforced after bootstrap and after re-opening", async () => {
+    // The dialect switches enforcement off for its own transaction. The app
+    // keeps using the same connection, so it must be back on afterwards.
+    const file = tmpFile();
+    for (let boot = 0; boot < 2; boot++) {
+      const db = await createDb(file);
+      try {
+        await expect(
+          db.run(
+            "INSERT INTO user_roles (user_id, role_id, assigned_at) VALUES ('nobody', 'nothing', 1)",
+          ),
+        ).rejects.toThrow(/FOREIGN KEY/);
+      } finally {
+        await db.close();
+      }
+    }
+  });
+
   it("rejects destructive convergence under the default policy instead of dropping data", async () => {
     const file = tmpFile();
     // A drifted deployment: users carries a column the desired state no
