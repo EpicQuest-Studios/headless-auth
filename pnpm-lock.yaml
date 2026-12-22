@@ -315,14 +315,14 @@ importers:
   packages/db:
     dependencies:
       '@epicquest-studios/schema-reconciler-core':
-        specifier: 0.12.0
-        version: 0.12.0
+        specifier: 0.12.2
+        version: 0.12.2
       '@epicquest-studios/schema-reconciler-postgresql':
-        specifier: 0.12.0
-        version: 0.12.0
+        specifier: 0.12.2
+        version: 0.12.2
       '@epicquest-studios/schema-reconciler-sqlite':
-        specifier: 0.12.0
-        version: 0.12.0
+        specifier: 0.12.2
+        version: 0.12.2
       postgres:
         specifier: 4.1.1
         version: 4.1.1
@@ -375,16 +375,16 @@ packages:
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
 
-  '@epicquest-studios/schema-reconciler-core@0.12.0':
-    resolution: {integrity: sha512-JHtBoj9O6TTlq12zjJbIXUsHVq7DIewBIybjUnlU0Qf1iYT/K3xH3F0m5ID0PX6eROHgpA/ZfVo36QEtx7LZbg==, tarball: https://epicquest-studios.github.io/schema-reconciler/npm/tarballs/schema-reconciler-core-0.12.0.tgz}
+  '@epicquest-studios/schema-reconciler-core@0.12.2':
+    resolution: {integrity: sha512-E5ewyOaD3+jUqSwGvAM1ML5yZAsAYCaUY2xoU/4SJ/ac4Ft7e72mm1OVAC2KJSh3zVmDL33SjwnLrDgC0dCg7g==, tarball: https://epicquest-studios.github.io/schema-reconciler/npm/tarballs/schema-reconciler-core-0.12.2.tgz}
     engines: {node: '>=22.18'}
 
-  '@epicquest-studios/schema-reconciler-postgresql@0.12.0':
-    resolution: {integrity: sha512-t9VJ5Iw610VTBp8ofyCQZNXcITIj7eEuZwfp8xs8o3nzP/aFbPtspQPTx+P5bluK4ZzzwZ6EzwBa3yz59g9hrA==, tarball: https://epicquest-studios.github.io/schema-reconciler/npm/tarballs/schema-reconciler-postgresql-0.12.0.tgz}
+  '@epicquest-studios/schema-reconciler-postgresql@0.12.2':
+    resolution: {integrity: sha512-jwRVem37V6g+TrSPEH+2l0XnbNM3W/7AwveMMVKtTtwwsfFnxsORkNpY2cnej5pcSQNR4CKs64RJjdlYxESSqQ==, tarball: https://epicquest-studios.github.io/schema-reconciler/npm/tarballs/schema-reconciler-postgresql-0.12.2.tgz}
     engines: {node: '>=22.18'}
 
-  '@epicquest-studios/schema-reconciler-sqlite@0.12.0':
-    resolution: {integrity: sha512-6X28ETl8SYHZ5VZvrn30gbs2edUEH7SPtX5vwXLZAxyhgE3E67o4gM8FRGRkVSdUj1etlaHTq8WB8z5E81tObg==, tarball: https://epicquest-studios.github.io/schema-reconciler/npm/tarballs/schema-reconciler-sqlite-0.12.0.tgz}
+  '@epicquest-studios/schema-reconciler-sqlite@0.12.2':
+    resolution: {integrity: sha512-IYAMgc9TqhsuFLY5a38byVd/ejvA/b3BZ+6j6W+/BgfUOinVI/TxGWnvrG/QyCr3OibFFavfC/tSJHwhA2DOvA==, tarball: https://epicquest-studios.github.io/schema-reconciler/npm/tarballs/schema-reconciler-sqlite-0.12.2.tgz}
     engines: {node: '>=22.18'}
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -1737,15 +1737,15 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@epicquest-studios/schema-reconciler-core@0.12.0': {}
+  '@epicquest-studios/schema-reconciler-core@0.12.2': {}
 
-  '@epicquest-studios/schema-reconciler-postgresql@0.12.0':
+  '@epicquest-studios/schema-reconciler-postgresql@0.12.2':
     dependencies:
-      '@epicquest-studios/schema-reconciler-core': 0.12.0
+      '@epicquest-studios/schema-reconciler-core': 0.12.2
 
-  '@epicquest-studios/schema-reconciler-sqlite@0.12.0':
+  '@epicquest-studios/schema-reconciler-sqlite@0.12.2':
     dependencies:
-      '@epicquest-studios/schema-reconciler-core': 0.12.0
+      '@epicquest-studios/schema-reconciler-core': 0.12.2
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
