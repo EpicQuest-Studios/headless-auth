@@ -8,6 +8,20 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: headless
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: headless_auth_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U headless -d headless_auth_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +47,15 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+      # Run directly, one package at a time: Turbo hides undeclared variables from
+      # tasks, and both suites use the same database.
+      - name: Test on PostgreSQL
+        env:
+          TEST_POSTGRES_URL: postgres://headless:ci-only@localhost:5432/headless_auth_test
+        run: |
+          pnpm --filter @headless-auth/db test
+          pnpm --filter @headless-auth/api test
 
       - name: Build
         run: pnpm build
