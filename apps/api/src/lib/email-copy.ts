@@ -111,6 +111,12 @@ const NOTICE_COPY: Record<NoticeKind, NoticeCopy> = {
     body: "Signing in to your account no longer asks for a code from an authenticator app.",
     notice: NOT_YOU,
   },
+  address_in_use: {
+    subject: "You already have a {{brand}} account",
+    heading: "You already have an account",
+    body: "Someone tried to use this email address for another account. If it was you, sign in to the account you already have. If you forgot your password, you can reset it there.",
+    notice: "If it wasn't you, there is nothing to do. Your account has not changed.",
+  },
 };
 
 export interface ComposeInput {

@@ -45,7 +45,12 @@ import type { AppDeps } from "../app.js";
 import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import { issueDeviceToken, knownDevice } from "../lib/device-token.js";
-import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
+import {
+  mayNotifyAddressOwner,
+  newEmailChallenge,
+  queueEmailChallenge,
+  queueEmailVerification,
+} from "../lib/email-challenges.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { PASSWORD_FAILURE_TEXT } from "../lib/password-policy.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
@@ -64,7 +69,6 @@ import {
 } from "./inline.js";
 
 const err = (code: string, message: string) => ({ error: { code, message } });
-const VERIFY_EMAIL_PURPOSE = "verify_email";
 const PASSWORD_RESET_PURPOSE = "password_reset";
 
 function normalizePasswordBody(raw: unknown): unknown {
@@ -135,7 +139,7 @@ async function insertPasswordAuthorizationGrant(
 }
 
 function registrationErrorStatus(code: string): 400 | 403 | 409 {
-  if (code === "username_taken" || code === "email_taken") return 409;
+  if (code === "username_taken") return 409;
   if (["registration_closed", "invite_required", "invalid_invite"].includes(code)) return 403;
   return 400;
 }
@@ -182,7 +186,9 @@ export function passwordRoutes(deps: AppDeps) {
     const refused = deps.passwordPolicy!.check(body.password, [body.username, body.email]);
     if (refused) return c.json(err(refused, PASSWORD_FAILURE_TEXT[refused]), 400);
 
-    // A registration with an email queues a verification mail to an address the
+    // An address that belongs to someone else gets the same answer as a free one, and
+    // its owner is told by mail. Without email sign-in the address is not used at all.
+    // A registration with an email queues a mail to an address the
     // caller does not own, so it is limited per address (across all IPs) after PoW
     // as well as per IP before PoW.
     const mailsAddress = body.email !== undefined && deps.env.EMAIL_AUTH_ENABLED;
@@ -236,6 +242,8 @@ export function passwordRoutes(deps: AppDeps) {
       body.email && deps.env.EMAIL_AUTH_ENABLED
         ? newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS)
         : null;
+    const startedAt = performance.now();
+    const notifyOwner = emailVerification !== null && (await mayNotifyAddressOwner(deps, c, body.email!));
     const ctx: InlineCtx = {
       redirectUri: body.redirect_uri,
       state: body.state,
@@ -246,9 +254,6 @@ export function passwordRoutes(deps: AppDeps) {
     const result = await transact(deps.db, async (tx) => {
       if (body.username && (await getUserByUsername(tx, body.username))) {
         abortTx("username_taken");
-      }
-      if (body.email && (await getUserByEmail(tx, body.email))) {
-        abortTx("email_taken");
       }
 
       const userId = uuidv7();
@@ -279,19 +284,11 @@ export function passwordRoutes(deps: AppDeps) {
         ctx,
       });
       if (body.email && emailVerification) {
-        await insertEmailVerification(tx, {
-          id: emailVerification.id,
+        await queueEmailVerification(deps, tx, {
           userId,
           email: body.email,
-          purpose: VERIFY_EMAIL_PURPOSE,
-          tokenHash: emailVerification.tokenHash,
-          expiresAt: emailVerification.expiresAt,
-        });
-        await queueEmailChallenge(deps, tx, {
-          kind: "verify_email",
-          to: body.email,
-          userId,
           challenge: emailVerification,
+          notifyOwner,
         });
       }
       const sub = pairwiseSubForUser(deps, userId);
@@ -306,7 +303,10 @@ export function passwordRoutes(deps: AppDeps) {
       );
     }
 
-    if (body.email && emailVerification) deps.emailOutbox!.kick();
+    if (emailVerification) {
+      deps.emailOutbox!.kick();
+      await equalizeTiming(startedAt);
+    }
 
     const redirect = redirectWithCode(ctx, result.grant.code);
     return c.json(

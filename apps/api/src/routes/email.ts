@@ -23,7 +23,12 @@ import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
-import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
+import {
+  mayNotifyAddressOwner,
+  newEmailChallenge,
+  queueEmailChallenge,
+  queueEmailVerification,
+} from "../lib/email-challenges.js";
 import { authenticateAccountToken } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -362,10 +367,8 @@ export function emailRoutes(deps: AppDeps) {
       return verificationRateLimited(c);
     }
 
-    const owner = await getUserByEmail(deps.db, email);
-    if (owner && owner.id !== target.id) {
-      return c.json(err("conflict", "email is already associated with another user"), 409);
-    }
+    const startedAt = performance.now();
+    const notifyOwner = await mayNotifyAddressOwner(deps, c, email);
     const challenge = newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
     await withTx(deps.db, async (tx) => {
       await invalidateActiveEmailVerificationsForUserAndPurpose(
@@ -373,20 +376,7 @@ export function emailRoutes(deps: AppDeps) {
         target.id,
         VERIFY_EMAIL_PURPOSE,
       );
-      await insertEmailVerification(tx, {
-        id: challenge.id,
-        userId: target.id,
-        email,
-        purpose: VERIFY_EMAIL_PURPOSE,
-        tokenHash: challenge.tokenHash,
-        expiresAt: challenge.expiresAt,
-      });
-      await queueEmailChallenge(deps, tx, {
-        kind: "verify_email",
-        to: email,
-        userId: target.id,
-        challenge,
-      });
+      await queueEmailVerification(deps, tx, { userId: target.id, email, challenge, notifyOwner });
     });
     deps.emailOutbox!.kick();
     const sub = pairwiseSubForUser(deps, target.id);
@@ -397,6 +387,7 @@ export function emailRoutes(deps: AppDeps) {
       `user:${sub}`,
       reqMeta(c, deps.env),
     );
+    await equalizeTiming(startedAt);
     return c.json({ ok: true }, 202);
   });
 
@@ -437,6 +428,7 @@ export function emailRoutes(deps: AppDeps) {
       }
       const user = await getUserById(tx, caller.user.id);
       if (!user || user.status !== "active") abortTx("invalid_code");
+      // Only someone who reads this inbox has the code, so the answer reveals nothing.
       const owner = await getUserByEmail(tx, email);
       if (owner && owner.id !== user.id) abortTx("conflict");
       if (!(await updateUserEmail(tx, user.id, email, Date.now()))) abortTx("invalid_request");

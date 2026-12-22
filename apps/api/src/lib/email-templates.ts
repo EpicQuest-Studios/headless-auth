@@ -10,6 +10,7 @@ export const NOTICE_KINDS = [
   "passkey_removed",
   "account_recovered",
   "totp_disabled",
+  "address_in_use",
 ] as const;
 export type CodeEmailKind = (typeof CODE_EMAIL_KINDS)[number];
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
