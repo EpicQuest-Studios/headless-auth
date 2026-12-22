@@ -36,18 +36,6 @@ const err = (code: string, message: string) => ({ error: { code, message } });
 const TOKEN_RE = /^ttc_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[A-Za-z0-9_-]{43}$/;
 const deadChallenge = err("invalid_totp_token", "sign-in expired; start again");
 
-function normalizeBody(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object") return raw;
-  const record = raw as Record<string, unknown>;
-  return {
-    ...record,
-    client_id: record.client_id ?? record.clientId,
-    totp_token: record.totp_token ?? record.totpToken,
-    redirect_uri: record.redirect_uri ?? record.redirectUri,
-    recovery_code: record.recovery_code ?? record.recoveryCode,
-  };
-}
-
 export function totpRoutes(deps: AppDeps) {
   const app = new Hono();
 
@@ -67,7 +55,7 @@ export function totpRoutes(deps: AppDeps) {
   // Second step of password and email-code sign-in. Not gated by TOTP_ENABLED:
   // an enrolled user keeps their protection when set-up is switched off.
   app.post("/v1/inline/totp/verify", async (c) => {
-    const body = InlineTotpVerifyRequestSchema.parse(normalizeBody(await c.req.json()));
+    const body = InlineTotpVerifyRequestSchema.parse(await c.req.json());
     const validation = validateClientAndRedirect(deps, {
       clientId: body.client_id ?? deps.env.CLIENT_ID,
       redirectUri: body.redirect_uri,

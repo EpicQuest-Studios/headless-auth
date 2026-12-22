@@ -47,8 +47,7 @@ dependencies listed there.
    (`urn:headless-auth:acr:passkey`, `urn:headless-auth:acr:password`, or
    `urn:headless-auth:acr:email`), `amr` (`["pop","uv"]`, `["pwd"]`, or `["otp"]`),
    plus optional `preferred_username`, `email`/`email_verified`, `roles`,
-   `groups` (non-empty only — empty arrays are omitted), `ctx_hash`, and
-   `act.sub`.
+   `groups` (non-empty only — empty arrays are omitted), and `ctx_hash`.
 5. **Backend establishes an application-local session.** Mint your own
    session — an `HttpOnly`/`SameSite` cookie, a database row, whatever your
    app already uses — keyed by the verified `sub`. The examples use a signed-in

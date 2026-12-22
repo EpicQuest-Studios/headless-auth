@@ -7,10 +7,18 @@ import {
   listCredentialsForUser,
   listUsers,
   updateUserEmail,
+  updateUserUsername,
 } from "@headless-auth/db";
 import { envSchema } from "@headless-auth/config";
 import { buildApp } from "../src/app.js";
-import { createTestHarness, jsonRequest, operatorAuth, pkcePair, type TestHarness } from "./helpers.js";
+import {
+  createTestHarness,
+  jsonRequest,
+  mintAccountToken,
+  operatorAuth,
+  pkcePair,
+  type TestHarness,
+} from "./helpers.js";
 
 const counters = vi.hoisted(() => new Map<string, number>());
 
@@ -763,15 +771,6 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
       status: "consumed",
     });
 
-    const camelInvite = await mintInvite(h, { label: "camelCase sdk shape" });
-    const camelInit = await jsonRequest(h.app, "/v1/inline/register/options", {
-      clientId: h.env.CLIENT_ID,
-      redirectUri: REDIRECT_URI,
-      codeChallenge: pkcePair().challenge,
-      inviteToken: camelInvite.inviteToken,
-    }, { origin: RP_ORIGIN });
-    expect(camelInit.status).toBe(201);
-
     const reused = await startRegistration(h, invite.inviteToken);
     expect(reused.response.status).toBe(403);
     expect(reused.body.error?.code).toBe("invalid_invite");
@@ -847,5 +846,120 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     );
     expect(credentials).toHaveLength(1);
     expect(row?.consumed_by_user_id).toBe(credentials[0]!.user_id);
+  });
+});
+
+describe("passkey account names", () => {
+  const init = (extra: Record<string, unknown> = {}) => ({
+    client_id: "default",
+    redirect_uri: REDIRECT_URI,
+    code_challenge: pkcePair().challenge,
+    ...extra,
+  });
+  const post = (h: TestHarness, path: string, body: unknown, token?: string) =>
+    jsonRequest(h.app, `/v1/inline/${path}`, body, {
+      origin: RP_ORIGIN,
+      ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+    });
+  interface Begun {
+    requestId: string;
+    bindToken: string;
+    options: { user: { name: string; displayName: string } };
+  }
+  const begin = async (h: TestHarness, path: string, body: unknown, token?: string) => {
+    const res = await post(h, path, body, token);
+    expect(res.status).toBe(201);
+    return (await res.json()) as Begun;
+  };
+
+  it("shows the name the app sends and stores it nowhere", async () => {
+    const h = await createTestHarness();
+    const name = "Alice at Work 🌻";
+    const begun = await begin(h, "register/options", init({ account_name: ` ${name} ` }));
+    expect(begun.options.user).toMatchObject({ name, displayName: name });
+
+    const credentialId = randomBytes(16).toString("base64url");
+    const response = { id: credentialId, rawId: credentialId };
+    const { requestId, bindToken } = begun;
+    expect((await post(h, "register/verify", { requestId, bindToken, response })).status).toBe(201);
+    const stored = [
+      await h.db.all("SELECT context FROM auth_requests"),
+      await h.db.all("SELECT * FROM audit_events"),
+      await h.db.all("SELECT username, email FROM users"),
+      await h.db.all("SELECT device_name FROM webauthn_credentials"),
+    ];
+    expect(JSON.stringify(stored)).not.toContain("Alice");
+  });
+
+  it("falls back to the service name and a code that differs between accounts", async () => {
+    const h = await createTestHarness({ RP_NAME: "Acme" });
+    const names = await Promise.all(
+      Array.from(
+        { length: 5 },
+        async () => (await begin(h, "register/options", init())).options.user.name,
+      ),
+    );
+    for (const name of names) expect(name).toMatch(/^Acme · [0-9a-f]{6}$/);
+    expect(new Set(names).size).toBe(5);
+  });
+
+  it("prefers the username, then a verified email, for existing accounts", async () => {
+    const h = await createTestHarness({ RP_NAME: "Acme" });
+    const { recoveryCodes } = await registerPasskey(h);
+    const [user] = await listUsers(h.db);
+    const recover = async (extra = {}) =>
+      (await begin(h, "recover/options", init({ recovery_code: recoveryCodes[0], ...extra })))
+        .options.user.name;
+
+    await updateUserEmail(h.db, user!.id, "alice@example.com", null);
+    expect(await recover()).toMatch(/^Acme · /);
+    await updateUserEmail(h.db, user!.id, "alice@example.com", Date.now());
+    expect(await recover()).toBe("alice@example.com");
+    await updateUserUsername(h.db, user!.id, "alice");
+    expect(await recover()).toBe("alice");
+    expect(await recover({ account_name: "Alice" })).toBe("Alice");
+  });
+
+  it("names an added passkey in both add-passkey flows", async () => {
+    const h = await createTestHarness();
+    const { credentialId } = await registerPasskey(h);
+    const [user] = await listUsers(h.db);
+
+    const viaToken = await begin(
+      h,
+      "credentials/add/options",
+      init({ account_name: "Alice" }),
+      await mintAccountToken(h, { sub: user!.pairwise_sub! }),
+    );
+    expect(viaToken.options.user.name).toBe("Alice");
+
+    // The creation options come from the first verify call here, so the name does too.
+    const { requestId, bindToken } = await begin(h, "credentials/add/options", init());
+    const proven = await post(h, "credentials/add/verify", {
+      requestId,
+      bindToken,
+      response: { id: credentialId, rawId: credentialId },
+      account_name: "Alice",
+    });
+    expect(proven.status).toBe(200);
+    expect(((await proven.json()) as Begun).options.user.name).toBe("Alice");
+  });
+
+  it("rejects unusable names", async () => {
+    const h = await createTestHarness();
+    for (const account_name of ["", "   ", "x".repeat(65), "a\nb", "a\u202eb", 7]) {
+      const res = await post(h, "register/options", init({ account_name }));
+      expect(res.status, JSON.stringify(account_name)).toBe(400);
+    }
+  });
+
+  it("accepts the documented snake_case fields only", async () => {
+    const h = await createTestHarness();
+    const res = await post(h, "register/options", {
+      clientId: "default",
+      redirectUri: REDIRECT_URI,
+      codeChallenge: pkcePair().challenge,
+    });
+    expect(res.status).toBe(400);
   });
 });

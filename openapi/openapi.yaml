@@ -1561,6 +1561,7 @@ components:
         nonce: { type: string, maxLength: 512 }
         action_context: { type: string, maxLength: 512, description: opaque RP-provided context; its base64url SHA-256 is echoed as the ctx_hash id_token claim }
         device_name: { type: string, minLength: 1, maxLength: 128, description: friendly label stored on the newly enrolled credential (register/recover/add only) }
+        account_name: { type: string, minLength: 1, maxLength: 64, description: "name shown next to the new passkey in the password manager; returned in the creation options and never stored. Defaults to the username, the verified email, or RP_NAME plus a short code. For credentials/add without an account token, send it to /verify instead." }
         invite_token: { type: string, description: pki_… single-use registration invite; required only when REGISTRATION_MODE=invite }
         pow: { type: string, maxLength: 256, description: proof-of-work solution formatted as <challengeId>.<nonce>; required only when POW_ENABLED covers this flow — a 403 pow_required/pow_invalid response embeds a fresh challenge to solve }
       additionalProperties: true
@@ -1579,6 +1580,7 @@ components:
         requestId: { type: string, format: uuid }
         bindToken: { type: string, minLength: 16, maxLength: 128 }
         response: { type: object, description: browser WebAuthn JSON response }
+        account_name: { type: string, minLength: 1, maxLength: 64, description: credentials/add/verify assert phase only; see InlineInit }
     OkResponse:
       type: object
       required: [ok]

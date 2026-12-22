@@ -59,10 +59,14 @@ Changing the password does not.
 ## Ceremony conventions
 
 - Init endpoints (`*/options`, `*/start`) accept `client_id`, `redirect_uri`,
-  `code_challenge` plus optional `state`, `nonce`, `action_context`, `actor`,
-  `device_name`, `invite_token`, `pow`. CamelCase aliases (`clientId`,
-  `redirectUri`, `codeChallenge`, `recoveryCode`, `actionContext`, `deviceName`,
-  `revokeExisting`, `inviteToken`) are normalized to the snake_case fields.
+  `code_challenge` plus optional `state`, `nonce`, `action_context`,
+  `device_name`, `invite_token`, `pow`. Field names are snake_case only.
+- `account_name` (1–64 characters) is what the user's password manager shows next
+  to a new passkey. The service puts it into the creation options and never
+  stores or logs it. Without it, the passkey shows the username, else the
+  verified email, else `RP_NAME` and a short code. When adding a passkey without
+  an account token, send it with the first `/verify` call, which returns the
+  creation options.
 - Verify endpoints accept `{ requestId, bindToken, response }`. The
   `bindToken` ties the verify call to the browser that opened the ceremony;
   server-side ceremony state expires after 5 minutes (`410 expired`).
@@ -97,7 +101,7 @@ POST /v1/inline/credentials/add/verify       → enrolled         (stage=complet
 
 **Step 1 — options.** Request body is the standard `InlineInit`
 (`client_id`, `redirect_uri`, `code_challenge`, optional `device_name`,
-`state`, `nonce`, `action_context`, `actor`, `pow` — gated by the `login`
+`state`, `nonce`, `action_context`, `pow` — gated by the `login`
 proof-of-work flow group when `POW_ENABLED`). With no `Authorization`
 header the response is `201`:
 
@@ -165,6 +169,7 @@ await addCredentialInline({
   clientId: "default",
   redirectUri: "https://rp.example/callback",
   deviceName: "Work laptop", // optional
+  accountName: "Alice",      // optional; shown in the password manager, never stored
   accountToken,              // optional; skips the assert phase
 });
 // → { code, codeVerifier, state, nonce, redirect }

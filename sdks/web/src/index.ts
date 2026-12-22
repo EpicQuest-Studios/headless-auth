@@ -251,16 +251,25 @@ export interface InlineBaseOptions {
   onPowProgress?: ((info: PowSolveInfo) => void) | undefined;
 }
 
-export interface InlineRegisterOptions extends InlineBaseOptions {
+export interface AccountNameOption {
+  /**
+   * Name shown next to the new passkey in the user's password manager, at most
+   * 64 characters. The service does not store it. Defaults to the username or
+   * verified email, or to the service name and a short code.
+   */
+  accountName?: string | undefined;
+}
+
+export interface InlineRegisterOptions extends InlineBaseOptions, AccountNameOption {
   inviteToken?: string | undefined;
 }
 
-export interface InlineAddCredentialOptions extends InlineBaseOptions {
+export interface InlineAddCredentialOptions extends InlineBaseOptions, AccountNameOption {
   /** Account token; skips proving an existing passkey first. */
   accountToken?: string | undefined;
 }
 
-export interface InlineRecoverOptions extends InlineBaseOptions {
+export interface InlineRecoverOptions extends InlineBaseOptions, AccountNameOption {
   recoveryCode: string;
   /** Revoke all other credentials on recovery (default true). */
   revokeExisting?: boolean | undefined;
@@ -368,6 +377,7 @@ export async function registerInline(opts: InlineRegisterOptions): Promise<Inlin
     nonce,
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
+    ...(opts.accountName ? { account_name: opts.accountName } : {}),
     ...(opts.inviteToken ? { invite_token: opts.inviteToken } : {}),
   }, opts);
   const optJson = (await optRes.json().catch(() => ({}))) as {
@@ -434,6 +444,7 @@ export async function recoverInline(opts: InlineRecoverOptions): Promise<InlineA
     recovery_code: opts.recoveryCode.trim(),
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
+    ...(opts.accountName ? { account_name: opts.accountName } : {}),
     ...(opts.revokeExisting === false ? { revoke_existing: false } : {}),
   }, opts);
   const optJson = (await optRes.json().catch(() => ({}))) as {
@@ -502,6 +513,8 @@ export async function addCredentialInline(
     nonce,
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
+    // Only the request that returns the creation options needs the name.
+    ...(opts.accountToken && opts.accountName ? { account_name: opts.accountName } : {}),
   }, opts, opts.accountToken ? { authorization: `Bearer ${opts.accountToken}` } : {});
   const optJson = (await optRes.json().catch(() => ({}))) as {
     requestId?: string;
@@ -529,6 +542,7 @@ export async function addCredentialInline(
         requestId: optJson.requestId,
         bindToken: optJson.bindToken,
         response: credentialToJSON(assertion),
+        ...(opts.accountName ? { account_name: opts.accountName } : {}),
       }),
     });
     const stepJson = (await stepRes.json().catch(() => ({}))) as {

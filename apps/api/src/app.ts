@@ -140,7 +140,9 @@ invite mode operators mint single-use pki_… tokens with POST /v1/invites
 (Authorization: Bearer <OPERATOR_TOKEN>; optional
 expires_in_seconds and label; raw token returned once), inspects metadata with
 GET /v1/invites, and revokes unused tokens with DELETE /v1/invites/:inviteId.
-Browser registration passes invite_token (or inviteToken in the headless SDK);
+Browser registration passes invite_token (inviteToken in the headless SDK) and an
+optional account_name (accountName), the name shown for the passkey in the
+password manager, which is never stored;
 the <headless-auth-login invite-token="pki_…"> attribute is also supported. The
 service stores SHA-256 token hashes and consumes invites atomically inside the
 registration verify transaction as the credential is enrolled. closed mode returns 403

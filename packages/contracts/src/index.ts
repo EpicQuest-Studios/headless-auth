@@ -288,6 +288,17 @@ export const UsernameSchema = z
   .regex(/^[a-z0-9_.-]{3,32}$/, "username must be 3-32 lowercase letters, digits, dots, underscores, or hyphens");
 export type Username = z.infer<typeof UsernameSchema>;
 
+/**
+ * Name shown next to a passkey in the user's password manager. No control or
+ * text-direction characters, which could make it look like something else.
+ */
+export const AccountNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[^\p{Cc}\u202a-\u202e\u2066-\u2069]+$/u, "account_name contains unsupported characters");
+
 export const PasswordSecretSchema = z.string().min(1).max(128);
 export const EmailAddressSchema = z.email().max(320);
 export const EmailVerificationTokenSchema = z.string().min(6).max(128);

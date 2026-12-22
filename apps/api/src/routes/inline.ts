@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { AccountNameSchema } from "@headless-auth/contracts";
 import { z } from "zod";
 import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
 import {
@@ -23,6 +24,7 @@ import {
   touchCredential,
   updateAuthRequest,
   updateCredentialCounter,
+  type UserRow,
 } from "@headless-auth/db";
 import {
   derivePairwiseSub,
@@ -171,6 +173,26 @@ export function mintAuthorizationCode(): { code: string; codeHash: Uint8Array } 
   return { code, codeHash: sha256(code) };
 }
 
+/**
+ * What passkey managers show for the account. A name from the request goes into the
+ * WebAuthn options only: never store, log or audit it.
+ */
+function passkeyAccountName(
+  deps: AppDeps,
+  user: Pick<UserRow, "id"> & Partial<UserRow>,
+  requested: string | undefined,
+): string {
+  const verifiedEmail = user.email_verified_at ? user.email : null;
+  // The end of a UUIDv7 is random; its start is a timestamp shared by accounts
+  // created around the same time.
+  return (
+    requested ??
+    user.username ??
+    verifiedEmail ??
+    `${deps.env.RP_NAME} · ${user.id.slice(-6)}`
+  );
+}
+
 export function inlineRoutes(deps: AppDeps) {
   const app = new Hono();
 
@@ -189,41 +211,23 @@ export function inlineRoutes(deps: AppDeps) {
     await next();
   });
 
-  const normalizeInit = (raw: unknown) => {
-    if (!raw || typeof raw !== "object") return raw;
-    const record = raw as Record<string, unknown>;
-    return {
-      ...record,
-      client_id: record.client_id ?? record.clientId,
-      redirect_uri: record.redirect_uri ?? record.redirectUri,
-      code_challenge: record.code_challenge ?? record.codeChallenge,
-      recovery_code: record.recovery_code ?? record.recoveryCode,
-      action_context: record.action_context ?? record.actionContext ?? record.authorizationDetails,
-      device_name: record.device_name ?? record.deviceName,
-      revoke_existing: record.revoke_existing ?? record.revokeExisting,
-      invite_token: record.invite_token ?? record.inviteToken,
-    };
-  };
-
-  const baseInitSchema = z.preprocess(
-    normalizeInit,
-    z.object({
-      client_id: z.string().min(1).max(256),
-      redirect_uri: z.url(),
-      code_challenge: z
-        .string()
-        .regex(/^[A-Za-z0-9_-]{43,128}$/, "code_challenge must be base64url S256"),
-      code_challenge_method: z.literal("S256").default("S256"),
-      state: z.string().max(512).optional(),
-      nonce: z.string().max(512).optional(),
-      action_context: z.string().max(512).optional(),
-      recovery_code: z.string().min(8).max(128).optional(),
-      device_name: z.string().min(1).max(128).optional(),
-      revoke_existing: z.boolean().optional(),
-      invite_token: z.string().optional(),
-      pow: z.string().max(256).optional(),
-    }),
-  );
+  const baseInitSchema = z.object({
+    client_id: z.string().min(1).max(256),
+    redirect_uri: z.url(),
+    code_challenge: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{43,128}$/, "code_challenge must be base64url S256"),
+    code_challenge_method: z.literal("S256").default("S256"),
+    state: z.string().max(512).optional(),
+    nonce: z.string().max(512).optional(),
+    action_context: z.string().max(512).optional(),
+    recovery_code: z.string().min(8).max(128).optional(),
+    device_name: z.string().min(1).max(128).optional(),
+    account_name: AccountNameSchema.optional(),
+    revoke_existing: z.boolean().optional(),
+    invite_token: z.string().optional(),
+    pow: z.string().max(256).optional(),
+  });
 
   const initResponseError = (
     c: Context,
@@ -440,7 +444,7 @@ export function inlineRoutes(deps: AppDeps) {
     const options = await regOptions(
       deps.env,
       userIdBytes(userId),
-      `u-${userId.slice(0, 12)}`,
+      passkeyAccountName(deps, { id: userId }, p.account_name),
       undefined,
       {
         rpID: validation.rpID,
@@ -525,7 +529,7 @@ export function inlineRoutes(deps: AppDeps) {
     const options = await regOptions(
       deps.env,
       userIdBytes(user.id),
-      user.username ?? `u-${user.id.slice(0, 12)}`,
+      passkeyAccountName(deps, user, p.account_name),
       existingCredentials,
       {
         rpID: validation.rpID,
@@ -824,7 +828,7 @@ export function inlineRoutes(deps: AppDeps) {
       const options = await regOptions(
         deps.env,
         userIdBytes(user.id),
-        user.username ?? `u-${user.id.slice(0, 12)}`,
+        passkeyAccountName(deps, user, p.account_name),
         existingCredentials,
         {
           rpID: validation.rpID,
@@ -887,6 +891,9 @@ export function inlineRoutes(deps: AppDeps) {
         requestId: z.uuid(),
         bindToken: z.string().min(16).max(128),
         response: z.unknown(),
+        // Read in the assert phase, whose reply holds the creation options. Taking it
+        // here rather than in /options means it never has to be stored in between.
+        account_name: AccountNameSchema.optional(),
       })
       .parse(await c.req.json());
 
@@ -970,7 +977,7 @@ export function inlineRoutes(deps: AppDeps) {
         const createOptions = await regOptions(
           deps.env,
           userIdBytes(user.id),
-          user.username ?? `u-${user.id.slice(0, 12)}`,
+          passkeyAccountName(deps, user, body.account_name),
           existingCredentials,
           {
             rpID,

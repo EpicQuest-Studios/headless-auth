@@ -153,7 +153,7 @@ import {
 
 The last four helpers wrap the `/v1/inline/account/*` self-service surface (see [Credential lifecycle](#credential-lifecycle)) and take `{ apiUrl, accountToken }`.
 
-A successful ceremony produces `{ code, codeVerifier, state, nonce, redirect }`. Registration/recovery also returns ten single-use `pkr-…` recovery codes exactly once. Invite-gated registration accepts the token as `inviteToken`:
+A successful ceremony produces `{ code, codeVerifier, state, nonce, redirect }`. Registration/recovery also returns ten single-use `pkr-…` recovery codes exactly once. Pass `accountName` to choose the name the user's password manager shows for the new passkey; the service never stores it. Invite-gated registration accepts the token as `inviteToken`:
 
 ```ts
 await registerInline({
@@ -174,6 +174,7 @@ await addCredentialInline({
   clientId: "default",
   redirectUri: "http://localhost:4000/callback",
   deviceName: "Work laptop", // optional label stored on the credential
+  accountName: "Alice", // optional name for the password manager; never stored
 });
 ```
 
@@ -201,7 +202,7 @@ const { id_token } = await tokenResponse.json();
 
 Verify the token with `/.well-known/jwks.json`, issuer `API_ORIGIN`, audience `CLIENT_ID`, algorithm `ES256`. The subject is a pairwise HMAC-derived `sub`; it is stable for this service/client pair and unlinkable across other deployments. If the local user row has an email address, the token can include `email` and `email_verified`; users with a username emit `preferred_username`. Users with RBAC assignments emit non-empty `roles` (the sorted, deduplicated union of direct roles and roles inherited through groups) and `groups` (direct memberships); empty arrays are omitted. Password-issued tokens carry `acr=urn:headless-auth:acr:password` and `amr=["pwd"]`, email-OTP tokens carry `acr=urn:headless-auth:acr:email` and `amr=["otp"]`, while passkey-issued tokens retain the passkey ACR/AMR.
 
-Optional transaction/delegation claims: pass `action_context` at ceremony init and its base64url SHA-256 comes back as `ctx_hash` (bind a payment/action payload to the assertion); pass `actor` and it is minted as `act.sub` (RFC 8693-style delegation).
+Optional transaction claim: pass `action_context` at ceremony init and its base64url SHA-256 comes back as `ctx_hash` (bind a payment/action payload to the assertion).
 
 `POST /v1/token` accepts JSON or form encoding, with the secret in the body or HTTP Basic auth. `GET /v1/users/:sub` returns the operator-authenticated user descriptor (`status`, `hasPassword`, `passkeyCount`, `createdAt`), and `DELETE /v1/users/:sub` performs operator-authenticated (`Authorization: Bearer $OPERATOR_TOKEN`) GDPR erasure. `DELETE /v1/inline/account` is the same erasure for the signed-in user with an [account token](docs/account-management.md#the-account-token).
 

@@ -24,7 +24,6 @@ export type HeadlessAuthClaims = JWTPayload & {
   roles?: string[]; // omitted when empty
   groups?: string[]; // omitted when empty
   ctx_hash?: string; // base64url SHA-256 of the ceremony's action_context
-  act?: { sub?: string }; // delegated actor
 };
 
 interface TokenResponse {

@@ -296,16 +296,7 @@ export function accountRoutes(deps: AppDeps) {
 
     const rawText = await c.req.text();
     const rawJson: unknown = rawText.trim() === "" ? {} : JSON.parse(rawText);
-    const normalized =
-      rawJson && typeof rawJson === "object" && !Array.isArray(rawJson)
-        ? {
-            ...(rawJson as Record<string, unknown>),
-            recovery_code:
-              (rawJson as Record<string, unknown>).recovery_code ??
-              (rawJson as Record<string, unknown>).recoveryCode,
-          }
-        : rawJson;
-    const body = TotpDisableRequestSchema.parse(normalized);
+    const body = TotpDisableRequestSchema.parse(rawJson);
 
     const limited = (retryAfter = "300") => {
       c.header("retry-after", retryAfter);

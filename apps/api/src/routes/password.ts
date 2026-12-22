@@ -70,11 +70,6 @@ function normalizePasswordBody(raw: unknown): unknown {
   const record = raw as Record<string, unknown>;
   return {
     ...record,
-    client_id: record.client_id ?? record.clientId,
-    client_secret: record.client_secret ?? record.clientSecret,
-    redirect_uri: record.redirect_uri ?? record.redirectUri,
-    code_challenge: record.code_challenge ?? record.codeChallenge,
-    invite_token: record.invite_token ?? record.inviteToken,
     ...(typeof record.username === "string" ? { username: normalizeUsername(record.username) } : {}),
     ...(typeof record.email === "string" ? { email: normalizeEmail(record.email) } : {}),
     ...(typeof record.identifier === "string"

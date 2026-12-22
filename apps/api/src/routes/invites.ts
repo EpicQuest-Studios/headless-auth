@@ -49,13 +49,6 @@ function inviteDescriptor(row: InviteDescriptorRow, at = Date.now()) {
   };
 }
 
-function normalizeCreateBody(raw: Record<string, unknown>): Record<string, unknown> {
-  return {
-    ...raw,
-    expires_in_seconds: raw.expires_in_seconds ?? raw.expiresInSeconds,
-  };
-}
-
 export function inviteRoutes(deps: AppDeps) {
   const app = new Hono();
 
@@ -63,9 +56,7 @@ export function inviteRoutes(deps: AppDeps) {
     if (!authenticateOperator(c, deps).authorized) {
       return c.json(err("unauthorized", "invalid operator token"), 401);
     }
-    const body = InviteCreateRequestSchema.parse(
-      normalizeCreateBody((await c.req.json()) as Record<string, unknown>),
-    );
+    const body = InviteCreateRequestSchema.parse(await c.req.json());
     const inviteId = uuidv7();
     const inviteToken = `pki_${randomBytesBase64url(32)}`;
     const expiresAt = Date.now() + (body.expires_in_seconds ?? DEFAULT_INVITE_TTL_SECONDS) * 1000;
