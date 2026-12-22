@@ -147,18 +147,18 @@ describe("route-level security event emission", () => {
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(6));
     const events = fetchSpy.mock.calls
       .map(([, init]) => JSON.parse(String(init!.body)))
-      .sort((a, b) => (a.id < b.id ? -1 : 1))
+      .sort((a, b) => (a.type < b.type ? -1 : 1)) // no guaranteed order
       .map(({ type, sub: subject, actor, data }) => ({ type, sub: subject, actor, data }));
     const role = { role: "admin" };
     const group = { group: "staff" };
     const actor = "operator";
     expect(events).toEqual([
-      { type: "user.role.assigned", sub, actor, data: role },
-      { type: "user.role.revoked", sub, actor, data: role },
-      { type: "user.group.assigned", sub, actor, data: group },
-      { type: "user.group.revoked", sub, actor, data: group },
       { type: "group.role.assigned", sub: null, actor, data: { ...group, ...role } },
       { type: "group.role.revoked", sub: null, actor, data: { ...group, ...role } },
+      { type: "user.group.assigned", sub, actor, data: group },
+      { type: "user.group.revoked", sub, actor, data: group },
+      { type: "user.role.assigned", sub, actor, data: role },
+      { type: "user.role.revoked", sub, actor, data: role },
     ]);
     await h.db.close();
   });
