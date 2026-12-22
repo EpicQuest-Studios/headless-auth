@@ -51,6 +51,7 @@ import { PASSWORD_FAILURE_TEXT } from "../lib/password-policy.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
+import { queueSecurityNotice } from "../lib/security-notices.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
@@ -531,6 +532,7 @@ export function passwordRoutes(deps: AppDeps) {
       await expirePendingPasswordLogins(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "password.set", sub, `user:${sub}`, reqMeta(c, deps.env));
+      await queueSecurityNotice(deps, tx, "password_changed", user);
       return { sub };
     });
 
@@ -540,6 +542,7 @@ export function passwordRoutes(deps: AppDeps) {
       }
       return c.json(err("invalid_request", "password could not be set"), 400);
     }
+    deps.emailOutbox!.kick();
     void emitSecurityEvent(deps, {
       type: "password.set",
       sub: result.sub,
@@ -674,6 +677,7 @@ export function passwordRoutes(deps: AppDeps) {
       await revokePendingAuthStateForUser(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "password.reset", sub, `user:${sub}`, reqMeta(c, deps.env));
+      await queueSecurityNotice(deps, tx, "password_changed", user);
       return { sub, userId: user.id };
     });
 
@@ -683,6 +687,7 @@ export function passwordRoutes(deps: AppDeps) {
     if ("error" in result) {
       return c.json(err("invalid_code", "password reset code is invalid or expired"), 400);
     }
+    deps.emailOutbox!.kick();
     void emitSecurityEvent(deps, {
       type: "password.reset",
       sub: result.sub,

@@ -1,4 +1,4 @@
-/** One transactional email with a one-time code. Plain data: it is stored, signed and sent as is. */
+/** One transactional email: a one-time code or a notice. Plain data: it is stored, signed and sent as is. */
 export interface EmailMessage {
   /** Stable across retries, so receivers can drop duplicates. */
   id: string;
@@ -8,10 +8,10 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html: string;
-  /** The one-time code that is also inside `text` and `html`. Sent to webhooks for custom templates. */
-  code: string;
+  /** The one-time code that is also inside `text` and `html`, for custom templates. Notices have none. */
+  code?: string | undefined;
   link?: string | undefined;
-  /** Epoch milliseconds after which the code is no longer valid. */
+  /** Epoch milliseconds after which the mail is not worth sending: the code is dead, or the notice is old. */
   expiresAt: number;
   from?: string | undefined;
   userId?: string | undefined;

@@ -17,5 +17,10 @@
     "body": "Enter this code to sign in. It expires in {{expires_minutes}} minutes.",
     "notice": "Didn't try to sign in? You can safely ignore this email.",
     "button": false
+  },
+  "password_changed": {
+    "subject": "Your {{brand}} password was changed",
+    "body": "The password for your account was set or changed.",
+    "notice": "Wasn't you? Write to security@example.com right away."
   }
 }

@@ -51,7 +51,7 @@ describe("email verification is bound to the account that asked for it", () => {
     const claims = JSON.parse(
       Buffer.from(accountToken.split(".")[1]!, "base64url").toString("utf8"),
     ) as { sub: string };
-    return { sub: claims.sub, accountToken, code: h.email.sent.at(-1)!.message.code };
+    return { sub: claims.sub, accountToken, code: h.email.sent.at(-1)!.message.code! };
   }
 
   const confirm = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>

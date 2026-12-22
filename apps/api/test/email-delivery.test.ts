@@ -102,7 +102,7 @@ describe("auth email goes through the queue", () => {
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]).toMatchObject({ kind: "password_reset", to: "real@example.com" });
     expect(h.sent[0]!.text).toContain(h.sent[0]!.code);
-    expect(h.sent[0]!.code.startsWith("prt_")).toBe(true);
+    expect(h.sent[0]!.code!.startsWith("prt_")).toBe(true);
     expect(await outboxRows(h)).toBe(0);
   });
 
@@ -128,7 +128,7 @@ describe("auth email goes through the queue", () => {
     const row = await h.db.get<{ next_attempt_at: number }>("SELECT next_attempt_at FROM email_outbox");
     await h.outbox.runOnce(row!.next_attempt_at);
     expect(h.sent.map((m) => m.kind)).toEqual(["verify_email"]);
-    expect(h.sent[0]!.code.startsWith("evt_")).toBe(true);
+    expect(h.sent[0]!.code!.startsWith("evt_")).toBe(true);
   });
 
   it("queues no mail for a registration that fails", async () => {
@@ -163,7 +163,7 @@ describe("auth email goes through the queue", () => {
     });
     expect(res.status).toBe(202);
     await h.outbox.idle();
-    expect(h.sent.map((m) => [m.kind, m.code.slice(0, 4)])).toEqual([["email_login", "eml_"]]);
+    expect(h.sent.map((m) => [m.kind, m.code!.slice(0, 4)])).toEqual([["email_login", "eml_"]]);
     expect(h.sent[0]!.subject.length).toBeGreaterThan(0);
     expect(h.sent[0]!.html).toContain(h.sent[0]!.code);
   });

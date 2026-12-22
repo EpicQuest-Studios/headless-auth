@@ -17,9 +17,9 @@ export {
   type WebhookProviderOptions,
 } from "./providers.js";
 export {
-  renderCodeEmail,
+  renderEmail,
   type BrandOptions,
   type ButtonInfo,
   type ButtonStyle,
-  type CodeEmailInput,
+  type EmailContent,
 } from "./render.js";

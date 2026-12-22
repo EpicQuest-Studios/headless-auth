@@ -28,6 +28,7 @@ import { authenticateAccountToken } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
+import { queueSecurityNotice } from "../lib/security-notices.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
@@ -441,6 +442,8 @@ export function emailRoutes(deps: AppDeps) {
       if (!(await updateUserEmail(tx, user.id, email, Date.now()))) abortTx("invalid_request");
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "email.verified", sub, `user:${sub}`, reqMeta(c, deps.env));
+      // The old address hears about it: whoever took the account controls the new one.
+      if (user.email !== email) await queueSecurityNotice(deps, tx, "email_changed", user);
       return { email };
     });
 
@@ -450,6 +453,7 @@ export function emailRoutes(deps: AppDeps) {
       }
       return c.json(err("invalid_code", "email verification code is invalid or expired"), 400);
     }
+    deps.emailOutbox!.kick();
     return c.json({ ok: true, email: result.email, email_verified: true });
   });
 

@@ -1,6 +1,6 @@
 /**
- * The one email layout headless-auth uses: brand, heading, text, the one-time code, an optional
- * button and a notice. Pure string building with no dependency, so it also runs in older Node
+ * The one email layout headless-auth uses: brand, heading, text, an optional one-time code, an
+ * optional button and a closing line. Pure string building with no dependency, so it also runs in older Node
  * projects. Every caller-supplied value is escaped, and options that could break out of an HTML
  * attribute or a style declaration are refused rather than cleaned up.
  */
@@ -36,7 +36,7 @@ export interface ButtonInfo {
   font: string;
 }
 
-export interface CodeEmailInput {
+export interface EmailContent {
   brand: BrandOptions;
   /** Plain text, one line. */
   heading: string;
@@ -44,8 +44,8 @@ export interface CodeEmailInput {
   body: string;
   /** Plain text under the code, for example "ignore this if you did not ask". */
   notice: string;
-  /** The one-time code. Always rendered, whatever the copy says. */
-  code: string;
+  /** The one-time code. Rendered whenever it is set, whatever the copy says. Notices have none. */
+  code?: string | undefined;
   link?: { url: string; label: string } | undefined;
   /**
    * Replaces the built-in button. Its return value is inserted as is, so it is trusted code, not
@@ -81,7 +81,7 @@ function parseUrl(value: string, what: string, protocols: string[]): string {
   return value;
 }
 
-function validate(input: CodeEmailInput): void {
+function validate(input: EmailContent): void {
   const { brand } = input;
   if (!brand.name || LINE_BREAK.test(brand.name)) throw new Error("brand name must be one non-empty line");
   if (!COLOR.test(brand.color)) throw new Error("brand colour must be #rrggbb");
@@ -112,7 +112,7 @@ const paragraphs = (value: string): string[] =>
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
 
-export function renderCodeEmail(input: CodeEmailInput): { text: string; html: string } {
+export function renderEmail(input: EmailContent): { text: string; html: string } {
   validate(input);
   const { brand, link } = input;
   const font = escapeHtml(brand.font);
@@ -148,9 +148,11 @@ export function renderCodeEmail(input: CodeEmailInput): { text: string; html: st
       ? `<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">${escapeHtml(input.heading)}</h1>`
       : "") +
     bodyHtml +
-    `<div style="margin:8px 0 24px;padding:16px;background:#f4f4f5;border-radius:6px;text-align:center;` +
-    `font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;letter-spacing:1px;color:#18181b;` +
-    `word-break:break-all">${escapeHtml(input.code)}</div>` +
+    (input.code
+      ? `<div style="margin:8px 0 24px;padding:16px;background:#f4f4f5;border-radius:6px;text-align:center;` +
+        `font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;letter-spacing:1px;color:#18181b;` +
+        `word-break:break-all">${escapeHtml(input.code)}</div>`
+      : "") +
     (buttonHtml ? `<div style="margin:0 0 24px;text-align:center">${buttonHtml}</div>` : "") +
     (input.notice
       ? `<p style="margin:0;font-size:14px;line-height:20px;color:#52525b">${withBreaks(input.notice)}</p>`
@@ -164,7 +166,7 @@ export function renderCodeEmail(input: CodeEmailInput): { text: string; html: st
     brand.name,
     input.heading,
     paragraphs(input.body).join("\n\n"),
-    input.code,
+    input.code ?? "",
     link ? `${link.label}: ${link.url}` : "",
     input.notice,
     brand.footer ?? "",

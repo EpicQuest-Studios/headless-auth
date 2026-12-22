@@ -1,7 +1,7 @@
 import { randomBytesBase64url, sha256, uuidv7 } from "@headless-auth/crypto";
 import type { Db } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
-import type { AuthEmailKind } from "./email-copy.js";
+import type { CodeEmailKind } from "./email-copy.js";
 
 export interface EmailChallenge {
   id: string;
@@ -28,7 +28,7 @@ export async function queueEmailChallenge(
   deps: Pick<AppDeps, "emailComposer" | "emailOutbox">,
   tx: Db,
   input: {
-    kind: AuthEmailKind;
+    kind: CodeEmailKind;
     to: string;
     userId?: string | undefined;
     challenge: EmailChallenge;

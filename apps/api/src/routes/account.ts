@@ -32,6 +32,7 @@ import type { AppDeps } from "../app.js";
 import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
+import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
 import { emitSecurityEvent } from "../lib/webhooks.js";
@@ -129,6 +130,7 @@ export function accountRoutes(deps: AppDeps) {
         `user:${auth.sub}`,
         reqMeta(c, deps.env),
       );
+      await queueSecurityNotice(deps, tx, "passkey_removed", auth.user);
       return { remaining: credentials.length - 1 };
     });
 
@@ -144,6 +146,7 @@ export function accountRoutes(deps: AppDeps) {
       }
       return c.json(err("not_found", "credential not found"), 404);
     }
+    deps.emailOutbox!.kick();
     void emitSecurityEvent(deps, {
       type: "credential.revoked",
       sub: auth.sub,
@@ -351,6 +354,7 @@ export function accountRoutes(deps: AppDeps) {
 
       if (!(await deleteTotpCredential(tx, auth.user.id))) abortTx("not_found");
       await audit(tx, "totp.disabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
+      await queueSecurityNotice(deps, tx, "totp_disabled", auth.user);
       return { ok: true };
     });
     if ("error" in result) {
@@ -366,6 +370,7 @@ export function accountRoutes(deps: AppDeps) {
       }
       return c.json(err("not_found", "TOTP is not enabled"), 404);
     }
+    deps.emailOutbox!.kick();
     void emitSecurityEvent(deps, {
       type: "totp.disabled",
       sub: auth.sub,

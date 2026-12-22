@@ -32,6 +32,7 @@ import type { AppDeps } from "../app.js";
 import { ensureSigningKey, loadPublicJwks, loadSigningKey } from "../lib/jwks.js";
 import { issueAccountToken } from "../lib/account-token.js";
 import { audit, reqMeta } from "../lib/audit.js";
+import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { clientCredentialsValid, parseBasicAuth } from "../lib/rp-auth.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
@@ -371,6 +372,7 @@ export function tokenRoutes(deps: AppDeps) {
         "operator",
         reqMeta(c, deps.env),
       );
+      await queueSecurityNotice(deps, tx, "passkey_removed", user);
       return { remaining: credentials.length - 1 };
     });
 
@@ -386,6 +388,7 @@ export function tokenRoutes(deps: AppDeps) {
       }
       return c.json(err("not_found", "credential not found"), 404);
     }
+    deps.emailOutbox!.kick();
     void emitSecurityEvent(deps, {
       type: "credential.revoked",
       sub,
@@ -407,9 +410,11 @@ export function tokenRoutes(deps: AppDeps) {
     const reset = await withTx(deps.db, async (tx) => {
       if (!(await deleteTotpCredential(tx, user.id))) return false;
       await audit(tx, "totp.reset", sub, "operator", reqMeta(c, deps.env));
+      await queueSecurityNotice(deps, tx, "totp_disabled", user);
       return true;
     });
     if (!reset) return c.json(err("not_found", "TOTP is not enabled"), 404);
+    deps.emailOutbox!.kick();
     void emitSecurityEvent(deps, { type: "totp.reset", sub, actor: "operator" });
     return c.json({ ok: true });
   });

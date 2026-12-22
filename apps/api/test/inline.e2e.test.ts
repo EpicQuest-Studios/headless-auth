@@ -12,6 +12,7 @@ import {
 import { envSchema } from "@headless-auth/config";
 import { buildApp } from "../src/app.js";
 import {
+  createEmailHarness,
   createTestHarness,
   jsonRequest,
   mintAccountToken,
@@ -724,6 +725,19 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     expect(JSON.stringify(registration)).not.toContain("passwordRemoved");
     const recovery = await recoverPasskey(h, registration.recoveryCodes[0]!);
     expect(recovery).toMatchObject({ passwordRemoved: false });
+  });
+
+  it("emails the owner when a passkey is added and when the account is recovered", async () => {
+    const h = await createEmailHarness();
+    const registration = await registerPasskey(h);
+    const [user] = await listUsers(h.db);
+    await updateUserEmail(h.db, user!.id, "person@example.com", Date.now());
+    await addPasskey(h, registration.credentialId);
+    await recoverPasskey(h, registration.recoveryCodes[0]!);
+    expect(h.email.sent.map(({ kind, message }) => [kind, message.to])).toEqual([
+      ["passkey_added", "person@example.com"],
+      ["account_recovered", "person@example.com"],
+    ]);
   });
 
   it("closed mode rejects registration options and verify while sign-in, recovery, and credential-add still work", async () => {

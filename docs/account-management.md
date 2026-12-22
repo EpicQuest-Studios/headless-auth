@@ -399,9 +399,9 @@ Turning `TOTP_ENABLED` off only stops new set-up; enrolled users are still asked
 
 ## Email delivery
 
-The three emails headless-auth sends (`verify_email`, `password_reset`, `email_login`) carry the
-one-time code in the message itself and, when you configure a link, a button to a page in **your** app.
-headless-auth serves no HTML of its own.
+Three emails (`verify_email`, `password_reset`, `email_login`) carry a one-time code in the message
+itself and, when you configure a link, a button to a page in **your** app. headless-auth serves no HTML
+of its own. The others are [security notices](#security-notices).
 
 ### How a mail is sent
 
@@ -463,7 +463,7 @@ real mail: it prints the id, kind, recipient domain, subject and expiry, never t
 With `EMAIL_PROVIDER=webhook` the API posts `{ "kind", "message": { id, kind, to, subject, text, html, code,
 link?, expiresAt, from? } }` to `EMAIL_WEBHOOK_URL` (https in production, redirects are refused, 8 s timeout).
 Network errors, timeouts, 5xx and 429 are retried (a larger `Retry-After`, up to 5 minutes, wins); other 4xx are not.
-Every request is signed with `EMAIL_WEBHOOK_SECRET`:
+Security notices have no `code` or `link`. Every request is signed with `EMAIL_WEBHOOK_SECRET`:
 
 ```text
 x-headless-auth-signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">
@@ -474,6 +474,24 @@ minutes old, and dedupe on `message.id`. A verification function is in
 [packages/email/README.md](../packages/email/README.md). To rotate the secret, have the receiver accept the old and
 new value, switch `EMAIL_WEBHOOK_SECRET`, then drop the old one. Fully custom HTML is possible here: the receiver
 gets the raw fields and can render its own mail.
+
+### Security notices
+
+When something about an account changes, its owner gets an email, so a stranger cannot take it over quietly:
+
+| Kind | Sent when |
+| --- | --- |
+| `email_changed` | the address was replaced; goes to the **old** address and does not name the new one |
+| `password_changed` | the password was set, changed or reset |
+| `passkey_added` | another passkey was added |
+| `passkey_removed` | a passkey was removed, by the user or an operator |
+| `account_recovered` | a recovery code was used (one mail, also covering what recovery removed) |
+| `totp_disabled` | TOTP was turned off, by the user or an operator |
+
+Notices go only to a **verified** address, so accounts without one get none, and they need a mail provider but not
+`EMAIL_AUTH_ENABLED`. They have no code and no link, which also makes a fake one easier to spot. They are queued in
+the same transaction as the change and dropped if they cannot be sent within 24 hours. There is no switch to turn
+them off.
 
 ### Branding and wording
 
@@ -498,7 +516,8 @@ built-in English text. Rules:
 
 - Plain text only; blank lines in `body` start a new paragraph. At most 500 characters per field; subject, heading,
   notice and button label are one line.
-- Placeholders are `{{brand}}` and `{{expires_minutes}}` only. An unknown placeholder, an unknown kind or field, or
+- Security notices take `subject`, `heading`, `body` and `notice` only, with `{{brand}}` as the only placeholder.
+- In the other emails, placeholders are `{{brand}}` and `{{expires_minutes}}` only. An unknown placeholder, an unknown kind or field, or
   `{{code}}` in wording stops start-up.
 - `"button": false` shows only the code. `registration` and later verification share `verify_email`.
 - Mails are rendered when queued, so a queued mail keeps the wording it was created with. Change the file, then

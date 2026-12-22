@@ -1,14 +1,17 @@
 import type { Env } from "@headless-auth/config";
 import { uuidv7 } from "@headless-auth/crypto";
-import { renderCodeEmail, type BrandOptions, type EmailMessage } from "@headless-auth/email";
+import { renderEmail, type BrandOptions, type EmailMessage } from "@headless-auth/email";
 import {
+  CODE_EMAIL_KINDS,
   hasLinkPlaceholder,
-  type AuthEmailKind,
+  NOTICE_KINDS,
+  type CodeEmailKind,
   type EmailTemplate,
   type EmailTemplates,
+  type NoticeKind,
 } from "./email-templates.js";
 
-export type { AuthEmailKind } from "./email-templates.js";
+export type { CodeEmailKind, NoticeKind } from "./email-templates.js";
 
 type CopyEnv = Pick<
   Env,
@@ -27,18 +30,24 @@ type CopyEnv = Pick<
   | "EMAIL_LINK_URL"
 >;
 
-interface Copy {
+interface NoticeCopy {
   subject: string;
   heading: string;
   body: string;
   notice: string;
+}
+
+interface Copy extends NoticeCopy {
   button_label: string;
 }
+
+/** Old news after a day: a notice that could not be sent by then is dropped. */
+const NOTICE_LIFETIME_MS = 24 * 60 * 60_000;
 
 const NOTICE = "If you did not ask for this, you can ignore this email.";
 
 /** Built-in English wording. Each field can be replaced from the templates file. */
-const DEFAULT_COPY: Record<AuthEmailKind, Copy> = {
+const CODE_COPY: Record<CodeEmailKind, Copy> = {
   verify_email: {
     subject: "Verify your email for {{brand}}",
     heading: "Verify your email address",
@@ -62,8 +71,50 @@ const DEFAULT_COPY: Record<AuthEmailKind, Copy> = {
   },
 };
 
+const NOT_YOU =
+  "If this was you, there is nothing to do. If this wasn't you, change your sign-in details and contact support right away.";
+
+const NOTICE_COPY: Record<NoticeKind, NoticeCopy> = {
+  email_changed: {
+    subject: "Your {{brand}} email address was changed",
+    heading: "Your email address was changed",
+    body: "Your account now uses a different email address. This one no longer works for signing in or resetting the password.",
+    notice: "If this wasn't you, contact support right away.",
+  },
+  password_changed: {
+    subject: "Your {{brand}} password was changed",
+    heading: "Your password was changed",
+    body: "The password for your account was set or changed.",
+    notice: NOT_YOU,
+  },
+  passkey_added: {
+    subject: "A passkey was added to your {{brand}} account",
+    heading: "A passkey was added",
+    body: "A new passkey can now sign in to your account.",
+    notice: NOT_YOU,
+  },
+  passkey_removed: {
+    subject: "A passkey was removed from your {{brand}} account",
+    heading: "A passkey was removed",
+    body: "One of your passkeys can no longer sign in to your account.",
+    notice: NOT_YOU,
+  },
+  account_recovered: {
+    subject: "Your {{brand}} account was recovered",
+    heading: "Your account was recovered",
+    body: "Someone used one of your recovery codes and added a new passkey. Older passkeys and the password may no longer work.",
+    notice: NOT_YOU,
+  },
+  totp_disabled: {
+    subject: "Two-step sign-in was turned off for {{brand}}",
+    heading: "Two-step sign-in was turned off",
+    body: "Signing in to your account no longer asks for a code from an authenticator app.",
+    notice: NOT_YOU,
+  },
+};
+
 export interface ComposeInput {
-  kind: AuthEmailKind;
+  kind: CodeEmailKind;
   to: string;
   userId?: string | undefined;
   code: string;
@@ -71,8 +122,17 @@ export interface ComposeInput {
   expiresAt: number;
 }
 
+export interface NoticeInput {
+  kind: NoticeKind;
+  to: string;
+  userId?: string | undefined;
+}
+
 export interface AuthEmailComposer {
+  /** An email with a one-time code. */
   compose(input: ComposeInput): EmailMessage;
+  /** An email about a change to the account. */
+  notice(input: NoticeInput): EmailMessage;
 }
 
 /** Black or white, whichever reads better on `color` (`#rrggbb`). */
@@ -90,7 +150,7 @@ function fill(text: string, values: Record<string, string>): string {
 function linkFor(
   template: EmailTemplate | undefined,
   globalUrl: string | undefined,
-  kind: AuthEmailKind,
+  kind: CodeEmailKind,
   code: string,
 ): string | undefined {
   if (template?.button === false) return undefined;
@@ -103,7 +163,7 @@ function linkFor(
 }
 
 /**
- * Builds the three auth emails from the settings and the optional wording overrides. The link's
+ * Builds the auth emails from the settings and the optional wording overrides. The link's
  * host comes from settings only, never from the request. Creating a composer renders a sample of
  * every email, so a setting that cannot be rendered stops start-up instead of failing a request.
  */
@@ -133,15 +193,31 @@ export function createAuthEmailComposer(env: CopyEnv, templates: EmailTemplates)
   }
 
   const composer: AuthEmailComposer = {
+    notice(input) {
+      const template = templates[input.kind];
+      const copy = (field: keyof NoticeCopy): string =>
+        fill(template?.[field] ?? NOTICE_COPY[input.kind][field], { brand: brandName });
+      return {
+        id: uuidv7(),
+        kind: input.kind,
+        to: input.to,
+        userId: input.userId,
+        from: env.EMAIL_FROM,
+        subject: copy("subject"),
+        ...renderEmail({ brand, heading: copy("heading"), body: copy("body"), notice: copy("notice") }),
+        expiresAt: Date.now() + NOTICE_LIFETIME_MS,
+      };
+    },
+
     compose(input) {
       const template = templates[input.kind];
-      const defaults = DEFAULT_COPY[input.kind];
+      const defaults = CODE_COPY[input.kind];
       const minutes = Math.max(1, Math.round((input.expiresAt - Date.now()) / 60_000));
       const values = { brand: brandName, expires_minutes: String(minutes) };
       const copy = (field: keyof Copy): string => fill(template?.[field] ?? defaults[field], values);
 
       const url = linkFor(template, env.EMAIL_LINK_URL, input.kind, input.code);
-      const { text, html } = renderCodeEmail({
+      const { text, html } = renderEmail({
         brand,
         heading: copy("heading"),
         body: copy("body"),
@@ -166,8 +242,9 @@ export function createAuthEmailComposer(env: CopyEnv, templates: EmailTemplates)
   };
 
   // Fail at boot, not on a user's request: render every email once with sample values.
-  for (const kind of Object.keys(DEFAULT_COPY) as AuthEmailKind[]) {
+  for (const kind of CODE_EMAIL_KINDS) {
     composer.compose({ kind, to: "sample@example.com", code: `${kind}_sample`, expiresAt: Date.now() + 900_000 });
   }
+  for (const kind of NOTICE_KINDS) composer.notice({ kind, to: "sample@example.com" });
   return composer;
 }

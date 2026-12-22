@@ -169,7 +169,7 @@ async function exchangeAndVerify(
 const latestOtp = (h: Harness, email: string) => {
   const row = [...h.email.sent].reverse().find((entry) => entry.message.to === email);
   expect(row?.message.code).toBeTruthy();
-  return row!.message.code;
+  return row!.message.code!;
 };
 
 describe("passwordless email login", () => {

@@ -1,8 +1,20 @@
 import { readFileSync } from "node:fs";
 
-/** The three emails headless-auth sends. `verify_email` covers registration and later verification. */
-export type AuthEmailKind = "verify_email" | "password_reset" | "email_login";
-export const AUTH_EMAIL_KINDS: readonly AuthEmailKind[] = ["verify_email", "password_reset", "email_login"];
+/** Emails that carry a one-time code. `verify_email` covers registration and later verification. */
+export const CODE_EMAIL_KINDS = ["verify_email", "password_reset", "email_login"] as const;
+/** Emails that tell the owner about a change to the account. They have no code and no link. */
+export const NOTICE_KINDS = [
+  "email_changed",
+  "password_changed",
+  "passkey_added",
+  "passkey_removed",
+  "account_recovered",
+  "totp_disabled",
+] as const;
+export type CodeEmailKind = (typeof CODE_EMAIL_KINDS)[number];
+export type NoticeKind = (typeof NOTICE_KINDS)[number];
+export type AuthEmailKind = CodeEmailKind | NoticeKind;
+export const AUTH_EMAIL_KINDS: readonly AuthEmailKind[] = [...CODE_EMAIL_KINDS, ...NOTICE_KINDS];
 
 /** Edited wording for one email. Anything left out falls back to the built-in English text. */
 export interface EmailTemplate {
@@ -21,15 +33,17 @@ export interface EmailTemplate {
 
 export type EmailTemplates = Partial<Record<AuthEmailKind, EmailTemplate>>;
 
-/** Placeholders usable in the wording. The code is deliberately not one: the layout always places it. */
+/** Placeholders usable in the wording, and in that of notices. The code is deliberately not one: the layout always places it. */
 export const COPY_PLACEHOLDERS = ["brand", "expires_minutes"] as const;
+export const NOTICE_PLACEHOLDERS = ["brand"] as const;
 /** Placeholders usable in a link_url. */
 export const LINK_PLACEHOLDERS = ["code", "type"] as const;
 
 const MAX_FIELD = 500;
 const TEXT_FIELDS = ["subject", "heading", "body", "notice", "button_label"] as const;
 const ONE_LINE_FIELDS = new Set(["subject", "heading", "notice", "button_label"]);
-const KNOWN_FIELDS = new Set<string>([...TEXT_FIELDS, "link_url", "button"]);
+const CODE_FIELDS: readonly string[] = [...TEXT_FIELDS, "link_url", "button"];
+const NOTICE_FIELDS: readonly string[] = ["subject", "heading", "body", "notice"];
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]*)\s*\}\}/g;
 
@@ -78,11 +92,13 @@ export function parseEmailTemplates(raw: unknown): EmailTemplates {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
       throw new Error(`${kind}: must be an object`);
     }
+    const isNotice = (NOTICE_KINDS as readonly string[]).includes(kind);
+    const fields = isNotice ? NOTICE_FIELDS : CODE_FIELDS;
     const template: Record<string, unknown> = {};
     for (const [field, value] of Object.entries(entry)) {
       const where = `${kind}.${field}`;
-      if (!KNOWN_FIELDS.has(field)) {
-        throw new Error(`${kind}: unknown field "${field}" (expected ${[...KNOWN_FIELDS].join(", ")})`);
+      if (!fields.includes(field)) {
+        throw new Error(`${kind}: unknown field "${field}" (expected ${fields.join(", ")})`);
       }
       if (field === "button") {
         if (typeof value !== "boolean") throw new Error(`${where}: must be true or false`);
@@ -97,10 +113,13 @@ export function parseEmailTemplates(raw: unknown): EmailTemplates {
         if (ONE_LINE_FIELDS.has(field) && /[\r\n]/.test(value)) {
           throw new Error(`${where}: must not contain a line break`);
         }
-        const bad = unknownPlaceholders(value, COPY_PLACEHOLDERS);
+        const bad = unknownPlaceholders(value, isNotice ? NOTICE_PLACEHOLDERS : COPY_PLACEHOLDERS);
         if (bad.length > 0) {
           throw new Error(
-            `${where}: unknown placeholder ${bad.join(", ")} (use {{brand}} or {{expires_minutes}}; the code is added by the layout)`,
+            `${where}: unknown placeholder ${bad.join(", ")} ` +
+              (isNotice
+                ? "(use {{brand}})"
+                : "(use {{brand}} or {{expires_minutes}}; the code is added by the layout)"),
           );
         }
       }

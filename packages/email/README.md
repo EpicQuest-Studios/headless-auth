@@ -1,6 +1,6 @@
 # @headless-auth/email
 
-Transactional email for one-time codes: a branded code email, plus three ways to hand it off.
+Transactional email for one-time codes and account notices: a branded email, plus three ways to hand it off.
 It has no runtime dependencies and imports no other workspace package, so an older Node
 or TypeScript project can copy or vendor it. It is `private` for now; publishing it later means
 dropping `private`, adding a build step and choosing a name outside the `@headless-auth` scope.
@@ -10,7 +10,7 @@ Requires Node 20 or newer (`fetch`, `node:crypto`).
 
 | Export | What it does |
 | --- | --- |
-| `renderCodeEmail(options)` | Renders `{ text, html }` for a message that carries a code, with brand, optional logo, footer and an optional button linking to your app |
+| `renderEmail(options)` | Renders `{ text, html }` for a message with an optional code, brand, optional logo, footer and an optional button linking to your app |
 | `createWebhookProvider({ url, secret, from?, hooks?, fetch? })` | Posts `{ kind, message }` as JSON, signed with HMAC-SHA256 |
 | `createSmtpProvider({ transport, from, host?, hooks? })` | Sends through any Nodemailer-shaped transport (`{ sendMail }`) |
 | `createConsoleProvider({ from? })` | Prints metadata only (id, kind, recipient domain, subject, expiry), never a code, link or address |
@@ -23,9 +23,9 @@ throws an `EmailSendError` otherwise. `retryable` tells a queue whether trying a
 ## Rendering
 
 ```ts
-import { renderCodeEmail } from "@headless-auth/email";
+import { renderEmail } from "@headless-auth/email";
 
-const { text, html } = renderCodeEmail({
+const { text, html } = renderEmail({
   brand: {
     name: "Acme",
     color: "#2563eb",
@@ -46,7 +46,7 @@ const { text, html } = renderCodeEmail({
 - Everything you pass is escaped. Colours must be `#rrggbb`; the font may hold only letters, digits,
   spaces, commas, hyphens and quotes; the radius is 0 to 32; the logo width is 16 to 400; logo and link
   URLs must be http or https; name, heading and label must be one line. Anything else throws.
-- The code is always in the mail. Wording cannot remove it.
+- When you pass a `code`, it is always in the mail. Wording cannot remove it. Leave it out for a notice.
 - Omit `link` for a code-only mail.
 - `renderButton(info) => string` replaces the button with your own HTML. Its output is trusted and not
   escaped, so build it from the values it is given. It cannot remove the code, which the layout places
@@ -108,7 +108,7 @@ export function verify(secret: string, header: string, rawBody: string): boolean
 }
 ```
 
-The body is `{ "kind": "...", "message": { id, kind, to, subject, text, html, code, link?, expiresAt, from? } }`.
+The body is `{ "kind": "...", "message": { id, kind, to, subject, text, html, code?, link?, expiresAt, from? } }`.
 The internal user id is never included.
 
 ## Hooks

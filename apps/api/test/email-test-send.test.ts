@@ -86,7 +86,7 @@ describe("POST /v1/email/test", () => {
     expect(mail.to).toBe(ADDRESS);
     expect(mail.subject.startsWith("[Test] ")).toBe(true);
     expect(mail.subject).toContain("Acme");
-    expect(mail.code.startsWith("test_")).toBe(true);
+    expect(mail.code!.startsWith("test_")).toBe(true);
     expect(mail.text).toContain(mail.code);
     expect(mail.html).toContain("Acme");
     // Not queued: it is sent and awaited, and leaves nothing behind.

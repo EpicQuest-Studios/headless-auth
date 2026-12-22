@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { renderCodeEmail, type CodeEmailInput } from "../src/index.js";
+import { renderEmail, type EmailContent } from "../src/index.js";
 
 const CODE = "prt_SECRETCODE0123456789abcdefghijk";
 
-function input(overrides: Partial<CodeEmailInput> = {}): CodeEmailInput {
+function input(overrides: Partial<EmailContent> = {}): EmailContent {
   return {
     brand: {
       name: "Acme",
@@ -20,9 +20,9 @@ function input(overrides: Partial<CodeEmailInput> = {}): CodeEmailInput {
   };
 }
 
-describe("renderCodeEmail", () => {
+describe("renderEmail", () => {
   it("puts the code, heading, body and notice in both the text and the html", () => {
-    const { text, html } = renderCodeEmail(input());
+    const { text, html } = renderEmail(input());
     for (const part of [CODE, "Reset your password", "Use the code below", "ignore this email"]) {
       expect(text).toContain(part);
       expect(html).toContain(part);
@@ -31,9 +31,16 @@ describe("renderCodeEmail", () => {
     expect(html).toContain("Acme");
   });
 
+  it("renders a notice without a code, a code box or a gap", () => {
+    const { text, html } = renderEmail(input({ code: undefined }));
+    expect(text).toContain("choose a new password.\n\nIf you did not ask");
+    expect(html).not.toContain("monospace");
+    expect(text + html).not.toContain("undefined");
+  });
+
   it("escapes every value in the html and leaves the text plain", () => {
     const hostile = `<script>alert("x")</script> & 'q'`;
-    const { text, html } = renderCodeEmail(
+    const { text, html } = renderEmail(
       input({
         brand: { ...input().brand, name: hostile, footer: hostile, logoUrl: "https://cdn.example.com/logo.png" },
         heading: hostile,
@@ -50,7 +57,7 @@ describe("renderCodeEmail", () => {
   });
 
   it("starts a new paragraph at each blank line of the body", () => {
-    const { html, text } = renderCodeEmail(input({ body: "First line.\nSame paragraph.\n\nSecond paragraph." }));
+    const { html, text } = renderEmail(input({ body: "First line.\nSame paragraph.\n\nSecond paragraph." }));
     expect(html).toContain("First line.<br>Same paragraph.");
     expect(html.match(/Second paragraph\./g)).toHaveLength(1);
     expect(html.indexOf("Second paragraph.")).toBeGreaterThan(html.indexOf("Same paragraph."));
@@ -58,7 +65,7 @@ describe("renderCodeEmail", () => {
   });
 
   it("applies the brand colour, font, logo and footer", () => {
-    const { html, text } = renderCodeEmail(
+    const { html, text } = renderEmail(
       input({
         brand: {
           ...input().brand,
@@ -78,12 +85,12 @@ describe("renderCodeEmail", () => {
   });
 
   it("shows a button only when there is a link, using the button style", () => {
-    const without = renderCodeEmail(input());
+    const without = renderEmail(input());
     expect(without.html).not.toContain("<a ");
     expect(without.text).not.toContain("http");
 
     const link = { url: "https://app.example.com/auth#type=password_reset&code=abc", label: "Reset password" };
-    const { html, text } = renderCodeEmail(
+    const { html, text } = renderEmail(
       input({
         link,
         brand: { ...input().brand, button: { color: "#111111", textColor: "#fafafa", radius: 20 } },
@@ -97,7 +104,7 @@ describe("renderCodeEmail", () => {
   });
 
   it("lets code replace the button and still keeps the code in the mail", () => {
-    const { html } = renderCodeEmail(
+    const { html } = renderEmail(
       input({
         link: { url: "https://app.example.com/auth", label: "Go" },
         renderButton: (info) => `<a class="mine" href="${info.url}">${info.label}</a>`,
@@ -109,7 +116,7 @@ describe("renderCodeEmail", () => {
   });
 
   it("refuses unsafe options instead of emitting them", () => {
-    const bad: [string, Partial<CodeEmailInput>][] = [
+    const bad: [string, Partial<EmailContent>][] = [
       ["colour", { brand: { ...input().brand, color: "red" } }],
       ["colour injection", { brand: { ...input().brand, color: "#fff;background:url(x)" } }],
       ["button colour", { brand: { ...input().brand, button: { ...input().brand.button, color: "#12" } } }],
@@ -131,22 +138,22 @@ describe("renderCodeEmail", () => {
       ["label newline", { link: { url: "https://a.example.com", label: "a\nb" } }],
     ];
     for (const [name, override] of bad) {
-      expect(() => renderCodeEmail(input(override)), name).toThrow();
+      expect(() => renderEmail(input(override)), name).toThrow();
     }
   });
 
   it("allows plain http links and logos, which the settings layer restricts to development", () => {
     expect(() =>
-      renderCodeEmail(input({ link: { url: "http://localhost:4000/auth#code=1", label: "Go" } })),
+      renderEmail(input({ link: { url: "http://localhost:4000/auth#code=1", label: "Go" } })),
     ).not.toThrow();
     expect(() =>
-      renderCodeEmail(input({ brand: { ...input().brand, logoUrl: "http://localhost:4000/logo.png" } })),
+      renderEmail(input({ brand: { ...input().brand, logoUrl: "http://localhost:4000/logo.png" } })),
     ).not.toThrow();
   });
 
   it("always includes the code, whatever the copy says", () => {
     for (const copy of [{ body: "" }, { heading: "", body: "" }, { notice: "" }]) {
-      const { text, html } = renderCodeEmail(input(copy));
+      const { text, html } = renderEmail(input(copy));
       expect(text).toContain(CODE);
       expect(html).toContain(CODE);
     }

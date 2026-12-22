@@ -133,7 +133,8 @@ Erasure cascades credentials, recovery codes, email verifications, and RBAC
 rows; auth_requests.user_id and registration_invites.consumed_by_user_id
 become NULL, a user.erased audit event is committed in the same transaction,
 and prior audit_events rows are intentionally retained (purged after 90 days
-by the janitor). EVENT_WEBHOOK_URL+SECRET enable signed security-event
+by the janitor). Users with a verified email are mailed a security notice when
+their email (old address), password, passkeys or TOTP change. EVENT_WEBHOOK_URL+SECRET enable signed security-event
 webhooks (X-Headless-Auth-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>");
 HEADLESS_AUTH_OTEL=enabled exports metrics over OTLP/HTTP.
 RBAC management uses /v1/roles, /v1/groups, and /v1/users/:sub/roles|groups.

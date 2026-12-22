@@ -52,6 +52,7 @@ import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { pairwiseSubForUser } from "../lib/user-resolution.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
+import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -779,6 +780,7 @@ export function inlineRoutes(deps: AppDeps) {
         `user:${pairwiseSub}`,
         reqMeta(c, deps.env),
       );
+      if (req.kind === "recover") await queueSecurityNotice(deps, tx, "account_recovered", user);
       if (purgedCredentials > 0) {
         await audit(
           tx,
@@ -824,6 +826,7 @@ export function inlineRoutes(deps: AppDeps) {
         actor: `user:${pairwiseSub}`,
         data: { passwordRemoved: result.passwordRemoved === true },
       });
+      deps.emailOutbox!.kick();
     }
     return c.json(
       { ok: true, acr: ACR_PASSKEY, ...responseBody },
@@ -1142,6 +1145,7 @@ export function inlineRoutes(deps: AppDeps) {
         userIdBytes(user.id),
       );
       await audit(tx, "credential.added", pairwiseSub, `user:${pairwiseSub}`, reqMeta(c, deps.env));
+      await queueSecurityNotice(deps, tx, "passkey_added", user);
       return {
         code,
         state: reqCtx.state,
@@ -1153,6 +1157,7 @@ export function inlineRoutes(deps: AppDeps) {
       const status = done.error === "forbidden" ? 403 : 400;
       return c.json(err(done.error, "inline credential-add verification failed"), status);
     }
+    deps.emailOutbox!.kick();
     return c.json({ ok: true, stage: "complete", acr: ACR_PASSKEY, ...done });
   });
 
