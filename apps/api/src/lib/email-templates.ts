@@ -9,6 +9,8 @@ export const NOTICE_KINDS = [
   "passkey_added",
   "passkey_removed",
   "account_recovered",
+  "recovery_codes_rotated",
+  "totp_enabled",
   "totp_disabled",
   "address_in_use",
 ] as const;

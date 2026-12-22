@@ -59,8 +59,34 @@ controlled the account could use it to get back in. The response now has `email`
 - **If you skip it:** nothing fails, but the owner may not notice that somebody else can
   still sign in.
 
+#### Changing the email needs the second factor
+
+With TOTP on, `/v1/inline/email/verify/start` and `/confirm` answer
+`403 reauth_required` to an account token from a sign-in without TOTP, like the other
+sensitive account changes. Calls with your client credentials are not affected.
+
+- **Look for:** settings pages that call these endpoints with an account token.
+- **Change:** on `403 reauth_required`, have the user sign in again with TOTP or a
+  passkey, then repeat the call.
+
+#### Webhook URLs with a username or password stop the start-up
+
+`https://user:pass@host/…` in `EVENT_WEBHOOK_URL` or `EMAIL_WEBHOOK_URL` never worked:
+every delivery failed. The server now refuses to start instead.
+
+- **Change:** remove the credentials and check the request signature in the receiver.
+
+### Added
+
+- Two security notices: `totp_enabled` and `recovery_codes_rotated`. If you use
+  `EMAIL_PROVIDER=webhook`, your receiver gets these two new `kind` values.
+
 ### Fixed
 
+- Common passwords with accents, such as `contraseña2024`, are refused like the same
+  password without them.
+- The login element stops passkey autofill when a form is submitted, so two sign-ins
+  cannot both finish.
 - An account change or sign-in that was already running when the user was suspended,
   recovered or reset the password could still finish afterwards. It is now refused with
   the usual `401`, or `404` for your backend.

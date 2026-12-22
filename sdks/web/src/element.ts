@@ -466,7 +466,6 @@ export class HeadlessAuthLogin extends HTMLElement {
           content.push(
             this.#button(this.label, offered.length === 1 ? "primary" : "secondary", () =>
               void this.#run("Waiting for your passkey…", async () => {
-                this.#stopAutofill();
                 this.#finish(await signInInline(this.#options()));
               }),
             ),
@@ -895,6 +894,8 @@ export class HeadlessAuthLogin extends HTMLElement {
   async #run(message: string, work: () => Promise<void>) {
     if (this.#busy || this.disabled) return;
     this.#busy = true;
+    // Two sign-ins at once could both finish.
+    this.#stopAutofill();
     this.#body.toggleAttribute("data-busy", true);
     // Browsers offer to save a password only from a password field.
     for (const input of this.#body.querySelectorAll("input")) {

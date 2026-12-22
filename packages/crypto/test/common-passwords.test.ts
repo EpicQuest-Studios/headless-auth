@@ -26,6 +26,9 @@ describe("isCommonPassword", () => {
     "football1234",
     "Summer2025!!",
     "sunshinedragon",
+    "contraseña2024",
+    "contrasen\u0303a1234",
+    "pässword12345",
     "Pass word 1234",
     "PASSWORD\u00a01234",
     "!!!!!!!!!!!!",
@@ -65,6 +68,11 @@ describe("isCommonPassword", () => {
     }
     // A short name must not block everything that contains it.
     expect(isCommonPassword("al fresco dinner", { context: ["al"] })).toBe(false);
+  });
+
+  it("compares the user's details without accents, in either direction", () => {
+    expect(isCommonPassword("munoz1234567", { context: ["José Muñoz"] })).toBe(true);
+    expect(isCommonPassword("muñoz1234567", { context: ["jose.munoz"] })).toBe(true);
   });
 
   it("rejects entries of an extra list, whatever their case", () => {

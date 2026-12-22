@@ -308,7 +308,8 @@ Both steps act on one account and need proof of it — the emailed code only sho
 who reads the inbox. Without that proof, someone could register with your user's
 address and take it over when the user follows the link. Send either:
 
-- `Authorization: Bearer <account_token>` — the signed-in user.
+- `Authorization: Bearer <account_token>` — the signed-in user. With TOTP on, the
+  sign-in must have used it or a passkey (`403 reauth_required`).
 - RP credentials (`client_id`/`client_secret` body or Basic) plus `sub` — the RP
   on behalf of a user (`400 bad_request` without `sub`, `404 not_found` for an
   unknown/inactive subject).
@@ -498,6 +499,8 @@ When something about an account changes, its owner gets an email, so a stranger 
 | `passkey_added` | another passkey was added |
 | `passkey_removed` | a passkey was removed, by the user or an operator |
 | `account_recovered` | a recovery code was used (one mail, also covering what recovery removed) |
+| `recovery_codes_rotated` | the user replaced their recovery codes |
+| `totp_enabled` | TOTP was turned on (one mail, also when it created the first recovery codes) |
 | `totp_disabled` | TOTP was turned off, by the user or an operator |
 | `address_in_use` | someone tried to use the address for another account; at most once a day |
 

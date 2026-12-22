@@ -105,6 +105,18 @@ const NOTICE_COPY: Record<NoticeKind, NoticeCopy> = {
     body: "Someone used one of your recovery codes and added a new passkey. Older passkeys and the password may no longer work.",
     notice: NOT_YOU,
   },
+  recovery_codes_rotated: {
+    subject: "Your {{brand}} recovery codes were replaced",
+    heading: "Your recovery codes were replaced",
+    body: "New recovery codes were created for your account. The old ones no longer work.",
+    notice: NOT_YOU,
+  },
+  totp_enabled: {
+    subject: "Two-step sign-in was turned on for {{brand}}",
+    heading: "Two-step sign-in was turned on",
+    body: "Signing in to your account with a password or an emailed code now also asks for a code from an authenticator app.",
+    notice: NOT_YOU,
+  },
   totp_disabled: {
     subject: "Two-step sign-in was turned off for {{brand}}",
     heading: "Two-step sign-in was turned off",

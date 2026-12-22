@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getUserByEmail } from "@headless-auth/db";
-import { createEmailHarness, jsonRequest, pkcePair, type EmailHarness } from "./helpers.js";
+import {
+  confirmTotpCredential,
+  getUserByEmail,
+  getUserByPairwiseSub,
+  upsertPendingTotpCredential,
+} from "@headless-auth/db";
+import {
+  createEmailHarness,
+  jsonRequest,
+  mintAccountToken,
+  pkcePair,
+  type EmailHarness,
+} from "./helpers.js";
 
 const RP_ORIGIN = "http://localhost:4000";
 const REDIRECT_URI = `${RP_ORIGIN}/callback`;
@@ -109,6 +120,33 @@ describe("email verification is bound to the account that asked for it", () => {
     );
     expect(res.status).toBe(200);
     expect((await getUserByEmail(h.db, EMAIL))?.pairwise_sub).toBe(victim.sub);
+  });
+
+  it("needs the second factor to change the address once TOTP is on", async () => {
+    const { sub, code } = await register("tricycle-harbour-98");
+    const user = (await getUserByPairwiseSub(h.db, sub))!;
+    await upsertPendingTotpCredential(h.db, { userId: user.id, secret: "sealed" });
+    await confirmTotpCredential(h.db, user.id, "sealed", 1);
+    const start = (headers: Record<string, string>) =>
+      jsonRequest(h.app, "/v1/inline/email/verify/start", { email: "new@example.com" }, {
+        origin: RP_ORIGIN,
+        headers,
+      });
+
+    const acr = "urn:headless-auth:acr:password";
+    const password = await mintAccountToken(h, { sub, acr, amr: ["pwd"] });
+    const mailed = h.email.sent.length;
+    for (const res of [
+      await start({ authorization: `Bearer ${password}` }),
+      await confirm({ token: code }, { authorization: `Bearer ${password}` }),
+    ]) {
+      expect([res.status, await errorCode(res)]).toEqual([403, "reauth_required"]);
+    }
+    expect(h.email.sent).toHaveLength(mailed);
+
+    const both = await mintAccountToken(h, { sub, acr, amr: ["pwd", "otp", "mfa"] });
+    expect((await confirm({ token: code }, { authorization: `Bearer ${both}` })).status).toBe(200);
+    expect((await start({ authorization: `Bearer ${both}` })).status).toBe(202);
   });
 
   it("confirms with RP credentials plus sub, and rejects bad credentials or a missing sub", async () => {

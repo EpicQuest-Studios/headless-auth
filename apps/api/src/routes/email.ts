@@ -29,7 +29,7 @@ import {
   queueEmailChallenge,
   queueEmailVerification,
 } from "../lib/email-challenges.js";
-import { authenticateAccountToken } from "../lib/account-token.js";
+import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
@@ -116,7 +116,11 @@ export function emailRoutes(deps: AppDeps) {
     if (bearer.status === "invalid") {
       return { failure: c.json(err("unauthorized", "invalid account token"), 401) };
     }
-    if (bearer.status === "authenticated") return { user: bearer.user, viaToken: true };
+    if (bearer.status === "authenticated") {
+      // The address can sign in and reset the password, so changing it is as sensitive.
+      const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
+      return mfa ? { failure: mfa } : { user: bearer.user, viaToken: true };
+    }
 
     if (!rpAuthenticated) {
       const triedRpCredentials =

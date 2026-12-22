@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { derivePairwiseSub, userIdBytes, uuidv7 } from "@headless-auth/crypto";
+import {
+  derivePairwiseSub,
+  openSecret,
+  totpCode,
+  totpStep,
+  userIdBytes,
+  uuidv7,
+} from "@headless-auth/crypto";
 import {
   confirmTotpCredential,
+  getTotpCredential,
   insertCredential,
   insertUser,
   upsertPendingTotpCredential,
@@ -149,6 +157,28 @@ describe("security notices", () => {
     });
     expect(reset.status).toBe(200);
     expect(kindsTo(h, "a@example.com")).toEqual(["totp_disabled"]);
+  });
+
+  it("reports that two-step sign-in was turned on and recovery codes were replaced", async () => {
+    const h = await createEmailHarness({ TOTP_ENABLED: true });
+    const user = await seedUser(h, { email: "a@example.com" });
+    const headers = { authorization: `Bearer ${await mintAccountToken(h, { sub: user.sub })}` };
+    const post = (path: string, body: unknown = {}) =>
+      jsonRequest(h.app, `/v1/inline/account/${path}`, body, { headers });
+
+    expect((await post("totp/enroll")).status).toBe(200);
+    expect(kindsTo(h, "a@example.com")).toEqual([]);
+    const { secret } = (await getTotpCredential(h.db, user.id))!;
+    const opened = openSecret(secret, h.env.TOTP_ENCRYPTION_KEY, {
+      context: "totp-secret",
+      aad: user.id,
+    });
+    const code = totpCode(opened, totpStep(Date.now()));
+    expect((await post("totp/confirm", { code })).status).toBe(200);
+    expect(kindsTo(h, "a@example.com")).toEqual(["totp_enabled"]);
+
+    expect((await post("recovery-codes/rotate")).status).toBe(200);
+    expect(kindsTo(h, "a@example.com")).toEqual(["totp_enabled", "recovery_codes_rotated"]);
   });
 
   it("never writes to an address that is missing or unverified", async () => {

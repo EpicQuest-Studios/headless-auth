@@ -12,6 +12,12 @@ const httpUrl = z.url().refine((value) => {
     return false;
   }
 }, "must be an http(s) URL");
+/** `fetch` refuses a URL with credentials, so every delivery to one would fail. */
+const webhookUrl = httpUrl.refine((value) => {
+  if (!URL.canParse(value)) return true; // Already reported.
+  const { username, password } = new URL(value);
+  return username === "" && password === "";
+}, "must not contain a username or password; the receiver can check the signature instead");
 
 export const DEFAULT_CLIENT_SECRET = "dev-client-secret-change-me";
 export const DEFAULT_OPERATOR_TOKEN = "dev-operator-token-change-me!!";
@@ -198,7 +204,7 @@ export const envSchema = z
     EMAIL_LINK_URL: httpUrl.refine((v) => !v.includes("#"), "must not contain a #").optional(),
     /** JSON file with edited subject, heading and body per email. Read once at boot. */
     EMAIL_TEMPLATES_FILE: z.string().min(1).optional(),
-    EMAIL_WEBHOOK_URL: z.url().optional(),
+    EMAIL_WEBHOOK_URL: webhookUrl.optional(),
     /** SMTP relay, for example smtp.mx.cloudflare.net. A bare host name, no scheme or port. */
     EMAIL_SMTP_HOST: z
       .string()
@@ -213,7 +219,7 @@ export const envSchema = z
     /** Seals queued mail at rest. Must be identical on every replica. */
     EMAIL_QUEUE_ENCRYPTION_KEY: z.string().min(16).default(DEFAULT_EMAIL_QUEUE_ENCRYPTION_KEY),
 
-    EVENT_WEBHOOK_URL: z.url().optional(),
+    EVENT_WEBHOOK_URL: webhookUrl.optional(),
     EVENT_WEBHOOK_SECRET: z.string().min(16).optional(),
 
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),

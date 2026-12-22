@@ -61,6 +61,10 @@ const LEET: Record<string, string> = {
   "!": "i",
 };
 
+/** "Contraseña" and "contrasena" are the same guess. */
+const withoutAccents = (text: string) =>
+  text.normalize("NFKD").replace(/\p{M}+/gu, "").normalize("NFC");
+
 /** Removes keyboard and counting runs of four or more characters. */
 function withoutRuns(text: string): string {
   let out = "";
@@ -116,12 +120,12 @@ export function isCommonPassword(password: string, options: CommonPasswordOption
   const lower = password.normalize("NFKC").toLowerCase();
   if (options.extra?.has(password.toLowerCase()) || options.extra?.has(lower)) return true;
 
-  const compact = lower.replace(/\s+/g, "");
+  const compact = withoutAccents(lower).replace(/\s+/g, "");
   if (repeatsShortUnit(compact)) return true;
 
   const words = new Set(WORDS);
   for (const detail of options.context ?? []) {
-    const parts = detail?.toLowerCase().split(/[^\p{L}\p{N}]+/u) ?? [];
+    const parts = withoutAccents(detail?.toLowerCase() ?? "").split(/[^\p{L}\p{N}]+/u);
     for (const word of [...parts, parts.join("")]) if (word.length >= 4) words.add(word);
   }
 

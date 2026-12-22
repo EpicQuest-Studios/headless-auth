@@ -368,6 +368,26 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
     ).toBe(false);
   });
 
+  it("rejects webhook URLs with a username or password, which fetch refuses to call", () => {
+    const parse = (key: string, url: string) =>
+      envSchema.safeParse({
+        ...base,
+        EMAIL_PROVIDER: "webhook",
+        EMAIL_WEBHOOK_URL: "https://ops.example.com/mail",
+        EMAIL_WEBHOOK_SECRET: "sixteen-chars-here",
+        EVENT_WEBHOOK_SECRET: "sixteen-chars-here",
+        [key]: url,
+      });
+    for (const key of ["EVENT_WEBHOOK_URL", "EMAIL_WEBHOOK_URL"]) {
+      expect(parse(key, "https://ops.example.com/hook?key=abc").success).toBe(true);
+      for (const url of ["https://ops:hunter2@ops.example.com/hook", "https://ops@ops.example.com/"]) {
+        const result = parse(key, url);
+        expect(result.error?.issues.map((issue) => issue.path.join("."))).toEqual([key]);
+        expect(JSON.stringify(result.error?.issues)).not.toContain("hunter2");
+      }
+    }
+  });
+
   it("requires a longer EVENT_WEBHOOK_SECRET in production", () => {
     const prod = {
       ...base,

@@ -182,10 +182,12 @@ export function accountRoutes(deps: AppDeps) {
         `user:${auth.sub}`,
         reqMeta(c, deps.env),
       );
+      await queueSecurityNotice(deps, tx, "recovery_codes_rotated", user);
       return { recoveryCodes };
     });
 
     if ("error" in result) return unauthorized(c);
+    kickOutboxes(deps);
     return c.json({ recoveryCodes: result.recoveryCodes });
   });
 
@@ -262,7 +264,7 @@ export function accountRoutes(deps: AppDeps) {
 
     const result = await transact(deps.db, async (tx) => {
       // Serializes with rotate and recovery, which also write this user's codes.
-      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
       if (!(await confirmTotpCredential(tx, auth.user.id, pending.secret, step))) {
         abortTx("invalid_code");
       }
@@ -279,11 +281,13 @@ export function accountRoutes(deps: AppDeps) {
         );
       }
       await audit(tx, "totp.enabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
+      await queueSecurityNotice(deps, tx, "totp_enabled", user);
       return { recoveryCodes };
     });
 
     if ("error" in result && result.error === "unauthorized") return unauthorized(c);
     if ("error" in result) return c.json(err("invalid_code", "code is invalid"), 401);
+    kickOutboxes(deps);
     return c.json({
       ok: true,
       ...(result.recoveryCodes ? { recoveryCodes: result.recoveryCodes } : {}),

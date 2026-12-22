@@ -443,6 +443,19 @@ describe("passkey autofill", () => {
     expect(alertText()).toMatch(/closed or timed out/i);
   });
 
+  it("gives way to a submitted form, so two sign-ins cannot both finish", async () => {
+    await mount([200, everything]);
+    replies["password/login"] = [[401, { error: { code: "invalid_credentials", message: "no" } }]];
+    type("Username or email", "alice");
+    type("Password", "wrong password");
+    button("Sign in").click();
+    expect(prompts[0]!.signal!.aborted).toBe(true);
+    await settle();
+    // Back for the next try.
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]!.mediation).toBe("conditional");
+  });
+
   it("stops when the user goes to another screen or the element is removed", async () => {
     await mount([200, everything]);
     await press("Create an account");

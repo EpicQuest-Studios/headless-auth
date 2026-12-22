@@ -648,7 +648,7 @@ paths:
         '202': { description: verification request accepted, content: { application/json: { schema: { $ref: '#/components/schemas/OkResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'feature_disabled when email authentication is disabled, or reauth_required when the account has TOTP on and the account token comes from a sign-in without it', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/email/verify/confirm:
@@ -673,7 +673,7 @@ paths:
         '200': { description: email verified, content: { application/json: { schema: { $ref: '#/components/schemas/EmailVerifyConfirmResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'feature_disabled when email authentication is disabled, or reauth_required when the account has TOTP on and the account token comes from a sign-in without it', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'conflict: the address was verified on another account after this code was sent', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
