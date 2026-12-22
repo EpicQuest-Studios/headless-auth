@@ -59,6 +59,12 @@ controlled the account could use it to get back in. The response now has `email`
 - **If you skip it:** nothing fails, but the owner may not notice that somebody else can
   still sign in.
 
+### Fixed
+
+- An account change or sign-in that was already running when the user was suspended,
+  recovered or reset the password could still finish afterwards. It is now refused with
+  the usual `401`, or `404` for your backend.
+
 ## 0.5.0 — 2026-12-22
 
 Closes the remaining findings of a security review: account lockouts, weak

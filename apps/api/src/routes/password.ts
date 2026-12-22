@@ -58,7 +58,7 @@ import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
-import { abortTx, transact } from "../lib/tx.js";
+import { abortTx, lockActiveUser, lockUser, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
 import { kickOutboxes } from "../lib/kick-outboxes.js";
 import {
@@ -418,8 +418,11 @@ export function passwordRoutes(deps: AppDeps) {
       codeChallenge: body.code_challenge,
     };
     const result = await transact(deps.db, async (tx) => {
+      await lockUser(tx, user.id);
       const freshUser = await getUserById(tx, user.id);
       if (!freshUser || freshUser.status !== "active") abortTx("invalid_credentials");
+      // A reset or recovery since the password was read: it may be the old one.
+      if (freshUser.account_token_epoch !== user.account_token_epoch) abortTx("invalid_credentials");
       // Read again: the hash may just have been upgraded.
       const current = await getPasswordCredentialByUserId(tx, freshUser.id);
       if (!current) abortTx("invalid_credentials");
@@ -518,7 +521,10 @@ export function passwordRoutes(deps: AppDeps) {
     }
 
     const passwordHash = await hashPassword(body.password);
+    const viaToken = bearer.status === "authenticated";
     const result = await transact(deps.db, async (tx) => {
+      // Hashing took a while. Whoever was locked out meanwhile must not set a password.
+      await lockActiveUser(tx, user.id, viaToken ? user.account_token_epoch : undefined);
       if (body.username) {
         const existing = await getUserByUsername(tx, body.username);
         if (existing && existing.id !== user.id) abortTx("username_taken");
@@ -535,13 +541,18 @@ export function passwordRoutes(deps: AppDeps) {
       await deps.eventOutbox!.enqueue(tx, {
         type: "password.set",
         sub,
-        actor: bearer.status === "authenticated" ? `user:${sub}` : `rp:${deps.env.CLIENT_ID}`,
+        actor: viaToken ? `user:${sub}` : `rp:${deps.env.CLIENT_ID}`,
       });
       await queueSecurityNotice(deps, tx, "password_changed", user);
       return { sub };
     });
 
     if ("error" in result) {
+      if (result.error === "unauthorized") {
+        return viaToken
+          ? c.json(err("unauthorized", "invalid account token"), 401)
+          : c.json(err("not_found", "user not found"), 404);
+      }
       if (result.error === "username_taken") {
         return c.json(err("username_taken", "username is already taken"), 409);
       }

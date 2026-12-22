@@ -50,7 +50,7 @@ import {
 } from "../lib/webauthn.js";
 import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { pairwiseSubForUser } from "../lib/user-resolution.js";
-import { abortTx, lockUser, transact } from "../lib/tx.js";
+import { abortTx, lockActiveUser, lockUser, transact } from "../lib/tx.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
@@ -363,6 +363,8 @@ export function inlineRoutes(deps: AppDeps) {
       if (!bindingOk(body.bindToken, req.session_binding)) {
         abortTx("forbidden");
       }
+      // Waits for a recovery or revocation in progress, which may remove the passkey.
+      await lockUser(tx, credential.user_id);
       const freshCredential = await getCredentialByCredentialId(tx, response.id);
       if (!freshCredential) abortTx("unknown_credential");
       const user = await getUserById(tx, freshCredential.user_id);
@@ -905,25 +907,30 @@ export function inlineRoutes(deps: AppDeps) {
       );
       const bind = newBindToken();
       const requestId = uuidv7();
-      await insertAuthRequest(deps.db, {
-        id: requestId,
-        userId: user.id,
-        kind: "credential_add",
-        challenge: Buffer.from(options.challenge, "base64url"),
-        origin: validation.redirectOrigin,
-        sessionBinding: bind.digestHex,
-        context: encodeContext({
-          redirectUri: p.redirect_uri,
-          state: p.state,
-          nonce: p.nonce,
-          codeChallenge: p.code_challenge,
-          actionContext: p.action_context,
-          ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
-          deviceName: p.device_name,
-          phase: "create",
-        }),
-        expiresAt: Date.now() + 5 * 60_000,
+      const begun = await transact(deps.db, async (tx) => {
+        await lockActiveUser(tx, user.id, user.account_token_epoch);
+        await insertAuthRequest(tx, {
+          id: requestId,
+          userId: user.id,
+          kind: "credential_add",
+          challenge: Buffer.from(options.challenge, "base64url"),
+          origin: validation.redirectOrigin,
+          sessionBinding: bind.digestHex,
+          context: encodeContext({
+            redirectUri: p.redirect_uri,
+            state: p.state,
+            nonce: p.nonce,
+            codeChallenge: p.code_challenge,
+            actionContext: p.action_context,
+            ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
+            deviceName: p.device_name,
+            phase: "create",
+          }),
+          expiresAt: Date.now() + 5 * 60_000,
+        });
+        return { ok: true };
       });
+      if ("error" in begun) return c.json(err("unauthorized", "invalid account token"), 401);
       return c.json({ requestId, bindToken: bind.token, options, stage: "create" }, 201);
     }
 
@@ -1021,6 +1028,7 @@ export function inlineRoutes(deps: AppDeps) {
         if (!bindingOk(body.bindToken, req.session_binding)) abortTx("forbidden");
         const reqCtx = parseInlineContext(req.context);
         if (reqCtx.phase === "create") abortTx("invalid_request");
+        await lockUser(tx, credential.user_id);
         const freshCredential = await getCredentialByCredentialId(tx, response.id);
         if (!freshCredential) abortTx("unknown_credential");
         const user = await getUserById(tx, freshCredential.user_id);

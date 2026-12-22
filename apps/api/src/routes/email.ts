@@ -35,7 +35,7 @@ import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
-import { abortTx, transact } from "../lib/tx.js";
+import { abortTx, lockActiveUser, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
 import {
   mintAuthorizationCode,
@@ -101,7 +101,7 @@ export function emailRoutes(deps: AppDeps) {
       client_secret?: string | undefined;
     },
     bucket: string,
-  ): Promise<{ user: UserRow } | { failure: Response }> {
+  ): Promise<{ user: UserRow; viaToken: boolean } | { failure: Response }> {
     const authorization = c.req.header("authorization");
     const rpAuthenticated = bodyClientCredentialsValid(deps, body, authorization);
     // An RP backend acts for all its users from one address, so it has no per-IP cap here.
@@ -116,7 +116,7 @@ export function emailRoutes(deps: AppDeps) {
     if (bearer.status === "invalid") {
       return { failure: c.json(err("unauthorized", "invalid account token"), 401) };
     }
-    if (bearer.status === "authenticated") return { user: bearer.user };
+    if (bearer.status === "authenticated") return { user: bearer.user, viaToken: true };
 
     if (!rpAuthenticated) {
       const triedRpCredentials =
@@ -147,8 +147,16 @@ export function emailRoutes(deps: AppDeps) {
     if (!user || user.status !== "active") {
       return { failure: c.json(err("not_found", "user not found"), 404) };
     }
-    return { user };
+    return { user, viaToken: false };
   }
+
+  /** For {@link lockActiveUser}: only an account token is tied to an epoch. */
+  const epochOf = (caller: { user: UserRow; viaToken: boolean }) =>
+    caller.viaToken ? caller.user.account_token_epoch : undefined;
+  const callerGone = (c: Context, caller: { viaToken: boolean }) =>
+    caller.viaToken
+      ? c.json(err("unauthorized", "invalid account token"), 401)
+      : c.json(err("not_found", "user not found"), 404);
 
   app.use("/v1/inline/email/*", async (c, next) => {
     const requestOrigin = c.req.header("origin");
@@ -370,14 +378,17 @@ export function emailRoutes(deps: AppDeps) {
     const startedAt = performance.now();
     const notifyOwner = await mayNotifyAddressOwner(deps, c, email);
     const challenge = newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
-    await withTx(deps.db, async (tx) => {
+    const started = await transact(deps.db, async (tx) => {
+      await lockActiveUser(tx, target.id, epochOf(caller));
       await invalidateActiveEmailVerificationsForUserAndPurpose(
         tx,
         target.id,
         VERIFY_EMAIL_PURPOSE,
       );
       await queueEmailVerification(deps, tx, { userId: target.id, email, challenge, notifyOwner });
+      return { ok: true };
     });
+    if ("error" in started) return callerGone(c, caller);
     deps.emailOutbox!.kick();
     const sub = pairwiseSubForUser(deps, target.id);
     await audit(
@@ -413,6 +424,7 @@ export function emailRoutes(deps: AppDeps) {
 
     const email = normalizeEmail(body.email);
     const result = await transact(deps.db, async (tx) => {
+      const user = await lockActiveUser(tx, caller.user.id, epochOf(caller));
       const verification = await consumeEmailVerificationByTokenHash(
         tx,
         sha256(body.token),
@@ -426,8 +438,6 @@ export function emailRoutes(deps: AppDeps) {
       ) {
         abortTx("invalid_code");
       }
-      const user = await getUserById(tx, caller.user.id);
-      if (!user || user.status !== "active") abortTx("invalid_code");
       // Only someone who reads this inbox has the code, so the answer reveals nothing.
       const owner = await getUserByEmail(tx, email);
       if (owner && owner.id !== user.id) abortTx("conflict");
@@ -440,6 +450,7 @@ export function emailRoutes(deps: AppDeps) {
     });
 
     if ("error" in result) {
+      if (result.error === "unauthorized") return callerGone(c, caller);
       if (result.error === "conflict" || result.error === "email_taken") {
         return c.json(err("conflict", "email is already verified on another user"), 409);
       }

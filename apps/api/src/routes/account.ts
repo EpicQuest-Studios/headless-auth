@@ -12,7 +12,6 @@ import {
   deleteCredentialForUser,
   deleteUser,
   getPasswordCredentialByUserId,
-  getUserById,
   insertRecoveryCodes,
   listCredentialsForUser,
 } from "@headless-auth/db";
@@ -34,18 +33,19 @@ import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
-import { abortTx, lockUser, transact } from "../lib/tx.js";
+import { abortTx, lockActiveUser, transact } from "../lib/tx.js";
 import { kickOutboxes } from "../lib/kick-outboxes.js";
 import { credentialDescriptor } from "./token.js";
 
 const err = (code: string, message: string) => ({ error: { code, message } });
 
+const unauthorized = (c: Context) =>
+  c.json(err("unauthorized", "a valid account token is required; sign in again"), 401);
+
 async function requireAccountUser(deps: AppDeps, c: Context) {
   const bearer = await authenticateAccountToken(deps, c.req.header("authorization"));
   if (bearer.status !== "authenticated" || typeof bearer.claims.sub !== "string") {
-    return {
-      failure: c.json(err("unauthorized", "a valid account token is required; sign in again"), 401),
-    } as const;
+    return { failure: unauthorized(c) } as const;
   }
   return { user: bearer.user, sub: bearer.claims.sub, claims: bearer.claims } as const;
 }
@@ -104,11 +104,9 @@ export function accountRoutes(deps: AppDeps) {
 
     const credentialId = c.req.param("credentialId");
     const result = await transact(deps.db, async (tx) => {
-      // Locking the user row on PostgreSQL serializes concurrent revocations so
-      // two simultaneous deletes cannot both pass the last-credential check.
-      if (tx.dialect === "postgres") {
-        await tx.get("SELECT id FROM users WHERE id = ? FOR UPDATE", auth.user.id);
-      }
+      // The lock also serializes concurrent revocations, so two simultaneous
+      // deletes cannot both pass the last-credential check.
+      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
       const credentials = await listCredentialsForUser(tx, auth.user.id);
       const target = credentials.find((row) => row.credential_id === credentialId);
       if (!target) abortTx("not_found");
@@ -140,6 +138,7 @@ export function accountRoutes(deps: AppDeps) {
       return { remaining: credentials.length - 1 };
     });
 
+    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
     if ("error" in result) {
       if (result.error === "last_credential") {
         return c.json(
@@ -165,9 +164,7 @@ export function accountRoutes(deps: AppDeps) {
     if (mfa) return mfa;
 
     const result = await transact(deps.db, async (tx) => {
-      await lockUser(tx, auth.user.id);
-      const user = await getUserById(tx, auth.user.id);
-      if (!user || user.status !== "active") abortTx("unauthorized");
+      const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
       await consumeActiveRecoveryCodesForUser(tx, user.id);
       const recoveryCodes = Array.from({ length: 10 }, () => newRecoveryCode());
       await insertRecoveryCodes(
@@ -188,9 +185,7 @@ export function accountRoutes(deps: AppDeps) {
       return { recoveryCodes };
     });
 
-    if ("error" in result) {
-      return c.json(err("unauthorized", "a valid account token is required; sign in again"), 401);
-    }
+    if ("error" in result) return unauthorized(c);
     return c.json({ recoveryCodes: result.recoveryCodes });
   });
 
@@ -203,14 +198,20 @@ export function accountRoutes(deps: AppDeps) {
     }
 
     const secret = newTotpSecret();
-    const stored = await upsertPendingTotpCredential(deps.db, {
-      userId: auth.user.id,
-      secret: sealSecret(secret, deps.env.TOTP_ENCRYPTION_KEY, {
-        context: "totp-secret",
-        aad: auth.user.id,
-      }),
+    const result = await transact(deps.db, async (tx) => {
+      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      const stored = await upsertPendingTotpCredential(tx, {
+        userId: auth.user.id,
+        secret: sealSecret(secret, deps.env.TOTP_ENCRYPTION_KEY, {
+          context: "totp-secret",
+          aad: auth.user.id,
+        }),
+      });
+      if (!stored) abortTx("totp_already_enabled");
+      return { ok: true };
     });
-    if (!stored) {
+    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
+    if ("error" in result) {
       return c.json(err("totp_already_enabled", "TOTP is already enabled"), 409);
     }
     return c.json({
@@ -261,7 +262,7 @@ export function accountRoutes(deps: AppDeps) {
 
     const result = await transact(deps.db, async (tx) => {
       // Serializes with rotate and recovery, which also write this user's codes.
-      await lockUser(tx, auth.user.id);
+      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
       if (!(await confirmTotpCredential(tx, auth.user.id, pending.secret, step))) {
         abortTx("invalid_code");
       }
@@ -281,6 +282,7 @@ export function accountRoutes(deps: AppDeps) {
       return { recoveryCodes };
     });
 
+    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
     if ("error" in result) return c.json(err("invalid_code", "code is invalid"), 401);
     return c.json({
       ok: true,
@@ -323,7 +325,7 @@ export function accountRoutes(deps: AppDeps) {
     }
 
     const result = await transact(deps.db, async (tx) => {
-      await lockUser(tx, auth.user.id);
+      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
       const credential = await getTotpCredential(tx, auth.user.id);
       if (!credential?.confirmed_at) abortTx("not_found");
 
@@ -362,6 +364,7 @@ export function accountRoutes(deps: AppDeps) {
       await queueSecurityNotice(deps, tx, "totp_disabled", auth.user);
       return { ok: true };
     });
+    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
     if ("error" in result) {
       if (result.error === "invalid_code") {
         await auditFailure(
@@ -389,9 +392,7 @@ export function accountRoutes(deps: AppDeps) {
     if (mfa) return mfa;
 
     const result = await transact(deps.db, async (tx) => {
-      if (tx.dialect === "postgres") {
-        await tx.get("SELECT id FROM users WHERE id = ? FOR UPDATE", auth.user.id);
-      }
+      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
       if (!(await deleteUser(tx, auth.user.id))) abortTx("not_found");
       await audit(
         tx,
@@ -408,6 +409,7 @@ export function accountRoutes(deps: AppDeps) {
       return { erased: true };
     });
 
+    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
     if ("error" in result) {
       return c.json(err("not_found", "user not found"), 404);
     }

@@ -15,6 +15,7 @@ import { ensureSigningKey } from "../src/lib/jwks.js";
 import {
   captureEmail,
   jsonRequest,
+  mintAccountToken,
   operatorAuth,
   pkcePair,
   settleEmailAfterRequests,
@@ -791,11 +792,13 @@ describe("security hardening regressions", () => {
     expect(await getTotpCredential(h.db, userRow.id)).toBeUndefined();
 
     // Confirmed TOTP remains enforced after a subsequent password reset.
+    // The reset ended the old account token, so the user signs in again.
+    const fresh = await mintAccountToken(h, { sub });
     expect(
       (
         await h.app.request("http://test.local/v1/inline/account/totp/enroll", {
           method: "POST",
-          headers: { authorization: `Bearer ${token}` },
+          headers: { authorization: `Bearer ${fresh}` },
         })
       ).status,
     ).toBe(200);
@@ -803,7 +806,7 @@ describe("security hardening regressions", () => {
       (
         await h.app.request("http://test.local/v1/inline/account/totp/confirm", {
           method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          headers: { authorization: `Bearer ${fresh}`, "content-type": "application/json" },
           body: JSON.stringify({ code: await currentTotpCode(h, "reset2fa", -1) }),
         })
       ).status,
