@@ -106,7 +106,7 @@ describe("password hashing primitives", () => {
     expect(imported("m=19456,t=2,p=1", "A".repeat(20))).toBeNull();
 
     // Also at sign-in, for a hash that got into the database another way.
-    const tooBig = argon2idPhc("right password", { m: 262_152, t: 1, p: 1 });
+    const tooBig = argon2idPhc("right password", { m: 72, t: 1, p: 9 });
     expect(await verifyPassword("right password", tooBig)).toBe(false);
   });
 

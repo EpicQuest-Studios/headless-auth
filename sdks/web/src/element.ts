@@ -45,7 +45,7 @@ fieldset:disabled { opacity: 0.55; }
 .title:focus { outline: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 label { font-size: 13px; font-weight: 500; }
-.hint { font-size: 12px; color: var(--_muted); }
+.hint { font-size: 12px; color: var(--_muted); overflow-wrap: anywhere; }
 .control { display: flex; position: relative; }
 input:not([type="checkbox"]) {
   width: 100%;
