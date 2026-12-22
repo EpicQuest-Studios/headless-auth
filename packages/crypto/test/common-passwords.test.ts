@@ -77,6 +77,7 @@ describe("isCommonPassword", () => {
     const start = performance.now();
     isCommonPassword("password".repeat(16));
     isCommonPassword("passwor".repeat(18));
-    expect(performance.now() - start).toBeLessThan(50);
+    // A few milliseconds when idle. The limit only has to catch runaway growth, also on a busy machine.
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
