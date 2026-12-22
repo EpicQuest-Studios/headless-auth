@@ -2,13 +2,11 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { derivePairwiseSub, userIdBytes, uuidv7 } from "@headless-auth/crypto";
 import { insertUser } from "@headless-auth/db";
-import { emitSecurityEvent, signWebhookPayload } from "../src/lib/webhooks.js";
+import { signWebhookPayload } from "@headless-auth/email";
 import { createTestHarness, mintAccountToken, operatorAuth, type TestHarness } from "./helpers.js";
 
 const SECRET = "test-webhook-secret-at-least-24c";
 const HOOK_URL = "https://ops.example.com/hooks/headless-auth";
-
-const deps = (env: { EVENT_WEBHOOK_URL?: string; EVENT_WEBHOOK_SECRET?: string }) => ({ env });
 
 function verifySignature(header: string, secret: string, rawBody: string): void {
   const match = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header);
@@ -36,117 +34,6 @@ describe("signWebhookPayload", () => {
       .update(`1700000000.${rawBody}`)
       .digest("hex");
     expect(v1).not.toBe(wrong);
-  });
-});
-
-describe("emitSecurityEvent", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("no-ops unless both EVENT_WEBHOOK_URL and EVENT_WEBHOOK_SECRET are set", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    await emitSecurityEvent(deps({}), { type: "user.erased", sub: "sub-1", actor: "operator" });
-    await emitSecurityEvent(deps({ EVENT_WEBHOOK_URL: HOOK_URL }), {
-      type: "user.erased",
-      sub: "sub-1",
-      actor: "operator",
-    });
-    await emitSecurityEvent(deps({ EVENT_WEBHOOK_SECRET: SECRET }), {
-      type: "user.erased",
-      sub: "sub-1",
-      actor: "operator",
-    });
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it("POSTs a signed JSON event to the configured webhook", async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response("{}", { status: 200 }));
-
-    await emitSecurityEvent(deps({ EVENT_WEBHOOK_URL: HOOK_URL, EVENT_WEBHOOK_SECRET: SECRET }), {
-      type: "credential.revoked",
-      sub: "pairwise-sub-123",
-      actor: "operator",
-      data: { credentialId: "cred-9" },
-    });
-
-    const { url, init } = fetchArgs(fetchSpy);
-    expect(url).toBe(HOOK_URL);
-    expect(init.method).toBe("POST");
-    expect(init.redirect).toBe("error");
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-
-    const headers = new Headers(init.headers);
-    expect(headers.get("content-type")).toBe("application/json");
-    const signature = headers.get("x-headless-auth-signature");
-    expect(signature).toBeTruthy();
-
-    const rawBody = String(init.body);
-    verifySignature(signature!, SECRET, rawBody);
-
-    const payload = JSON.parse(rawBody);
-    expect(payload.type).toBe("credential.revoked");
-    expect(payload.sub).toBe("pairwise-sub-123");
-    expect(payload.actor).toBe("operator");
-    expect(payload.data).toEqual({ credentialId: "cred-9" });
-    expect(payload.id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-    expect(Number.isNaN(Date.parse(payload.occurredAt))).toBe(false);
-  });
-
-  it("omits data when the caller provides none", async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response("{}", { status: 200 }));
-    await emitSecurityEvent(deps({ EVENT_WEBHOOK_URL: HOOK_URL, EVENT_WEBHOOK_SECRET: SECRET }), {
-      type: "password.reset",
-      sub: "sub-2",
-      actor: "user:sub-2",
-    });
-    const { init } = fetchArgs(fetchSpy);
-    const payload = JSON.parse(String(init.body));
-    expect("data" in payload).toBe(false);
-  });
-
-  it("logs and swallows non-2xx delivery failures without leaking the secret", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("boom", { status: 500 }));
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await expect(
-      emitSecurityEvent(deps({ EVENT_WEBHOOK_URL: HOOK_URL, EVENT_WEBHOOK_SECRET: SECRET }), {
-        type: "user.erased",
-        sub: "sub-3",
-        actor: "operator",
-      }),
-    ).resolves.toBeUndefined();
-
-    expect(errorSpy).toHaveBeenCalledOnce();
-    const logged = String(errorSpy.mock.calls[0]![0]);
-    const entry = JSON.parse(logged);
-    expect(entry.level).toBe("error");
-    expect(entry.eventType).toBe("user.erased");
-    expect(logged).not.toContain(SECRET);
-  });
-
-  it("logs and swallows network errors without leaking the secret", async () => {
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("socket hangup"));
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await expect(
-      emitSecurityEvent(deps({ EVENT_WEBHOOK_URL: HOOK_URL, EVENT_WEBHOOK_SECRET: SECRET }), {
-        type: "account.recovered",
-        sub: "sub-4",
-        actor: "user:sub-4",
-      }),
-    ).resolves.toBeUndefined();
-
-    expect(errorSpy).toHaveBeenCalledOnce();
-    const logged = String(errorSpy.mock.calls[0]![0]);
-    expect(logged).toContain("socket hangup");
-    expect(logged).not.toContain(SECRET);
   });
 });
 
@@ -226,6 +113,53 @@ describe("route-level security event emission", () => {
     expect(payload.type).toBe("user.erased");
     expect(payload.sub).toBe(sub);
     expect(payload.actor).toBe(`user:${sub}`);
+    await h.db.close();
+  });
+
+  it("reports role and group changes once each, and only when something changed", async () => {
+    const h = await createTestHarness({
+      EVENT_WEBHOOK_URL: HOOK_URL,
+      EVENT_WEBHOOK_SECRET: SECRET,
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}", { status: 200 }));
+    const { sub } = await seedUser(h);
+    const operator = async (method: string, path: string, body?: unknown) => {
+      const res = await h.app.request(`http://test.local${path}`, {
+        method,
+        headers: { authorization: operatorAuth(h), "content-type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      expect(res.ok, `${method} ${path}`).toBe(true);
+    };
+    await operator("POST", "/v1/roles", { name: "admin" });
+    await operator("POST", "/v1/groups", { name: "staff" });
+    for (const path of [
+      `/v1/users/${sub}/roles/admin`,
+      `/v1/users/${sub}/groups/staff`,
+      "/v1/groups/staff/roles/admin",
+    ]) {
+      await operator("PUT", path);
+      await operator("PUT", path);
+      await operator("DELETE", path);
+    }
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(6));
+    const events = fetchSpy.mock.calls
+      .map(([, init]) => JSON.parse(String(init!.body)))
+      .sort((a, b) => (a.id < b.id ? -1 : 1))
+      .map(({ type, sub: subject, actor, data }) => ({ type, sub: subject, actor, data }));
+    const role = { role: "admin" };
+    const group = { group: "staff" };
+    const actor = "operator";
+    expect(events).toEqual([
+      { type: "user.role.assigned", sub, actor, data: role },
+      { type: "user.role.revoked", sub, actor, data: role },
+      { type: "user.group.assigned", sub, actor, data: group },
+      { type: "user.group.revoked", sub, actor, data: group },
+      { type: "group.role.assigned", sub: null, actor, data: { ...group, ...role } },
+      { type: "group.role.revoked", sub: null, actor, data: { ...group, ...role } },
+    ]);
     await h.db.close();
   });
 

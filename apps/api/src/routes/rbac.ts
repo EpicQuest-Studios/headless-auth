@@ -38,7 +38,7 @@ import { authenticateOperator } from "../lib/operator-auth.js";
 import { cursorQueryParam, limitQueryParam, orderQueryParam } from "../lib/list-query.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub, resolveUserBySubInDb } from "../lib/user-resolution.js";
-import { emitSecurityEvent } from "../lib/webhooks.js";
+import { kickOutboxes } from "../lib/kick-outboxes.js";
 
 const err = (code: string, message: string) => ({
   error: { code, message },
@@ -291,10 +291,17 @@ export function rbacRoutes(deps: AppDeps) {
           actor,
           reqMeta(c, deps.env),
         );
+        await deps.eventOutbox!.enqueue(tx, {
+          type: "group.role.assigned",
+          sub: null,
+          actor,
+          data: { group: name, role: roleName },
+        });
       }
       return { ok: true as const };
     });
     if ("error" in assigned) return c.json(err("not_found", "group or role not found"), 404);
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -316,11 +323,18 @@ export function rbacRoutes(deps: AppDeps) {
         actor,
         reqMeta(c, deps.env),
       );
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "group.role.revoked",
+        sub: null,
+        actor,
+        data: { group: name, role: roleName },
+      });
       return { ok: true as const };
     });
     if ("error" in revoked) {
       return c.json(err("not_found", "group role assignment not found"), 404);
     }
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -366,10 +380,17 @@ export function rbacRoutes(deps: AppDeps) {
       const inserted = await assignRoleToUser(tx, user.id, role.id);
       if (inserted) {
         await audit(tx, "user.role.assigned", `user:${sub} role:${roleName}`, actor, reqMeta(c, deps.env));
+        await deps.eventOutbox!.enqueue(tx, {
+          type: "user.role.assigned",
+          sub,
+          actor,
+          data: { role: roleName },
+        });
       }
       return { ok: true as const };
     });
     if ("error" in assigned) return c.json(err("not_found", "user or role not found"), 404);
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -385,17 +406,18 @@ export function rbacRoutes(deps: AppDeps) {
       if (!user || !role) abortTx("not_found");
       if (!(await revokeRoleFromUser(tx, user.id, role.id))) abortTx("not_found");
       await audit(tx, "user.role.revoked", `user:${sub} role:${roleName}`, actor, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "user.role.revoked",
+        sub,
+        actor,
+        data: { role: roleName },
+      });
       return { ok: true as const };
     });
     if ("error" in revoked) {
       return c.json(err("not_found", "user role assignment not found"), 404);
     }
-    void emitSecurityEvent(deps, {
-      type: "user.role.revoked",
-      sub,
-      actor,
-      data: { role: roleName },
-    });
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -422,10 +444,17 @@ export function rbacRoutes(deps: AppDeps) {
       const inserted = await assignGroupToUser(tx, user.id, group.id);
       if (inserted) {
         await audit(tx, "user.group.assigned", `user:${sub} group:${groupName}`, actor, reqMeta(c, deps.env));
+        await deps.eventOutbox!.enqueue(tx, {
+          type: "user.group.assigned",
+          sub,
+          actor,
+          data: { group: groupName },
+        });
       }
       return { ok: true as const };
     });
     if ("error" in assigned) return c.json(err("not_found", "user or group not found"), 404);
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -441,17 +470,18 @@ export function rbacRoutes(deps: AppDeps) {
       if (!user || !group) abortTx("not_found");
       if (!(await revokeGroupFromUser(tx, user.id, group.id))) abortTx("not_found");
       await audit(tx, "user.group.revoked", `user:${sub} group:${groupName}`, actor, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "user.group.revoked",
+        sub,
+        actor,
+        data: { group: groupName },
+      });
       return { ok: true as const };
     });
     if ("error" in revoked) {
       return c.json(err("not_found", "user group assignment not found"), 404);
     }
-    void emitSecurityEvent(deps, {
-      type: "user.group.revoked",
-      sub,
-      actor,
-      data: { group: groupName },
-    });
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 

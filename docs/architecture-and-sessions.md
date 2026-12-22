@@ -183,8 +183,8 @@ Session-relevant actions emitted today:
 | --- | --- | --- | --- |
 | `user.erased` | `operator` | `<sub>` | Evict **all** sessions for the sub. |
 | `user.created` | `operator` | `<sub>` | An operator created or imported the user; no session exists yet. |
-| `user.suspended` | `operator` | `<sub>` | Evict **all** sessions for the sub. Also sent to the event webhook. |
-| `user.reactivated` | `operator` | `<sub>` | The user may sign in again; no session to restore. Also sent to the event webhook. |
+| `user.suspended` | `operator` | `<sub>` | Evict **all** sessions for the sub. |
+| `user.reactivated` | `operator` | `<sub>` | The user may sign in again; no session to restore. |
 | `credential.revoked` | `operator` | `<sub>` | Evict or require step-up; a device was removed. |
 | `account.recovered` | `user:<sub>` | `<sub>` | Recovery minted a replacement credential — with default destructive recovery all prior credentials were revoked; evict other sessions for the sub. |
 | `credentials.purged_on_recovery` | `count:<n>` | `<sub>` | Companion event confirming `n` credentials were wiped. |
@@ -193,7 +193,7 @@ Session-relevant actions emitted today:
 | `password.reset` | `user:<sub>` | `<sub>` | Classic "sign out everywhere" signal — evict other sessions. |
 | `password.set` | `user:<sub>` | `<sub>` | Password added/changed; policy-dependent. |
 | `totp.enabled` | `user:<sub>` | `<sub>` | Second factor turned on; informational. |
-| `totp.disabled` / `totp.reset` | `user:<sub>` / `operator` | `<sub>` | Protection was lowered; consider evicting other sessions. Also sent to the event webhook. |
+| `totp.disabled` / `totp.reset` | `user:<sub>` / `operator` | `<sub>` | Protection was lowered; consider evicting other sessions. |
 | `user.role.assigned` / `user.role.revoked` | `operator` | `user:<sub> role:<name>` | RBAC drift — refresh cached roles or evict privileged sessions. |
 | `user.group.assigned` / `user.group.revoked` | `operator` | `user:<sub> group:<name>` | Same, via group membership. |
 | `group.role.assigned` / `group.role.revoked` | `operator` | `group:<g> role:<r>` | Indirect drift — cannot be mapped to subs without a group→members lookup; refresh affected sessions or rely on short claim TTLs. |
@@ -712,7 +712,7 @@ Each delivery is a `POST` with `content-type: application/json` and an
   "id": "018e9f3a-…",                  // uuidv7 event id — dedupe key
   "type": "credential.revoked",        // same action vocabulary as /v1/audit
   "occurredAt": "2026-11-27T12:00:00.000Z", // ISO-8601 timestamp
-  "sub": "pairwise-sub",               // subject the event concerns
+  "sub": "pairwise-sub",               // subject the event concerns; null for group.role.*
   "actor": "operator",                 // actor that triggered the event
   "data": { "credentialId": "cred-9" } // optional event-specific details
 }
@@ -751,18 +751,29 @@ session-relevant actions table under [audit-driven eviction](#4-audit-driven-evi
 `credential.added`, `account.recovered`, `credentials.purged_on_recovery`,
 `password.reset`, `password.set`, `user.role.assigned`, `user.role.revoked`,
 `user.group.assigned`, `user.group.revoked`, `group.role.assigned`,
-`group.role.revoked`, and `token.exchanged`.
+`group.role.revoked`, `totp.disabled` and `totp.reset`. The other actions, such as
+`token.exchanged` (your backend made that call itself), are in the audit log only.
+
+`data` holds `credentialId` for `credential.*`, `passwordRemoved` for
+`account.recovered`, `count` for `credentials.purged_on_recovery`, and `role`
+and/or `group` for the role and group events.
 
 Delivery properties to design around:
 
-- **At-most-once, fire-and-forget.** Each event is delivered at most once,
-  asynchronously off the request path, with a 5-second timeout and no
-  redirects (`redirect: "error"`). There are no retries in this foundation —
-  a failed delivery is logged on the headless-auth side and lost. Keep the audit
-  poller as the durable channel and treat webhook events as latency wins, or
-  reconcile gaps by falling back to `GET /v1/audit`.
-- **Dedupe by `id`.** Combine webhook events with audit-poll events in the
-  same eviction path; both feeds describe the same underlying occurrences.
+- **Queued with the change, retried for 72 hours.** The event is written to the
+  `webhook_outbox` table in the same transaction as the change it reports, so a
+  restart or an outage loses nothing. It is sent right after the commit, off the
+  request path. Anything but a 2xx answer within 5 seconds (redirects are not
+  followed) is retried after about 5 s, 30 s, 2 min and 10 min, then every 30 min.
+  After 72 hours the event is dropped; `GET /v1/audit` still has it.
+- **At least once: dedupe by `id`.** An event can arrive twice, always with the
+  same `id` and body. Each attempt is signed again, so `t` stays fresh.
+- **No order guarantee.** A retried event arrives after newer ones. Compare
+  `occurredAt`, or read the current state from the API.
+- **Watch the queue.** `headless_auth_webhook_outbox_pending` and
+  `headless_auth_webhook_outbox_oldest_age_seconds` describe the whole database
+  (take the max across pods), and
+  `headless_auth_event_webhook_submissions_total{type,result}` counts per pod.
 - **Never log the secret.** `EVENT_WEBHOOK_SECRET` is a shared symmetric
   credential — rotate it like `OPERATOR_TOKEN`, and keep it out of receiver
   logs just as headless-auth keeps it out of its own.
@@ -783,6 +794,7 @@ so only one pod prunes per pass, and it additionally reaps expired
 | `registration_invites` | consumed >7 d ago, or expired >7 d ago while unconsumed |
 | `assertions` | `issued_at` >30 d ago |
 | `auth_requests` | `created_at` >30 d ago (pending rows past `expires_at` are first marked `expired`; expired rows are purged 24 h after expiry) |
+| `email_outbox`, `webhook_outbox` | delivered, or expired >1 h ago |
 | `audit_events` | `created_at` >90 d ago |
 | `ratelimit_counters` (PostgreSQL only) | `expires_at` reached |
 

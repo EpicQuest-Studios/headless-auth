@@ -21,7 +21,7 @@ export type {
   AuditEventRow,
   AuthRequestRow,
   AuthorizationCodeRow,
-  EmailOutboxRow,
+  OutboxRow,
   EmailVerificationRow,
   GroupRow,
   JwksKeyRow,

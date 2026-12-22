@@ -38,7 +38,7 @@ import { clientCredentialsValid, parseBasicAuth } from "../lib/rp-auth.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
 import { resolveUserBySub } from "../lib/user-resolution.js";
-import { emitSecurityEvent } from "../lib/webhooks.js";
+import { kickOutboxes } from "../lib/kick-outboxes.js";
 
 const err = (code: string, message: string) => ({
   error: { code, message },
@@ -281,11 +281,12 @@ export function tokenRoutes(deps: AppDeps) {
       const ok = await deleteUser(tx, user.id);
       if (ok) {
         await audit(tx, "user.erased", sub, "operator", reqMeta(c, deps.env));
+        await deps.eventOutbox!.enqueue(tx, { type: "user.erased", sub, actor: "operator" });
       }
       return ok;
     });
     if (!deleted) return c.json(err("not_found", "user not found"), 404);
-    void emitSecurityEvent(deps, { type: "user.erased", sub, actor: "operator" });
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -308,11 +309,12 @@ export function tokenRoutes(deps: AppDeps) {
       if (changed) {
         if (status === "suspended") await revokePendingAuthStateForUser(tx, user.id);
         await audit(tx, type, sub, "operator", reqMeta(c, deps.env));
+        await deps.eventOutbox!.enqueue(tx, { type, sub, actor: "operator" });
       }
       return { changed };
     });
     if ("error" in result) return c.json(err("not_found", "user not found"), 404);
-    if (result.changed) void emitSecurityEvent(deps, { type, sub, actor: "operator" });
+    if (result.changed) kickOutboxes(deps);
     return c.json({ ok: true, sub, status });
   };
   app.post("/v1/users/:sub/suspend", (c) => setUserStatus(c, "suspended"));
@@ -372,6 +374,12 @@ export function tokenRoutes(deps: AppDeps) {
         "operator",
         reqMeta(c, deps.env),
       );
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "credential.revoked",
+        sub,
+        actor: "operator",
+        data: { credentialId },
+      });
       await queueSecurityNotice(deps, tx, "passkey_removed", user);
       return { remaining: credentials.length - 1 };
     });
@@ -388,13 +396,7 @@ export function tokenRoutes(deps: AppDeps) {
       }
       return c.json(err("not_found", "credential not found"), 404);
     }
-    deps.emailOutbox!.kick();
-    void emitSecurityEvent(deps, {
-      type: "credential.revoked",
-      sub,
-      actor: "operator",
-      data: { credentialId },
-    });
+    kickOutboxes(deps);
     return c.json({ ok: true, remainingCredentials: result.remaining });
   });
 
@@ -410,12 +412,12 @@ export function tokenRoutes(deps: AppDeps) {
     const reset = await withTx(deps.db, async (tx) => {
       if (!(await deleteTotpCredential(tx, user.id))) return false;
       await audit(tx, "totp.reset", sub, "operator", reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, { type: "totp.reset", sub, actor: "operator" });
       await queueSecurityNotice(deps, tx, "totp_disabled", user);
       return true;
     });
     if (!reset) return c.json(err("not_found", "TOTP is not enabled"), 404);
-    deps.emailOutbox!.kick();
-    void emitSecurityEvent(deps, { type: "totp.reset", sub, actor: "operator" });
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 

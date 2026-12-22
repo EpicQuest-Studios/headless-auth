@@ -245,6 +245,7 @@ describe("suspending and reactivating users", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
     await operator("POST", `/v1/users/${sub}/suspend`);
     await operator("POST", `/v1/users/${sub}/suspend`);
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledOnce());
     const events = fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init!.body)));
     expect(events).toMatchObject([{ type: "user.suspended", sub, actor: "operator" }]);
   });

@@ -54,11 +54,11 @@ export interface TotpCredentialRow {
   created_at: number;
 }
 
-export interface EmailOutboxRow {
+/** A claimed row of `email_outbox` or `webhook_outbox`. */
+export interface OutboxRow {
   id: string;
-  user_id: string | null;
   kind: string;
-  /** Sealed by the caller; the database never sees the address, subject or code in the clear. */
+  /** Mail is sealed by the caller; the database never sees the address, subject or code in the clear. */
   payload: string;
   attempts: number;
   next_attempt_at: number;

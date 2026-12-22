@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDb, deleteUser, enqueueEmailOutbox, insertUser, pendingEmailOutboxStats, withTx, type Db } from "@headless-auth/db";
+import { createDb, deleteUser, enqueueEmailOutbox, insertUser, pendingOutboxStats, withTx, type Db } from "@headless-auth/db";
 import { EmailSendError, type EmailMessage, type EmailProvider } from "@headless-auth/email";
 import { createEmailOutbox, type EmailOutbox } from "../src/lib/email-outbox.js";
 
@@ -257,7 +257,6 @@ describe("email outbox worker", () => {
       expect(await count()).toBe(1);
       expect(wrong.outbox.counters()).toContainEqual({
         kind: "password_reset",
-        provider: "webhook",
         result: "undecryptable",
         count: 1,
       });
@@ -449,7 +448,7 @@ describe("email outbox worker", () => {
   });
 
   describe("observability", () => {
-    it("counts every outcome by kind, provider and result", async () => {
+    it("counts every outcome by kind and result", async () => {
       const provider = new StubProvider();
       provider.behaviour = (m) => {
         if (m.id === "retry") throw new EmailSendError("network", { retryable: true });
@@ -460,7 +459,7 @@ describe("email outbox worker", () => {
       await outbox.runOnce();
       const counters = outbox.counters();
       const get = (result: string) =>
-        counters.find((c) => c.result === result && c.kind === "password_reset" && c.provider === "webhook")?.count;
+        counters.find((c) => c.result === result && c.kind === "password_reset")?.count;
       expect(get("accepted")).toBe(1);
       expect(get("retry")).toBe(1);
       expect(get("failed")).toBe(1);
@@ -488,7 +487,7 @@ describe("email outbox worker", () => {
       const { outbox } = makeOutbox(new StubProvider());
       await put(outbox, message("m1"));
       clock += 90_000;
-      expect(await pendingEmailOutboxStats(db, clock)).toEqual({ pending: 1, oldestAgeSeconds: 90 });
+      expect(await pendingOutboxStats(db, "email_outbox", clock)).toEqual({ pending: 1, oldestAgeSeconds: 90 });
     });
   });
 

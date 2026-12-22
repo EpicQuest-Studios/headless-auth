@@ -1,8 +1,9 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "@headless-auth/crypto";
 import { createDb, pruneExpired, type Db } from "@headless-auth/db";
 import { EmailSendError, type EmailMessage, type EmailProvider } from "@headless-auth/email";
 import { createEmailOutbox, type EmailOutbox } from "../src/lib/email-outbox.js";
+import { createEventOutbox } from "../src/lib/event-outbox.js";
 
 const TEST_POSTGRES_URL = process.env.TEST_POSTGRES_URL;
 const KEY = "pg-queue-key-for-the-race-tests-0123";
@@ -147,6 +148,42 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     await right.runOnce();
     expect(received.sort()).toEqual([...ids].sort());
     expect(await remaining(dbRight, tag)).toBe(0);
+  }, 30_000);
+
+  it("posts each security event exactly once when replicas claim at the same time", async () => {
+    const type = `evt-${uuidv7().slice(-12)}`;
+    const posts = new Map<string, number>();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const event = JSON.parse(String(init!.body)) as { id: string; type: string };
+      await sleep(5);
+      if (event.type === type) posts.set(event.id, (posts.get(event.id) ?? 0) + 1);
+      return new Response("{}");
+    });
+    try {
+      const connections = await Promise.all([connect(), connect(), connect()]);
+      const workers = connections.map((db) =>
+        createEventOutbox({
+          db,
+          env: { EVENT_WEBHOOK_URL: "https://ops.example.com/hook", EVENT_WEBHOOK_SECRET: KEY },
+          log: () => {},
+        }),
+      );
+      for (let i = 0; i < 40; i++) {
+        await workers[0]!.enqueue(connections[0]!, { type, sub: "sub-1", actor: "operator" });
+      }
+      const left = async () =>
+        (await connections[0]!.get<{ n: number }>(
+          "SELECT CAST(count(*) AS integer) AS n FROM webhook_outbox WHERE kind = ?",
+          type,
+        ))!.n;
+      for (let round = 0; round < 40 && (await left()) > 0; round++) {
+        await Promise.all(workers.map((w) => w.runOnce()));
+      }
+      expect(await left()).toBe(0);
+      expect([posts.size, Math.max(...posts.values())]).toEqual([40, 1]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   }, 30_000);
 
   it("sweeps expired rows once, even when several replicas run the janitor together", async () => {

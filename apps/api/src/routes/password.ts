@@ -60,7 +60,7 @@ import { queueSecurityNotice } from "../lib/security-notices.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
-import { emitSecurityEvent } from "../lib/webhooks.js";
+import { kickOutboxes } from "../lib/kick-outboxes.js";
 import {
   mintAuthorizationCode,
   redirectWithCode,
@@ -532,6 +532,11 @@ export function passwordRoutes(deps: AppDeps) {
       await expirePendingPasswordLogins(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "password.set", sub, `user:${sub}`, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "password.set",
+        sub,
+        actor: bearer.status === "authenticated" ? `user:${sub}` : `rp:${deps.env.CLIENT_ID}`,
+      });
       await queueSecurityNotice(deps, tx, "password_changed", user);
       return { sub };
     });
@@ -542,15 +547,7 @@ export function passwordRoutes(deps: AppDeps) {
       }
       return c.json(err("invalid_request", "password could not be set"), 400);
     }
-    deps.emailOutbox!.kick();
-    void emitSecurityEvent(deps, {
-      type: "password.set",
-      sub: result.sub,
-      actor:
-        bearer.status === "authenticated"
-          ? `user:${result.sub}`
-          : `rp:${deps.env.CLIENT_ID}`,
-    });
+    kickOutboxes(deps);
     const fresh = await getUserById(deps.db, user.id);
     return c.json({
       ok: true,
@@ -677,6 +674,11 @@ export function passwordRoutes(deps: AppDeps) {
       await revokePendingAuthStateForUser(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "password.reset", sub, `user:${sub}`, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "password.reset",
+        sub,
+        actor: `user:${sub}`,
+      });
       await queueSecurityNotice(deps, tx, "password_changed", user);
       return { sub, userId: user.id };
     });
@@ -687,12 +689,7 @@ export function passwordRoutes(deps: AppDeps) {
     if ("error" in result) {
       return c.json(err("invalid_code", "password reset code is invalid or expired"), 400);
     }
-    deps.emailOutbox!.kick();
-    void emitSecurityEvent(deps, {
-      type: "password.reset",
-      sub: result.sub,
-      actor: `user:${result.sub}`,
-    });
+    kickOutboxes(deps);
     return c.json({
       ok: true,
       password_reset: true,

@@ -492,7 +492,7 @@ See [.env.example](.env.example). Important values:
 | `EMAIL_BUTTON_COLOR`, `EMAIL_BUTTON_TEXT_COLOR`, `EMAIL_BUTTON_RADIUS` | brand colour, black/white by brightness, `6` | button style |
 | `EMAIL_LINK_URL` | unset | page in your app the email button opens, as `<url>#type=<kind>&code=<code>`; https in production |
 | `EMAIL_TEMPLATES_FILE` | unset | JSON file with per-email wording, button label and link ([example](docs/email-templates.example.json)); read once at start-up |
-| `EVENT_WEBHOOK_URL` | unset | optional signed security-event push target; lifecycle events (`user.erased`, `credential.revoked`, `account.recovered`, `password.reset`, role/group revocations) are POSTed as JSON; requires `EVENT_WEBHOOK_SECRET` and, in production, an https URL |
+| `EVENT_WEBHOOK_URL` | unset | optional signed security-event push target; account, passkey, password, TOTP, role and group changes are POSTed as JSON, queued in the database and [retried for 72 hours](docs/architecture-and-sessions.md#signed-security-event-webhooks); requires `EVENT_WEBHOOK_SECRET` and, in production, an https URL |
 | `EVENT_WEBHOOK_SECRET` | unset | HMAC-SHA256 secret for the `X-Headless-Auth-Signature` header (`t=<unix>,v1=<hex>` over `"<t>.<raw body>"`); 16+ chars, 24+ in production |
 | `HEADLESS_AUTH_OTEL` | `disabled` | `enabled` exports metrics over OTLP/HTTP via standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
@@ -568,6 +568,7 @@ The janitor (`pruneExpired`) runs at boot and every 60 seconds — a single-winn
 | `registration_invites` | consumed more than 7 days ago, or expired more than 7 days ago while unconsumed |
 | `assertions` | `issued_at` older than 30 days |
 | `auth_requests` | `created_at` older than 30 days (pending rows past `expires_at` are first marked `expired`; expired rows are purged 24 h after expiry) |
+| `email_outbox`, `webhook_outbox` | delivered, or expired more than 1 h ago |
 | `audit_events` | `created_at` older than 90 days |
 | `ratelimit_counters` (PostgreSQL only) | `expires_at` reached |
 

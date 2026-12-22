@@ -56,7 +56,7 @@ import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
-import { emitSecurityEvent } from "../lib/webhooks.js";
+import { kickOutboxes } from "../lib/kick-outboxes.js";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 
 const err = (code: string, message: string) => ({ error: { code, message } });
@@ -780,7 +780,23 @@ export function inlineRoutes(deps: AppDeps) {
         `user:${pairwiseSub}`,
         reqMeta(c, deps.env),
       );
-      if (req.kind === "recover") await queueSecurityNotice(deps, tx, "account_recovered", user);
+      const actor = `user:${pairwiseSub}`;
+      if (req.kind === "recover") {
+        await deps.eventOutbox!.enqueue(tx, {
+          type: "account.recovered",
+          sub: pairwiseSub,
+          actor,
+          data: { passwordRemoved },
+        });
+        await queueSecurityNotice(deps, tx, "account_recovered", user);
+      } else {
+        await deps.eventOutbox!.enqueue(tx, {
+          type: "credential.enrolled",
+          sub: pairwiseSub,
+          actor,
+          data: { credentialId: credential.id },
+        });
+      }
       if (purgedCredentials > 0) {
         await audit(
           tx,
@@ -789,6 +805,12 @@ export function inlineRoutes(deps: AppDeps) {
           `count:${purgedCredentials}`,
           reqMeta(c, deps.env),
         );
+        await deps.eventOutbox!.enqueue(tx, {
+          type: "credentials.purged_on_recovery",
+          sub: pairwiseSub,
+          actor,
+          data: { count: purgedCredentials },
+        });
       }
       if (passwordRemoved) {
         await audit(
@@ -818,16 +840,8 @@ export function inlineRoutes(deps: AppDeps) {
         : 400;
       return c.json(err(result.error, "inline registration verification failed"), status);
     }
-    const { pairwiseSub, ...responseBody } = result;
-    if (initial.kind === "recover") {
-      void emitSecurityEvent(deps, {
-        type: "account.recovered",
-        sub: pairwiseSub,
-        actor: `user:${pairwiseSub}`,
-        data: { passwordRemoved: result.passwordRemoved === true },
-      });
-      deps.emailOutbox!.kick();
-    }
+    const { pairwiseSub: _sub, ...responseBody } = result;
+    kickOutboxes(deps);
     return c.json(
       { ok: true, acr: ACR_PASSKEY, ...responseBody },
       initial.kind === "register" ? 201 : 200,
@@ -1145,6 +1159,12 @@ export function inlineRoutes(deps: AppDeps) {
         userIdBytes(user.id),
       );
       await audit(tx, "credential.added", pairwiseSub, `user:${pairwiseSub}`, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "credential.added",
+        sub: pairwiseSub,
+        actor: `user:${pairwiseSub}`,
+        data: { credentialId: credential.id },
+      });
       await queueSecurityNotice(deps, tx, "passkey_added", user);
       return {
         code,
@@ -1157,7 +1177,7 @@ export function inlineRoutes(deps: AppDeps) {
       const status = done.error === "forbidden" ? 403 : 400;
       return c.json(err(done.error, "inline credential-add verification failed"), status);
     }
-    deps.emailOutbox!.kick();
+    kickOutboxes(deps);
     return c.json({ ok: true, stage: "complete", acr: ACR_PASSKEY, ...done });
   });
 

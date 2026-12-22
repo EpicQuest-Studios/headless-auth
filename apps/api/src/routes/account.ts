@@ -35,7 +35,7 @@ import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
-import { emitSecurityEvent } from "../lib/webhooks.js";
+import { kickOutboxes } from "../lib/kick-outboxes.js";
 import { credentialDescriptor } from "./token.js";
 
 const err = (code: string, message: string) => ({ error: { code, message } });
@@ -130,6 +130,12 @@ export function accountRoutes(deps: AppDeps) {
         `user:${auth.sub}`,
         reqMeta(c, deps.env),
       );
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "credential.revoked",
+        sub: auth.sub,
+        actor: `user:${auth.sub}`,
+        data: { credentialId },
+      });
       await queueSecurityNotice(deps, tx, "passkey_removed", auth.user);
       return { remaining: credentials.length - 1 };
     });
@@ -146,13 +152,7 @@ export function accountRoutes(deps: AppDeps) {
       }
       return c.json(err("not_found", "credential not found"), 404);
     }
-    deps.emailOutbox!.kick();
-    void emitSecurityEvent(deps, {
-      type: "credential.revoked",
-      sub: auth.sub,
-      actor: `user:${auth.sub}`,
-      data: { credentialId },
-    });
+    kickOutboxes(deps);
     return c.json({ ok: true, remainingCredentials: result.remaining });
   });
 
@@ -354,6 +354,11 @@ export function accountRoutes(deps: AppDeps) {
 
       if (!(await deleteTotpCredential(tx, auth.user.id))) abortTx("not_found");
       await audit(tx, "totp.disabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "totp.disabled",
+        sub: auth.sub,
+        actor: `user:${auth.sub}`,
+      });
       await queueSecurityNotice(deps, tx, "totp_disabled", auth.user);
       return { ok: true };
     });
@@ -370,12 +375,7 @@ export function accountRoutes(deps: AppDeps) {
       }
       return c.json(err("not_found", "TOTP is not enabled"), 404);
     }
-    deps.emailOutbox!.kick();
-    void emitSecurityEvent(deps, {
-      type: "totp.disabled",
-      sub: auth.sub,
-      actor: `user:${auth.sub}`,
-    });
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -400,17 +400,18 @@ export function accountRoutes(deps: AppDeps) {
         `user:${auth.sub}`,
         reqMeta(c, deps.env),
       );
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "user.erased",
+        sub: auth.sub,
+        actor: `user:${auth.sub}`,
+      });
       return { erased: true };
     });
 
     if ("error" in result) {
       return c.json(err("not_found", "user not found"), 404);
     }
-    void emitSecurityEvent(deps, {
-      type: "user.erased",
-      sub: auth.sub,
-      actor: `user:${auth.sub}`,
-    });
+    kickOutboxes(deps);
     return c.json({ ok: true, erased: true });
   });
 

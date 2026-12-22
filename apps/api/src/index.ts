@@ -4,6 +4,7 @@ import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
 import { buildEmailProvider, checkEmailTransport } from "./lib/email.js";
 import { createEmailOutbox } from "./lib/email-outbox.js";
+import { createEventOutbox } from "./lib/event-outbox.js";
 import { ensureSigningKey } from "./lib/jwks.js";
 import { assertTotpKeyConfigured } from "./lib/totp.js";
 import { initOtelMetrics } from "./lib/otel.js";
@@ -37,8 +38,17 @@ const emailOutbox = createEmailOutbox({
   provider: emailProvider,
   key: env.EMAIL_QUEUE_ENCRYPTION_KEY,
 });
-const app = buildApp({ env, db, email: emailProvider, emailOutbox, isDraining: () => draining });
+const eventOutbox = createEventOutbox({ db, env });
+const app = buildApp({
+  env,
+  db,
+  email: emailProvider,
+  emailOutbox,
+  eventOutbox,
+  isDraining: () => draining,
+});
 emailOutbox.start();
+eventOutbox.start();
 if (verifyEmail) void checkEmailTransport(verifyEmail);
 
 let janitorTask: Promise<void> | null = null;
@@ -122,7 +132,7 @@ const shutdown = async (signal: string) => {
   clearInterval(janitor);
   await closeServer();
   // Let the batch in hand finish and hand unstarted rows back, so another replica sends them now.
-  await emailOutbox.stop(5_000);
+  await Promise.all([emailOutbox.stop(5_000), eventOutbox.stop(5_000)]);
   if (janitorTask) await janitorTask;
   await otel.shutdown();
   await db.close();

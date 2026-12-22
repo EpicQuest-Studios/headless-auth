@@ -727,6 +727,34 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     expect(recovery).toMatchObject({ passwordRemoved: false });
   });
 
+  it("reports new passkeys and a recovery to the event webhook", async () => {
+    const h = await createTestHarness({
+      EVENT_WEBHOOK_URL: "https://ops.example.com/hook",
+      EVENT_WEBHOOK_SECRET: "test-webhook-secret-at-least-24c",
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}"));
+    try {
+      const first = await registerPasskey(h);
+      const added = await addPasskey(h, first.credentialId);
+      await recoverPasskey(h, first.recoveryCodes[0]!);
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(4));
+      const events = fetchSpy.mock.calls
+        .map(([, init]) => JSON.parse(String(init!.body)))
+        .sort((a, b) => (a.id < b.id ? -1 : 1))
+        .map(({ type, data }) => [type, data]);
+      expect(events).toEqual([
+        ["credential.enrolled", { credentialId: first.credentialId }],
+        ["credential.added", { credentialId: added.credentialId }],
+        ["account.recovered", { passwordRemoved: false }],
+        ["credentials.purged_on_recovery", { count: 2 }],
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("emails the owner when a passkey is added and when the account is recovered", async () => {
     const h = await createEmailHarness();
     const registration = await registerPasskey(h);

@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import { routePath } from "hono/route";
-import { pendingEmailOutboxStats, tableCounts, type Db, type TableCounts } from "@headless-auth/db";
+import { pendingOutboxStats, tableCounts, type Db, type TableCounts } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { recordHttpServerRequest } from "./otel.js";
 
@@ -105,22 +105,37 @@ export async function renderPrometheusMetrics(deps: AppDeps): Promise<string> {
   lines.push("# TYPE headless_auth_email_submissions_total counter");
   for (const c of deps.emailOutbox?.counters() ?? []) {
     lines.push(
-      `headless_auth_email_submissions_total{kind="${c.kind}",provider="${c.provider}",result="${c.result}"} ${c.count}`,
+      `headless_auth_email_submissions_total{kind="${c.kind}",provider="${deps.emailOutbox!.provider}",result="${c.result}"} ${c.count}`,
     );
   }
-  if (deps.emailOutbox?.enabled) {
+  lines.push(
+    "# HELP headless_auth_event_webhook_submissions_total Security events posted to EVENT_WEBHOOK_URL by this process. Sum across replicas.",
+  );
+  lines.push("# TYPE headless_auth_event_webhook_submissions_total counter");
+  for (const c of deps.eventOutbox?.counters() ?? []) {
+    lines.push(
+      `headless_auth_event_webhook_submissions_total{type="${c.kind}",result="${c.result}"} ${c.count}`,
+    );
+  }
+  for (const { outbox, table, what } of [
+    { outbox: deps.emailOutbox, table: "email_outbox", what: "auth email" },
+    { outbox: deps.eventOutbox, table: "webhook_outbox", what: "security events" },
+  ] as const) {
+    if (!outbox?.enabled) continue;
     try {
-      const stats = await pendingEmailOutboxStats(deps.db);
-      lines.push(
-        "# HELP headless_auth_email_outbox_pending Auth email waiting to be sent, across all replicas. Take the max, not the sum.",
-      );
-      lines.push("# TYPE headless_auth_email_outbox_pending gauge");
-      lines.push(`headless_auth_email_outbox_pending ${stats.pending}`);
-      lines.push(
-        "# HELP headless_auth_email_outbox_oldest_age_seconds Age of the oldest waiting auth email, across all replicas. Take the max.",
-      );
-      lines.push("# TYPE headless_auth_email_outbox_oldest_age_seconds gauge");
-      lines.push(`headless_auth_email_outbox_oldest_age_seconds ${stats.oldestAgeSeconds}`);
+      const stats = await pendingOutboxStats(deps.db, table);
+      for (const [name, help, value] of [
+        ["pending", `Waiting ${what}, across all replicas. Take the max, not the sum.`, stats.pending],
+        [
+          "oldest_age_seconds",
+          `Age of the oldest waiting ${what}, across all replicas. Take the max.`,
+          stats.oldestAgeSeconds,
+        ],
+      ] as const) {
+        lines.push(`# HELP headless_auth_${table}_${name} ${help}`);
+        lines.push(`# TYPE headless_auth_${table}_${name} gauge`);
+        lines.push(`headless_auth_${table}_${name} ${value}`);
+      }
     } catch {
       // The database being down is already reported by headless_auth_db_up.
     }

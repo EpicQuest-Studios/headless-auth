@@ -31,6 +31,7 @@ import { metricsMiddleware, renderPrometheusMetrics } from "./lib/metrics.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
 import { createAuthEmailComposer, type AuthEmailComposer } from "./lib/email-copy.js";
 import { createEmailOutbox, type EmailOutbox } from "./lib/email-outbox.js";
+import { createEventOutbox, type EventOutbox } from "./lib/event-outbox.js";
 import { loadEmailTemplates, type EmailTemplates } from "./lib/email-templates.js";
 import { audit, reqMeta } from "./lib/audit.js";
 import { rateLimitIp } from "./lib/client-ip.js";
@@ -43,6 +44,8 @@ export interface AppDeps {
   email?: EmailProvider | undefined;
   /** Queue that carries auth email to the provider. Built from `email` when not injected. */
   emailOutbox?: EmailOutbox | undefined;
+  /** Queue that carries security events to EVENT_WEBHOOK_URL. Built from the settings when not injected. */
+  eventOutbox?: EventOutbox | undefined;
   /** Edited wording. Read from EMAIL_TEMPLATES_FILE when not injected. */
   emailTemplates?: EmailTemplates | undefined;
   /** Builds the auth emails. Built from the settings and `emailTemplates` when not injected. */
@@ -135,7 +138,8 @@ become NULL, a user.erased audit event is committed in the same transaction,
 and prior audit_events rows are intentionally retained (purged after 90 days
 by the janitor). Users with a verified email are mailed a security notice when
 their email (old address), password, passkeys or TOTP change. EVENT_WEBHOOK_URL+SECRET enable signed security-event
-webhooks (X-Headless-Auth-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>");
+webhooks (X-Headless-Auth-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>"),
+queued with the change and retried for 72 hours; dedupe by event id;
 HEADLESS_AUTH_OTEL=enabled exports metrics over OTLP/HTTP.
 RBAC management uses /v1/roles, /v1/groups, and /v1/users/:sub/roles|groups.
 Groups inherit roles through /v1/groups/:name/roles/:role; user effective roles
@@ -419,6 +423,7 @@ export function buildApp(
         provider: emailProvider,
         key: deps.env.EMAIL_QUEUE_ENCRYPTION_KEY,
       }),
+    eventOutbox: deps.eventOutbox ?? createEventOutbox({ db: deps.db, env: deps.env }),
     emailComposer:
       deps.emailComposer ??
       createAuthEmailComposer(

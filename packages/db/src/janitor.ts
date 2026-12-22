@@ -7,6 +7,7 @@ export interface PruneReport {
   authRequests: number;
   emailVerifications: number;
   emailOutbox: number;
+  webhookOutbox: number;
   powChallenges: number;
   registrationInvites: number;
   pendingTotpCredentials: number;
@@ -22,6 +23,7 @@ const emptyReport = (): PruneReport => ({
   authRequests: 0,
   emailVerifications: 0,
   emailOutbox: 0,
+  webhookOutbox: 0,
   powChallenges: 0,
   registrationInvites: 0,
   pendingTotpCredentials: 0,
@@ -108,6 +110,10 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         (await tx.run(`DELETE FROM email_outbox WHERE expires_at < ?`, hourAgo)).changes,
       );
 
+      const webhookOutbox = Number(
+        (await tx.run(`DELETE FROM webhook_outbox WHERE expires_at < ?`, hourAgo)).changes,
+      );
+
       const powChallenges = Number(
         (
           await tx.run(
@@ -183,6 +189,7 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         authRequests,
         emailVerifications,
         emailOutbox,
+        webhookOutbox,
         powChallenges,
         registrationInvites,
         pendingTotpCredentials,
