@@ -8,6 +8,8 @@ import {
   consumeRecoveryCode,
   consumeRegistrationInvite,
   deleteCredentialsForUserExcept,
+  deletePasswordCredentialByUserId,
+  expirePendingPasswordLogins,
   findActiveRecoveryCodeByHmac,
   findActiveRegistrationInviteByTokenHash,
   getAuthRequest,
@@ -721,13 +723,17 @@ export function inlineRoutes(deps: AppDeps) {
       // Recovery means the previous passkeys are gone or compromised: unless
       // the RP explicitly opted out with revoke_existing=false, every prior
       // credential is revoked so a lost/stolen authenticator cannot sign in.
+      // The password goes too: whoever took the account may know it.
       let purgedCredentials = 0;
+      let passwordRemoved = false;
       if (req.kind === "recover" && ctx.revokeExisting !== false) {
         purgedCredentials = await deleteCredentialsForUserExcept(
           tx,
           user.id,
           credential.id,
         );
+        passwordRemoved = await deletePasswordCredentialByUserId(tx, user.id);
+        if (passwordRemoved) await expirePendingPasswordLogins(tx, user.id);
       }
 
       // Recovery codes are single-use and rotate as a set after every enrollment
@@ -782,12 +788,22 @@ export function inlineRoutes(deps: AppDeps) {
           reqMeta(c, deps.env),
         );
       }
+      if (passwordRemoved) {
+        await audit(
+          tx,
+          "password.removed_on_recovery",
+          pairwiseSub,
+          `user:${pairwiseSub}`,
+          reqMeta(c, deps.env),
+        );
+      }
 
       return {
         code,
         state: ctx.state,
         redirect: redirectWithCode(ctx, code),
         recoveryCodes,
+        ...(req.kind === "recover" ? { passwordRemoved } : {}),
         pairwiseSub,
       };
     });
@@ -806,6 +822,7 @@ export function inlineRoutes(deps: AppDeps) {
         type: "account.recovered",
         sub: pairwiseSub,
         actor: `user:${pairwiseSub}`,
+        data: { passwordRemoved: result.passwordRemoved === true },
       });
     }
     return c.json(

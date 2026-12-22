@@ -1012,6 +1012,15 @@ export class HeadlessAuthLogin extends HTMLElement {
     });
     this.#body.replaceChildren(
       title,
+      ...(result.passwordRemoved
+        ? [
+            h("div", {
+              className: "hint",
+              textContent:
+                "Your old password no longer works. You can set a new one in your account settings.",
+            }),
+          ]
+        : []),
       h("div", {
         className: "hint",
         textContent:

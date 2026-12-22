@@ -188,6 +188,7 @@ Session-relevant actions emitted today:
 | `credential.revoked` | `operator` | `<sub>` | Evict or require step-up; a device was removed. |
 | `account.recovered` | `user:<sub>` | `<sub>` | Recovery minted a replacement credential — with default destructive recovery all prior credentials were revoked; evict other sessions for the sub. |
 | `credentials.purged_on_recovery` | `count:<n>` | `<sub>` | Companion event confirming `n` credentials were wiped. |
+| `password.removed_on_recovery` | `user:<sub>` | `<sub>` | Companion event: the old password was removed too. |
 | `credential.enrolled` / `credential.added` | `user:<sub>` | `<sub>` | New passkey enrolled; refresh the credential inventory you cache. |
 | `password.reset` | `user:<sub>` | `<sub>` | Classic "sign out everywhere" signal — evict other sessions. |
 | `password.set` | `user:<sub>` | `<sub>` | Password added/changed; policy-dependent. |

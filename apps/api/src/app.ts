@@ -110,7 +110,7 @@ accountToken }\`). \`addCredentialInline\` runs the passkey-gated two-phase cere
 at /v1/inline/credentials/add/* so a signed-in user can enroll additional
 passkeys (phone + laptop) on the same sub.
 
-Recovery revokes all prior credentials by default (revoke_existing=true at the
+Recovery revokes all prior passkeys and the password by default (revoke_existing=true at the
 recover/options step). Users self-manage their own account with
 Authorization: Bearer <account_token> at /v1/inline/account/*: GET
 credentials inventory, DELETE credentials/:credentialId, POST

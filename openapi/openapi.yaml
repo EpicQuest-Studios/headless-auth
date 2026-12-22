@@ -155,9 +155,9 @@ paths:
       tags: [relying-party]
       summary: verify replacement passkey, consume/rotate recovery codes, and mint an authorization code
       description: >
-        By default every pre-existing credential on the account is revoked at
-        recovery time (revoke_existing=true), so a lost or stolen passkey can
-        no longer sign in once recovery completes. Pass revoke_existing=false
+        By default every pre-existing passkey and the password are removed at
+        recovery time (revoke_existing=true), so a lost or stolen passkey or
+        password can no longer sign in once recovery completes. Pass revoke_existing=false
         at the options step only when recovery is intentionally being used to
         keep the account's other authenticators; the dedicated
         /v1/inline/credentials/add/* flow is the safer way to enroll an
@@ -1604,7 +1604,7 @@ components:
           required: [recovery_code]
           properties:
             recovery_code: { type: string, minLength: 8, maxLength: 128, description: pkr-… single-use recovery code }
-            revoke_existing: { type: boolean, default: true, description: revoke all pre-existing credentials when recovery completes }
+            revoke_existing: { type: boolean, default: true, description: remove all pre-existing passkeys and the password when recovery completes }
     InlineVerify:
       type: object
       required: [requestId, bindToken, response]
@@ -2154,6 +2154,7 @@ components:
                 minItems: 10
                 maxItems: 10
                 items: { type: string }
+              passwordRemoved: { type: boolean, description: recovery only; true when the account's old password was removed, so offer to set a new one }
     InlineCredentialAdd:
       description: >
         Two shapes: stage=create carries fresh registration options and a

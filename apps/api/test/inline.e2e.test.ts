@@ -671,6 +671,61 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     expect(await listCredentialsForUser(h2.db, user2!.id)).toHaveLength(2);
   });
 
+  it.each([
+    ["removes the password with the old passkeys", undefined, true],
+    ["keeps the password with revoke_existing=false", false, false],
+  ])("recovery %s", async (_name, revokeExisting, removed) => {
+    const h = await createTestHarness({ PASSWORD_AUTH_ENABLED: true });
+    const registration = await registerPasskey(h);
+    const [user] = await listUsers(h.db);
+    const password = "correct horse battery staple";
+    await jsonRequest(h.app, "/v1/inline/password/set", {
+      client_id: h.env.CLIENT_ID,
+      client_secret: h.env.CLIENT_SECRET,
+      sub: user!.pairwise_sub,
+      username: "alice",
+      password,
+    });
+    const login = async () =>
+      (await jsonRequest(h.app, "/v1/inline/password/login", {
+        identifier: "alice",
+        password,
+        redirect_uri: REDIRECT_URI,
+        code_challenge: pkcePair().challenge,
+      }, { origin: RP_ORIGIN })).status;
+    expect(await login()).toBe(200);
+
+    const begun = await (await jsonRequest(h.app, "/v1/inline/recover/options", {
+      client_id: h.env.CLIENT_ID,
+      redirect_uri: REDIRECT_URI,
+      code_challenge: pkcePair().challenge,
+      recovery_code: registration.recoveryCodes[0]!,
+      ...(revokeExisting === undefined ? {} : { revoke_existing: revokeExisting }),
+    }, { origin: RP_ORIGIN })).json() as { requestId: string; bindToken: string };
+    // Abandoning recovery at this point must not cost the user their password.
+    expect(await login()).toBe(200);
+    const id = randomBytes(16).toString("base64url");
+    const verify = await jsonRequest(h.app, "/v1/inline/recover/verify", {
+      requestId: begun.requestId,
+      bindToken: begun.bindToken,
+      response: { id, rawId: id },
+    }, { origin: RP_ORIGIN });
+    expect(verify.status).toBe(200);
+    expect(await verify.json()).toMatchObject({ passwordRemoved: removed });
+    expect(await login()).toBe(removed ? 401 : 200);
+    expect(
+      await h.db.all("SELECT actor FROM audit_events WHERE action = 'password.removed_on_recovery'"),
+    ).toEqual(removed ? [{ actor: `user:${user!.pairwise_sub}` }] : []);
+  });
+
+  it("recovery reports no removed password when there was none", async () => {
+    const h = await createTestHarness();
+    const registration = await registerPasskey(h);
+    expect(JSON.stringify(registration)).not.toContain("passwordRemoved");
+    const recovery = await recoverPasskey(h, registration.recoveryCodes[0]!);
+    expect(recovery).toMatchObject({ passwordRemoved: false });
+  });
+
   it("closed mode rejects registration options and verify while sign-in, recovery, and credential-add still work", async () => {
     const open = await createTestHarness();
     const registration = await registerPasskey(open);

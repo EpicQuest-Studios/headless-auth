@@ -59,8 +59,15 @@ describe("accountName", () => {
     expect(sent[0]).toMatchObject({ path: "register/options", body: { account_name: "Alice" } });
 
     serve({ "recover/options": [begun], "recover/verify": [done] });
-    await sdk.recoverInline({ ...opts, recoveryCode: "pkr-1" });
+    expect(await sdk.recoverInline({ ...opts, recoveryCode: "pkr-1" })).toMatchObject({
+      passwordRemoved: false,
+    });
     expect(sent[0]).toMatchObject({ path: "recover/options", body: { account_name: "Alice" } });
+
+    serve({ "recover/options": [begun], "recover/verify": [{ ...done, passwordRemoved: true }] });
+    expect(await sdk.recoverInline({ ...opts, recoveryCode: "pkr-1" })).toMatchObject({
+      passwordRemoved: true,
+    });
   });
 
   it("goes with whichever request returns the creation options when adding a passkey", async () => {

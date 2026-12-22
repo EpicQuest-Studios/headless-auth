@@ -304,6 +304,21 @@ describe("passkey", () => {
     expect(events).toMatchObject([{ type: "success", detail: { recoveryCodes: ["pkr-1", "pkr-2"] } }]);
   });
 
+  it("says so when recovery removed the old password", async () => {
+    await mount([200, everything]);
+    replies["recover/options"] = [[201, creation]];
+    replies["recover/verify"] = [
+      [200, { ...done, recoveryCodes: ["pkr-1"], passwordRemoved: true }],
+    ];
+    await press("Lost your passkey?");
+    type("Recovery code", "pkr-1234");
+    await press("Create a new passkey");
+    expect(root().textContent).toContain("Your old password no longer works");
+    root().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await press("Continue");
+    expect(events).toMatchObject([{ type: "success", detail: { passwordRemoved: true } }]);
+  });
+
   it("recovers an account with a recovery code", async () => {
     await mount([200, everything]);
     replies["recover/options"] = [[201, creation]];

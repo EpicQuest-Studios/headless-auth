@@ -190,6 +190,8 @@ export interface InlineAuthResult {
   nonce: string;
   redirect: string;
   recoveryCodes?: string[] | undefined;
+  /** After recovery: the old password was removed, so offer to set a new one. */
+  passwordRemoved?: boolean | undefined;
   /** Never set here; tells this apart from a {@link TotpChallenge}. */
   totpRequired?: undefined;
 }

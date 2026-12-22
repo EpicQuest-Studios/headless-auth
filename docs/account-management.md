@@ -584,15 +584,19 @@ response }` with the new attestation. One transaction then:
 
 1. consumes the presented recovery code,
 2. enrolls the replacement passkey (with the optional `device_name`),
-3. **revokes every pre-existing credential** unless `revoke_existing: false`
-   was passed at options time — a lost or stolen passkey can no longer sign in,
+3. **revokes every pre-existing passkey and removes the password** unless
+   `revoke_existing: false` was passed at options time — a lost or stolen passkey
+   or password can no longer sign in,
 4. consumes all remaining recovery codes and mints a fresh set of ten,
 5. mints the one-time authorization `code`.
 
 ```json
 { "ok": true, "acr": "urn:headless-auth:acr:passkey", "code": "…", "state": "…",
-  "redirect": "…", "recoveryCodes": ["pkr-…", "… (10 total)"] }
+  "redirect": "…", "recoveryCodes": ["pkr-…", "… (10 total)"], "passwordRemoved": true }
 ```
+
+When `passwordRemoved` is `true`, offer the user to set a new password with
+`/v1/inline/password/set`. The login element tells them the old one is gone.
 
 `revoke_existing: false` exists for intentionally keeping other authenticators
 (e.g. recovery used on a new device while the old ones are still trusted). For
@@ -930,7 +934,8 @@ Operator visibility via `GET /v1/audit` (`action` filter):
 | `credential.add_authorized` | add-credential assert phase passed |
 | `credential.added` | add-credential create phase enrolled the passkey |
 | `account.recovered` | recovery verify completed |
-| `credentials.purged_on_recovery` | pre-existing credentials revoked during recovery |
+| `credentials.purged_on_recovery` | pre-existing passkeys revoked during recovery |
+| `password.removed_on_recovery` | password removed during recovery |
 | `credential.revoked` | operator or owning user deleted a credential |
 | `recovery_codes.rotated` | user rotated their recovery-code set via `/v1/inline/account/recovery-codes/rotate` |
 | `user.erased` | operator or owning user erased the account |
