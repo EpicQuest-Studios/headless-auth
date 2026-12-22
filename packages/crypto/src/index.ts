@@ -132,8 +132,11 @@ export {
   verifyPassword,
   verifyDummyPassword,
   validatePasswordStrength,
+  parseImportedPasswordHash,
+  passwordHashNeedsUpgrade,
   normalizeUsername,
   normalizeEmail,
+  type PasswordAlgorithm,
 } from "./password.js";
 export {
   generateEs256Key,

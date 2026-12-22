@@ -24,6 +24,10 @@ import {
   listCredentialsForUser,
   listRegistrationInvites,
   ping,
+  getPasswordCredentialByUserId,
+  replacePasswordHash,
+  updateUserStatus,
+  upsertPasswordCredential,
   pruneExpired,
   setAuthRequestStatus,
   touchCredential,
@@ -350,6 +354,35 @@ const TEST_POSTGRES_URL = process.env.TEST_POSTGRES_URL;
 const describePostgres = TEST_POSTGRES_URL ? describe : describe.skip;
 
 describePostgres("PostgreSQL integration (TEST_POSTGRES_URL)", () => {
+  it("applies status changes and password upgrades once", async () => {
+    const db = await createDb(TEST_POSTGRES_URL!, { postgresPoolMax: 4 });
+    try {
+      const userId = randomUUID();
+      await insertUser(db, { id: userId });
+      const suspended = await Promise.all(
+        Array.from({ length: 4 }, () => updateUserStatus(db, userId, "suspended")),
+      );
+      expect(suspended.filter(Boolean)).toHaveLength(1);
+      expect((await getUserById(db, userId))?.status).toBe("suspended");
+
+      await upsertPasswordCredential(db, {
+        id: randomUUID(),
+        userId,
+        passwordHash: "bcrypt-hash",
+        algorithm: "bcrypt",
+      });
+      const upgrades = await Promise.all(
+        Array.from({ length: 4 }, (_, i) =>
+          replacePasswordHash(db, userId, "bcrypt-hash", `argon-hash-${i}`),
+        ),
+      );
+      expect(upgrades.filter(Boolean)).toHaveLength(1);
+      expect((await getPasswordCredentialByUserId(db, userId))?.algorithm).toBe("argon2id");
+    } finally {
+      await db.close();
+    }
+  });
+
   it("refuses to bootstrap when current_schema does not match the configured schema", async () => {
     const url = TEST_POSTGRES_URL!;
     // The test database user defaults to public, so expecting a different

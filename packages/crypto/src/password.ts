@@ -3,6 +3,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import bcrypt from "bcryptjs";
 
 const ARGON2_MEMORY = 19_456;
 const ARGON2_PASSES = 2;
@@ -17,6 +18,12 @@ const MAX_PASSWORD_LENGTH = 128;
 const DUMMY_SALT_B64URL = "AAAAAAAAAAAAAAAAAAAAAA";
 const DUMMY_HASH_B64URL = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const DUMMY_HASH = `$argon2id$v=${ARGON2_VERSION}$m=${ARGON2_MEMORY},t=${ARGON2_PASSES},p=${ARGON2_PARALLELISM}$${DUMMY_SALT_B64URL}$${DUMMY_HASH_B64URL}`;
+
+// Verifying a bcrypt hash costs 2^cost rounds on every sign-in attempt; 14 is
+// already around a second, so anything higher would be a way to stall the server.
+const BCRYPT_RE = /^\$2[aby]\$(0[4-9]|1[0-4])\$[./A-Za-z0-9]{53}$/;
+
+export type PasswordAlgorithm = "argon2id" | "bcrypt";
 
 interface Argon2Params {
   memory: number;
@@ -97,8 +104,35 @@ export async function hashPassword(password: string): Promise<string> {
   return `$argon2id$v=${ARGON2_VERSION}$m=${ARGON2_MEMORY},t=${ARGON2_PASSES},p=${ARGON2_PARALLELISM}$${salt.toString("base64url")}$${derived.toString("base64url")}`;
 }
 
+/**
+ * Validate a password hash exported from another system. Returns the form to
+ * store, or null when {@link verifyPassword} could never check it.
+ */
+export function parseImportedPasswordHash(
+  raw: string,
+): { hash: string; algorithm: PasswordAlgorithm } | null {
+  if (BCRYPT_RE.test(raw)) return { hash: raw, algorithm: "bcrypt" };
+  // PHC strings use standard base64; ours use the URL-safe alphabet.
+  const parts = raw.split("$");
+  const encoded = parts
+    .splice(4)
+    .map((part) => part.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
+  const hash = [...parts, ...encoded].join("$");
+  return parsePhcArgon2id(hash) ? { hash, algorithm: "argon2id" } : null;
+}
+
+/**
+ * Whether a password that just matched `storedHash` should be re-hashed with
+ * argon2id. Never for one bcrypt cut short: it ignores bytes past 72, so the
+ * match does not prove the rest was typed correctly.
+ */
+export function passwordHashNeedsUpgrade(password: string, storedHash: string): boolean {
+  return BCRYPT_RE.test(storedHash) && Buffer.byteLength(password, "utf8") <= 72;
+}
+
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
   try {
+    if (BCRYPT_RE.test(storedHash)) return await bcrypt.compare(password, storedHash);
     const parsed = parsePhcArgon2id(storedHash);
     if (!parsed) return false;
     const derived = await deriveArgon2id(

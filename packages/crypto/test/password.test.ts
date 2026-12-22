@@ -4,6 +4,8 @@ import {
   hashPassword,
   normalizeEmail,
   normalizeUsername,
+  parseImportedPasswordHash,
+  passwordHashNeedsUpgrade,
   validatePasswordStrength,
   verifyDummyPassword,
   verifyPassword,
@@ -47,6 +49,60 @@ describe("password hashing primitives", () => {
     expect(await verifyPassword("password", "$argon2id$v=16$m=19456,t=2,p=1$AAAA$AAAA")).toBe(false);
     expect(await verifyPassword("password", "$argon2id$v=19$m=7,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAA")).toBe(false);
     expect(await verifyPassword("password", "$argon2i$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAA")).toBe(false);
+  });
+
+  // Published vector: OpenBSD bcrypt "U*U". $2b$ and $2y$ are the same algorithm for it.
+  const BCRYPT_TAIL = "05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW";
+
+  it.each(["$2a$", "$2b$", "$2y$"])("verifies imported %s bcrypt hashes", async (prefix) => {
+    const imported = parseImportedPasswordHash(prefix + BCRYPT_TAIL);
+    expect(imported).toEqual({ hash: prefix + BCRYPT_TAIL, algorithm: "bcrypt" });
+    expect(await verifyPassword("U*U", imported!.hash)).toBe(true);
+    expect(await verifyPassword("U*V", imported!.hash)).toBe(false);
+    expect(passwordHashNeedsUpgrade("U*U", imported!.hash)).toBe(true);
+  });
+
+  it("does not upgrade a bcrypt hash from a password bcrypt would have cut short", () => {
+    const hash = `$2b$${BCRYPT_TAIL}`;
+    expect(passwordHashNeedsUpgrade("x".repeat(72), hash)).toBe(true);
+    expect(passwordHashNeedsUpgrade("x".repeat(73), hash)).toBe(false);
+    expect(passwordHashNeedsUpgrade("é".repeat(37), hash)).toBe(false);
+  });
+
+  it("imports argon2id hashes written with standard base64", async () => {
+    // Salt and output both contain characters that differ between the two alphabets.
+    const salt = Buffer.from("fbefbefbefbefbefbefbefbefbefbeff", "hex");
+    const derived = argon2Sync("argon2id", {
+      message: "imported password",
+      nonce: salt,
+      parallelism: 1,
+      tagLength: 32,
+      memory: 1024,
+      passes: 1,
+    });
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64").replace(/=+$/, "");
+    const phc = `$argon2id$v=19$m=1024,t=1,p=1$${b64(salt)}$${b64(derived)}`;
+    expect(phc).toMatch(/[+/]/);
+    const imported = parseImportedPasswordHash(phc);
+    expect(imported?.algorithm).toBe("argon2id");
+    expect(await verifyPassword("imported password", imported!.hash)).toBe(true);
+    expect(await verifyPassword("other", imported!.hash)).toBe(false);
+    expect(passwordHashNeedsUpgrade("imported password", imported!.hash)).toBe(false);
+  });
+
+  it("refuses hashes it could not verify later", () => {
+    for (const hash of [
+      "",
+      "plaintext",
+      "$2x$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW",
+      "$2b$15$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW",
+      "$2b$03$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW",
+      "$2b$05$tooshort",
+      "$argon2i$v=19$m=1024,t=1,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAA",
+      "5f4dcc3b5aa765d61d8327deb882cf99",
+    ]) {
+      expect(parseImportedPasswordHash(hash), hash).toBeNull();
+    }
   });
 
   it("runs dummy verification for enumeration-resistant login failures", async () => {

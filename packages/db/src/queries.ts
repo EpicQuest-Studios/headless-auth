@@ -388,6 +388,7 @@ export async function upsertPasswordCredential(
     id: string;
     userId: string;
     passwordHash: string;
+    algorithm?: "argon2id" | "bcrypt";
     updatedAt?: number;
     createdAt?: number;
   },
@@ -398,7 +399,7 @@ export async function upsertPasswordCredential(
   await db.run(
     `INSERT INTO password_credentials (
        id, user_id, password_hash, algorithm, updated_at, created_at
-     ) VALUES (?, ?, ?, 'argon2id', ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (user_id) DO UPDATE SET
        id = excluded.id,
        password_hash = excluded.password_hash,
@@ -407,9 +408,30 @@ export async function upsertPasswordCredential(
     input.id,
     input.userId,
     input.passwordHash,
+    input.algorithm ?? "argon2id",
     updatedAt,
     createdAt,
   );
+}
+
+/**
+ * Store the argon2id form of the same password. Conditional on the hash that was
+ * verified, so it can never undo a password change made in the meantime.
+ */
+export async function replacePasswordHash(
+  db: Db,
+  userId: string,
+  verifiedHash: string,
+  argon2idHash: string,
+): Promise<boolean> {
+  const result = await db.run(
+    `UPDATE password_credentials SET password_hash = ?, algorithm = 'argon2id'
+     WHERE user_id = ? AND password_hash = ?`,
+    argon2idHash,
+    userId,
+    verifiedHash,
+  );
+  return result.changes === 1;
 }
 
 export async function getPasswordCredentialByUserId(

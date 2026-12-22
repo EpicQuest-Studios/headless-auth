@@ -364,7 +364,7 @@ func resolveUser(ctx context.Context, api client.OperatorAPI, identifier string)
 	return api.ResolveUser(ctx, identifier)
 }
 
-func usersCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, getenv func(string) string) (commandResult, error) {
+func usersCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, bools map[string]bool, getenv func(string) string) (commandResult, error) {
 	switch action {
 	case "list":
 		if err := expectArgs(args, 0, "users list"); err != nil {
@@ -502,6 +502,32 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 			return commandResult{}, err
 		}
 		return commandResult{payload: map[string]any{"ok": true, "sub": user.Sub}, human: "TOTP reset for user: " + user.Sub}, nil
+	case "create":
+		if err := expectArgs(args, 0, userCreateUsage); err != nil {
+			return commandResult{}, err
+		}
+		password := values["password"]
+		if password == "" {
+			password = getenv("HEADLESS_AUTH_USER_PASSWORD")
+		}
+		if values["email"] != "" && !bools["email-verified"] {
+			return commandResult{}, &usageError{"--email needs --email-verified: only addresses you know belong to the user can be stored"}
+		}
+		created, err := api.CreateUser(ctx, client.UserCreateRequest{
+			Username:      values["username"],
+			Email:         values["email"],
+			EmailVerified: bools["email-verified"],
+			Password:      password,
+		})
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: created, human: "user created: " + created.Sub}, nil
+	case "import":
+		if err := expectArgs(args, 1, "users import <file.jsonl>"); err != nil {
+			return commandResult{}, err
+		}
+		return importUsers(ctx, api, args[0])
 	case "suspend", "reactivate":
 		if err := expectArgs(args, 1, "users "+action+" <user>"); err != nil {
 			return commandResult{}, err
@@ -532,7 +558,7 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		}
 		return commandResult{payload: map[string]any{"ok": true, "sub": user.Sub}, human: "user erased: " + user.Sub}, nil
 	}
-	return commandResult{}, &usageError{"unknown users action; expected list, resolve, get, credentials, revoke-credential, set-password, verify-email, reset-totp, suspend, reactivate, or erase"}
+	return commandResult{}, &usageError{"unknown users action; expected list, resolve, get, credentials, revoke-credential, set-password, verify-email, reset-totp, create, import, suspend, reactivate, or erase"}
 }
 
 // accountCommand covers the end-user self-service surface. Every action
@@ -893,7 +919,7 @@ func execute(ctx context.Context, api client.OperatorAPI, parsed parsedArgs, get
 		}
 		return statsCommand(ctx, api)
 	case "users":
-		return usersCommand(ctx, api, action, args, parsed.values, getenv)
+		return usersCommand(ctx, api, action, args, parsed.values, parsed.bools, getenv)
 	case "account":
 		return accountCommand(ctx, api, action, args, parsed.values, getenv)
 	case "roles":

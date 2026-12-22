@@ -47,6 +47,8 @@ Users:
   headlessauthctl users reset-totp <user>
   headlessauthctl users set-password <user> --password <password> [--username <username>]
   headlessauthctl users verify-email --sub <sub> [--email <email>]
+  headlessauthctl users create [--username <username>] [--email <email> --email-verified] [--password <password>]
+  headlessauthctl users import <file.jsonl>
   headlessauthctl users suspend <user>
   headlessauthctl users reactivate <user>
   headlessauthctl users erase <user>
@@ -175,9 +177,10 @@ var valueFlags = map[string]bool{
 }
 
 var boolFlags = map[string]bool{
-	"json":    true,
-	"help":    true,
-	"version": true,
+	"json":           true,
+	"help":           true,
+	"version":        true,
+	"email-verified": true,
 }
 
 func parse(argv []string) (parsedArgs, error) {
@@ -506,7 +509,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 			fmt.Fprintln(stderr(runtime), "error:", err)
 			return 1
 		}
-	} else if result.failure == "" {
+	} else if result.failure == "" || result.human != "" {
 		writeHuman(stdout(runtime), result.human)
 	}
 	if result.failure != "" {

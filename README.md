@@ -319,6 +319,10 @@ headlessauthctl users revoke-credential alice CREDENTIAL_ID
 headlessauthctl users set-password alice --username alice --password "$NEW_PASSWORD"
 headlessauthctl users verify-email --sub SUB --email alice@example.com  # RP-credentialed /v1/inline/email/verify/start
 headlessauthctl email test --to ops@example.com   # one sample email through the configured provider (exit 1 with a reason code on failure)
+headlessauthctl users create --username alice --email alice@example.com --email-verified   # password via HEADLESS_AUTH_USER_PASSWORD
+headlessauthctl users import users.jsonl               # prints ref → sub; bcrypt and argon2id hashes
+headlessauthctl users suspend alice
+headlessauthctl users reactivate alice
 headlessauthctl users reset-totp alice
 headlessauthctl users erase alice
 
@@ -467,6 +471,7 @@ Primary endpoints:
 - `GET /v1/users`, `GET /v1/users/:sub`, `GET /v1/audit`, `GET /v1/stats`
 - `GET/PUT/DELETE /v1/users/:sub/roles…`, `GET/PUT/DELETE /v1/users/:sub/groups…`, `GET /v1/users/resolve`
 - `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`
+- `POST /v1/users`, `POST /v1/users/import` — see [creating and importing users](docs/account-management.md#creating-and-importing-users)
 - `POST /v1/users/:sub/suspend`, `POST /v1/users/:sub/reactivate`
 - `DELETE /v1/users/:sub`
 - `GET /v1/inline/account/credentials`, `DELETE /v1/inline/account/credentials/:credentialId`, `POST /v1/inline/account/recovery-codes/rotate`, `DELETE /v1/inline/account` — end-user self-service via `Authorization: Bearer <id_token>`

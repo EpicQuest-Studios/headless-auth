@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -102,6 +103,12 @@ func (f *fakeAPI) StartEmailVerification(_ context.Context, req client.EmailVeri
 	return nil
 }
 func (f *fakeAPI) ResetTotp(context.Context, string) error { return nil }
+func (f *fakeAPI) CreateUser(context.Context, client.UserCreateRequest) (client.UserCreated, error) {
+	return client.UserCreated{}, nil
+}
+func (f *fakeAPI) ImportUsers(context.Context, []json.RawMessage) (client.UserImportReport, error) {
+	return client.UserImportReport{}, nil
+}
 func (f *fakeAPI) SuspendUser(_ context.Context, sub string) (client.UserStatus, error) {
 	return client.UserStatus{OK: true, Sub: sub, Status: "suspended"}, nil
 }

@@ -329,6 +329,36 @@ export const EmailVerificationConfirmResponseSchema = z.object({
 });
 export type EmailVerificationConfirmResponse = z.infer<typeof EmailVerificationConfirmResponseSchema>;
 
+const userCreateFields = {
+  username: UsernameSchema.optional(),
+  email: EmailAddressSchema.optional(),
+  /** The operator vouches for the address; unverified emails are never stored. */
+  email_verified: z.boolean().optional(),
+  password_hash: z.string().min(1).max(512).optional(),
+};
+
+/** Operator user creation. */
+export const UserCreateRequestSchema = z
+  .strictObject({ ...userCreateFields, password: PasswordSecretSchema.optional() })
+  .refine((value) => value.password === undefined || value.password_hash === undefined, {
+    message: "send password or password_hash, not both",
+    path: ["password_hash"],
+  });
+export type UserCreateRequest = z.infer<typeof UserCreateRequestSchema>;
+
+/** One row of an operator import. `ref` is the caller's own ID, echoed back only. */
+export const UserImportRowSchema = z.strictObject({
+  ...userCreateFields,
+  ref: z.string().min(1).max(256).optional(),
+});
+export type UserImportRow = z.infer<typeof UserImportRowSchema>;
+
+export const USER_IMPORT_MAX_ROWS = 500;
+export const UserImportRequestSchema = z.object({
+  users: z.array(z.unknown()).min(1).max(USER_IMPORT_MAX_ROWS),
+});
+export type UserImportRequest = z.infer<typeof UserImportRequestSchema>;
+
 const inlinePasswordBase = {
   client_id: z.string().min(1).max(256).optional(),
   redirect_uri: z.url(),

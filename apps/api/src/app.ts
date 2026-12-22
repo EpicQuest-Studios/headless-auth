@@ -26,6 +26,7 @@ import { totpRoutes } from "./routes/totp.js";
 import { powRoutes } from "./routes/pow.js";
 import { rbacRoutes } from "./routes/rbac.js";
 import { adminRoutes } from "./routes/admin.js";
+import { USER_IMPORT_PATH, userRoutes } from "./routes/users.js";
 import { metricsMiddleware, renderPrometheusMetrics } from "./lib/metrics.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
 import { createAuthEmailComposer, type AuthEmailComposer } from "./lib/email-copy.js";
@@ -105,7 +106,9 @@ server-to-server management
 status, hasPassword, passkeyCount, createdAt), GET
 /v1/users/:sub/credentials (safe metadata incl. deviceName, createdAt,
 lastUsedAt), DELETE /v1/users/:sub/credentials/:credentialId (409
-last_credential protects the final sign-in method), POST /v1/users/:sub/suspend
+last_credential protects the final sign-in method), POST /v1/users creates a user and
+POST /v1/users/import takes up to 500 with bcrypt or argon2id hashes, returning
+{ ref, sub } per row. POST /v1/users/:sub/suspend
 and /reactivate (blocks every sign-in and token without deleting anything; end
 your own sessions on user.suspended), DELETE /v1/users/:sub for erasure.
 Erasure cascades credentials, recovery codes, email verifications, and RBAC
@@ -340,16 +343,19 @@ export function buildApp(
   app.use("*", requestId());
   app.use("*", metricsMiddleware());
   app.use("*", structuredLogger(deps.env));
-  app.use(
-    "*",
+  const limitBody = (maxKib: number) =>
     bodyLimit({
-      maxSize: 64 * 1024,
+      maxSize: maxKib * 1024,
       onError: (c) =>
         c.json(
-          { error: { code: "payload_too_large", message: "request body exceeds 64 KiB" } },
+          { error: { code: "payload_too_large", message: `request body exceeds ${maxKib} KiB` } },
           413,
         ),
-    }),
+    });
+  const defaultBodyLimit = limitBody(64);
+  const importBodyLimit = limitBody(1024);
+  app.use("*", (c, next) =>
+    (c.req.path === USER_IMPORT_PATH ? importBodyLimit : defaultBodyLimit)(c, next),
   );
   app.use("*", async (c, next) => {
     await next();
@@ -561,6 +567,7 @@ export function buildApp(
 
   app.route("/", healthRoutes(runtimeDeps));
   app.route("/", rbacRoutes(runtimeDeps));
+  app.route("/", userRoutes(runtimeDeps));
   app.route("/", tokenRoutes(runtimeDeps));
   app.route("/", jwksRoutes(runtimeDeps));
   app.route("/", inviteRoutes(runtimeDeps));

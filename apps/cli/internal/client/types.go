@@ -144,6 +144,41 @@ type PasswordSetRequest struct {
 	Password string `json:"password"`
 }
 
+// UserCreateRequest creates one account as the operator.
+type UserCreateRequest struct {
+	Username      string `json:"username,omitempty"`
+	Email         string `json:"email,omitempty"`
+	EmailVerified bool   `json:"email_verified,omitempty"`
+	Password      string `json:"password,omitempty"`
+}
+
+// UserCreated describes a newly created account.
+type UserCreated struct {
+	Sub           string  `json:"sub"`
+	Username      *string `json:"username"`
+	Email         *string `json:"email"`
+	EmailVerified bool    `json:"emailVerified"`
+	Status        string  `json:"status"`
+}
+
+// UserImportResult is the outcome of one imported row.
+type UserImportResult struct {
+	Index   int    `json:"index"`
+	Ref     string `json:"ref,omitempty"`
+	Status  string `json:"status"`
+	Sub     string `json:"sub,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// UserImportReport is the outcome of an import.
+type UserImportReport struct {
+	Created   int                `json:"created"`
+	Conflicts int                `json:"conflicts"`
+	Invalid   int                `json:"invalid"`
+	Results   []UserImportResult `json:"results"`
+}
+
 // UserStatus is the result of suspending or reactivating a user.
 type UserStatus struct {
 	OK     bool   `json:"ok"`

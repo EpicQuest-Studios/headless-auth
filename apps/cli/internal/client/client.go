@@ -39,6 +39,8 @@ type OperatorAPI interface {
 	SetPassword(ctx context.Context, req PasswordSetRequest) (PasswordSetResponse, error)
 	StartEmailVerification(ctx context.Context, req EmailVerifyStartRequest) error
 	ResetTotp(ctx context.Context, sub string) error
+	CreateUser(ctx context.Context, req UserCreateRequest) (UserCreated, error)
+	ImportUsers(ctx context.Context, rows []json.RawMessage) (UserImportReport, error)
 	SuspendUser(ctx context.Context, sub string) (UserStatus, error)
 	ReactivateUser(ctx context.Context, sub string) (UserStatus, error)
 	EraseUser(ctx context.Context, sub string) error
@@ -478,6 +480,19 @@ func (c *Client) StartEmailVerification(ctx context.Context, req EmailVerifyStar
 func (c *Client) ResetTotp(ctx context.Context, sub string) error {
 	var out okResponse
 	return c.doJSON(ctx, http.MethodDelete, "/v1/users/"+segment(sub)+"/totp", nil, nil, &out)
+}
+
+func (c *Client) CreateUser(ctx context.Context, req UserCreateRequest) (UserCreated, error) {
+	var out UserCreated
+	err := c.doJSON(ctx, http.MethodPost, "/v1/users", nil, req, &out, req.Password)
+	return out, err
+}
+
+// ImportUsers sends one batch of JSON user rows, at most 500 rows and 1 MiB.
+func (c *Client) ImportUsers(ctx context.Context, rows []json.RawMessage) (UserImportReport, error) {
+	var out UserImportReport
+	err := c.doJSON(ctx, http.MethodPost, "/v1/users/import", nil, map[string]any{"users": rows}, &out)
+	return out, err
 }
 
 func (c *Client) SuspendUser(ctx context.Context, sub string) (UserStatus, error) {

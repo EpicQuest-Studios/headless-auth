@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -780,5 +781,92 @@ func TestUsersSuspendAndReactivateCommands(t *testing.T) {
 		if last := h.requests[len(h.requests)-1]; last.auth != "Bearer "+testOperatorToken {
 			t.Fatalf("%s auth = %q", action, last.auth)
 		}
+	}
+}
+
+func TestUsersCreateCommand(t *testing.T) {
+	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		jsonResponse(t, w, 201, map[string]any{"sub": "sub-9", "username": "alice", "email": "alice@example.com", "emailVerified": true, "status": "active"})
+	})
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	args := append(baseArgs(h), "users", "create", "--username", "alice", "--email", "alice@example.com")
+
+	refused := runTestCLI(t, h, args, nil, configPath)
+	if refused.code != 2 || !strings.Contains(refused.stderr, "--email-verified") || len(h.requests) != 0 {
+		t.Fatalf("unverified email = %d %q (%d requests)", refused.code, refused.stderr, len(h.requests))
+	}
+
+	env := map[string]string{"HEADLESS_AUTH_USER_PASSWORD": "a-user-password"}
+	created := runTestCLI(t, h, append(args, "--email-verified"), env, configPath)
+	if created.code != 0 || strings.TrimSpace(created.stdout) != "user created: sub-9" {
+		t.Fatalf("create = %d %q %q", created.code, created.stdout, created.stderr)
+	}
+	last := h.requests[len(h.requests)-1]
+	if last.method != http.MethodPost || last.path != "/v1/users" || last.auth != "Bearer "+testOperatorToken {
+		t.Fatalf("request = %s %s %q", last.method, last.path, last.auth)
+	}
+	for _, want := range []string{`"password":"a-user-password"`, `"email_verified":true`} {
+		if !strings.Contains(last.body, want) {
+			t.Errorf("body %q lacks %s", last.body, want)
+		}
+	}
+	if strings.Contains(created.stdout+created.stderr, "a-user-password") {
+		t.Error("password echoed")
+	}
+}
+
+func TestUsersImportCommand(t *testing.T) {
+	batches := 0
+	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		batches++
+		if batches == 3 {
+			jsonResponse(t, w, 429, map[string]any{"error": map[string]string{"code": "rate_limited", "message": "too many requests"}})
+			return
+		}
+		jsonResponse(t, w, 200, map[string]any{"created": 1, "conflicts": 1, "invalid": 0, "results": []map[string]any{
+			{"index": 0, "ref": fmt.Sprintf("old-%d", batches), "status": "created", "sub": fmt.Sprintf("sub-%d", batches)},
+			{"index": 1, "ref": "dup", "status": "conflict", "code": "username_taken", "message": "username is already taken"},
+		}})
+	})
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.json")
+	write := func(name string, lines int) string {
+		path := filepath.Join(dir, name)
+		body := strings.Repeat(`{"ref":"r","username":"u","password_hash":"$2b$10$legacy"}`+"\n\n", lines)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	// 501 rows need two requests.
+	ok := runTestCLI(t, h, append(baseArgs(h), "users", "import", write("ok.jsonl", 501)), nil, configPath)
+	if ok.code != 0 || batches != 2 {
+		t.Fatalf("import = %d, %d batches, %q", ok.code, batches, ok.stderr)
+	}
+	for _, want := range []string{"created: 2", "conflicts: 2", "created\told-1\tsub-1", "created\told-2\tsub-2", "conflict\tdup\tusername_taken"} {
+		if !strings.Contains(ok.stdout, want) {
+			t.Errorf("stdout lacks %q: %q", want, ok.stdout)
+		}
+	}
+
+	// The third request fails; nothing it might have reported is lost silently.
+	batches = 1
+	partial := runTestCLI(t, h, append(baseArgs(h), "users", "import", write("partial.jsonl", 501)), nil, configPath)
+	if partial.code != 1 || !strings.Contains(partial.stdout, "created\told-2\tsub-2") || !strings.Contains(partial.stderr, "stopped before row 501") {
+		t.Fatalf("partial = %d %q %q", partial.code, partial.stdout, partial.stderr)
+	}
+
+	bad := filepath.Join(dir, "bad.jsonl")
+	if err := os.WriteFile(bad, []byte("{\"username\":\"a\"}\n{\"password_hash\":\"$2b$secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	batches = 0
+	malformed := runTestCLI(t, h, append(baseArgs(h), "users", "import", bad), nil, configPath)
+	if malformed.code != 1 || !strings.Contains(malformed.stderr, "line 2") || batches != 0 {
+		t.Fatalf("malformed = %d %q, %d batches", malformed.code, malformed.stderr, batches)
+	}
+	if strings.Contains(malformed.stderr, "$2b$secret") {
+		t.Errorf("hash echoed: %q", malformed.stderr)
 	}
 }

@@ -19,7 +19,7 @@ on this surface accepts more than one kind of authority:
 | End user (browser, inline) | WebAuthn ceremony or emailed one-time code — no account credential required | `POST /v1/inline/*` (CORS-allowlisted, PKCE + `bindToken` bound) |
 | End user (step-up) | `Authorization: Bearer <id_token>` — a valid, unexpired ES256 id_token | `/v1/inline/credentials/add/options`, `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `/v1/inline/account/*` |
 | RP backend (on behalf of a user) | `client_id` + `client_secret` (JSON body or HTTP Basic) plus the user's pairwise `sub` | `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `POST /v1/token` |
-| Operator | `Authorization: Bearer <OPERATOR_TOKEN>` | `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`, `POST /v1/users/:sub/suspend` and `/reactivate`, `DELETE /v1/users/:sub`, and the rest of the management surface |
+| Operator | `Authorization: Bearer <OPERATOR_TOKEN>` | `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`, `POST /v1/users`, `POST /v1/users/import`, `POST /v1/users/:sub/suspend` and `/reactivate`, `DELETE /v1/users/:sub`, and the rest of the management surface |
 
 - The RP `CLIENT_ID`/`CLIENT_SECRET` pair does **not** authorize operator
   endpoints, and `OPERATOR_TOKEN` is never accepted on `/v1/inline/*`.
@@ -598,6 +598,51 @@ curl -X DELETE -H "authorization: Bearer $OPERATOR_TOKEN" \
 The `:sub` path parameter is the pairwise subject. A `credentialId` is only
 revocable when it belongs to that `sub` — a cross-account id returns `404`, so
 the value can safely travel through an RP route parameter.
+
+### Creating and importing users
+
+Operators can add users in any `REGISTRATION_MODE`:
+
+```bash
+curl -X POST -H "authorization: Bearer $OPERATOR_TOKEN" -H "content-type: application/json" \
+  http://localhost:3000/v1/users \
+  -d '{"username":"alice","email":"alice@example.com","email_verified":true,"password":"…"}'
+# → 201 { "sub": "…", "username": "alice", "email": "alice@example.com", … }
+```
+
+To move an existing user base, export one JSON object per line and import the file:
+
+```json
+{"ref":"42","username":"alice","password_hash":"$2b$12$…"}
+{"ref":"43","email":"bob@example.com","email_verified":true}
+```
+
+```bash
+headlessauthctl users import users.jsonl
+# created: 2
+# conflicts: 0
+# invalid: 0
+# created	42	<sub>
+# created	43	<sub>
+```
+
+`ref` is your own user ID. It is not stored, so save the printed `ref` → `sub`
+pairs: `sub` is what your app gets in every `id_token`. The CLI sends batches to
+`POST /v1/users/import` (up to 500 users and 1 MiB each) and exits with `1` when
+a row is invalid. Running a file again is safe; users that exist are reported as
+`conflict`. If a run was cut off, find a missing `sub` with `GET /v1/users/resolve`.
+
+- `password_hash` takes bcrypt (`$2a$`, `$2b$`, `$2y$`, cost 4–14) or an argon2id
+  PHC string. bcrypt hashes become argon2id at the user's next password sign-in.
+  Passwords over 72 bytes stay on bcrypt, which ignores everything past that.
+- An email needs `"email_verified": true`. Set it only if your old system really
+  verified the address: it is a way to sign in.
+- Every user needs a sign-in method that is enabled here: a password, or a
+  verified email with `EMAIL_AUTH_ENABLED=true`. Otherwise the row is
+  `no_sign_in_method`.
+- Until a bcrypt user has signed in once, a wrong password for them takes longer
+  to reject than one for an unknown user, so someone measuring response times
+  can tell that the account exists.
 
 ### Self-service account endpoints
 

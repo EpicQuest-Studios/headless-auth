@@ -17,6 +17,7 @@ import {
   uuidv7,
   validatePasswordStrength,
   verifyDummyPassword,
+  passwordHashNeedsUpgrade,
   verifyPassword,
 } from "@headless-auth/crypto";
 import {
@@ -36,6 +37,7 @@ import {
   invalidateActiveEmailVerificationsForUserAndPurpose,
   revokePendingAuthStateForUser,
   updateUserUsername,
+  replacePasswordHash,
   upsertPasswordCredential,
   type Db,
   type UserRow,
@@ -399,6 +401,15 @@ export function passwordRoutes(deps: AppDeps) {
     }
     if (!passwordValid || !user) {
       return c.json(err("invalid_credentials", "invalid username, email, or password"), 401);
+    }
+    // Imported bcrypt hashes move to argon2id once the password is known.
+    if (credential && passwordHashNeedsUpgrade(body.password, credential.password_hash)) {
+      await replacePasswordHash(
+        deps.db,
+        user.id,
+        credential.password_hash,
+        await hashPassword(body.password),
+      );
     }
 
     const ctx: InlineCtx = {

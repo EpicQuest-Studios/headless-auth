@@ -182,6 +182,7 @@ Session-relevant actions emitted today:
 | `action` | `actor` | `target` | Suggested reaction |
 | --- | --- | --- | --- |
 | `user.erased` | `operator` | `<sub>` | Evict **all** sessions for the sub. |
+| `user.created` | `operator` | `<sub>` | An operator created or imported the user; no session exists yet. |
 | `user.suspended` | `operator` | `<sub>` | Evict **all** sessions for the sub. Also sent to the event webhook. |
 | `user.reactivated` | `operator` | `<sub>` | The user may sign in again; no session to restore. Also sent to the event webhook. |
 | `credential.revoked` | `operator` | `<sub>` | Evict or require step-up; a device was removed. |

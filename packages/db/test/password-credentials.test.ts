@@ -8,6 +8,7 @@ import {
   insertUser,
   listUsers,
   pruneExpired,
+  replacePasswordHash,
   updateUserUsername,
   upsertPasswordCredential,
 } from "../src/index.js";
@@ -92,6 +93,31 @@ describe("username and password credential storage", () => {
       const report = await pruneExpired(db, Date.now());
       expect(report.orphanUsers).toBe(1);
       expect(await listUsers(db)).toHaveLength(0);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("replaces a password hash only while it is still the one that was verified", async () => {
+    const db = await createDb(":memory:");
+    try {
+      await insertUser(db, { id: "imported" });
+      await upsertPasswordCredential(db, {
+        id: randomUUID(),
+        userId: "imported",
+        passwordHash: "bcrypt-hash",
+        algorithm: "bcrypt",
+      });
+      expect((await getPasswordCredentialByUserId(db, "imported"))?.algorithm).toBe("bcrypt");
+
+      expect(await replacePasswordHash(db, "imported", "bcrypt-hash", "argon-hash")).toBe(true);
+      expect(await getPasswordCredentialByUserId(db, "imported")).toMatchObject({
+        password_hash: "argon-hash",
+        algorithm: "argon2id",
+      });
+      // The password changed in between: the late upgrade must not win.
+      expect(await replacePasswordHash(db, "imported", "bcrypt-hash", "late-hash")).toBe(false);
+      expect((await getPasswordCredentialByUserId(db, "imported"))?.password_hash).toBe("argon-hash");
     } finally {
       await db.close();
     }
