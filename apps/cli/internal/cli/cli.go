@@ -20,7 +20,7 @@ import (
 	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/ui"
 )
 
-const version = "0.6.1"
+const version = "0.6.2"
 
 const usage = `headlessauthctl — operate and inspect a headless-auth deployment
 
