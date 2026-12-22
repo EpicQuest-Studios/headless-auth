@@ -10,7 +10,7 @@ beforeAll(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const opts = { apiUrl: "http://api.test/", idToken: "tok" };
+const opts = { apiUrl: "http://api.test/", accountToken: "tok" };
 
 function reply(status: number, body: unknown) {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>

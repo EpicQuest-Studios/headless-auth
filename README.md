@@ -151,7 +151,7 @@ import {
 } from "http://localhost:3000/v1/elements.js";
 ```
 
-The last four helpers wrap the `/v1/inline/account/*` self-service surface (see [Credential lifecycle](#credential-lifecycle)) and take `{ apiUrl, idToken }`.
+The last four helpers wrap the `/v1/inline/account/*` self-service surface (see [Credential lifecycle](#credential-lifecycle)) and take `{ apiUrl, accountToken }`.
 
 A successful ceremony produces `{ code, codeVerifier, state, nonce, redirect }`. Registration/recovery also returns ten single-use `pkr-…` recovery codes exactly once. Invite-gated registration accepts the token as `inviteToken`:
 
@@ -203,7 +203,7 @@ Verify the token with `/.well-known/jwks.json`, issuer `API_ORIGIN`, audience `C
 
 Optional transaction/delegation claims: pass `action_context` at ceremony init and its base64url SHA-256 comes back as `ctx_hash` (bind a payment/action payload to the assertion); pass `actor` and it is minted as `act.sub` (RFC 8693-style delegation).
 
-`POST /v1/token` accepts JSON or form encoding, with the secret in the body or HTTP Basic auth. `GET /v1/users/:sub` returns the operator-authenticated user descriptor (`status`, `hasPassword`, `passkeyCount`, `createdAt`), and `DELETE /v1/users/:sub` performs operator-authenticated (`Authorization: Bearer $OPERATOR_TOKEN`) GDPR erasure. `DELETE /v1/inline/account` is the same erasure for the signed-in user with `Authorization: Bearer <id_token>`.
+`POST /v1/token` accepts JSON or form encoding, with the secret in the body or HTTP Basic auth. `GET /v1/users/:sub` returns the operator-authenticated user descriptor (`status`, `hasPassword`, `passkeyCount`, `createdAt`), and `DELETE /v1/users/:sub` performs operator-authenticated (`Authorization: Bearer $OPERATOR_TOKEN`) GDPR erasure. `DELETE /v1/inline/account` is the same erasure for the signed-in user with an [account token](docs/account-management.md#the-account-token).
 
 The `id_token` is a 120-second authentication assertion, not a session token — what your backend builds on top of it is entirely yours. [docs/architecture-and-sessions.md](docs/architecture-and-sessions.md) covers the ownership boundary and how to handle session invalidation when credentials are revoked or users are erased.
 
@@ -228,8 +228,8 @@ Passwordless email login uses the same verified-email trust boundary. `POST /v1/
 
 Combined accounts are supported in both directions:
 
-- passkey-first users call `POST /v1/inline/password/set` with a recent bearer `id_token` or RP client credentials plus `sub`, optionally setting a username;
-- password-first users call `/v1/inline/credentials/add/options` with `Authorization: Bearer <id_token>` (or pass `idToken` to `addCredentialInline`), then verify the new WebAuthn attestation at `/verify` without first asserting a passkey.
+- passkey-first users call `POST /v1/inline/password/set` with an account token or RP client credentials plus `sub`, optionally setting a username;
+- password-first users call `/v1/inline/credentials/add/options` with `Authorization: Bearer <account_token>` (or pass `accountToken` to `addCredentialInline`), then verify the new WebAuthn attestation at `/verify` without first asserting a passkey.
 
 All sign-in methods resolve to the same pairwise `sub`; token `acr`/`amr` still distinguish which method was used. The RP credential-delete endpoint permits deleting the final passkey only when another sign-in method remains — a password credential, or a verified email when `EMAIL_AUTH_ENABLED=true`; otherwise it still returns `409 last_credential`.
 
@@ -326,11 +326,11 @@ headlessauthctl users reactivate alice
 headlessauthctl users reset-totp alice
 headlessauthctl users erase alice
 
-# End-user self-service — bearer id_token via --id-token or HEADLESS_AUTH_ID_TOKEN
-headlessauthctl account credentials --id-token "$ID_TOKEN"
-headlessauthctl account revoke CREDENTIAL_ID --id-token "$ID_TOKEN"
-headlessauthctl account rotate-recovery-codes --id-token "$ID_TOKEN"
-headlessauthctl account delete --id-token "$ID_TOKEN"
+# End-user self-service — account token via --account-token or HEADLESS_AUTH_ACCOUNT_TOKEN
+headlessauthctl account credentials --account-token "$ACCOUNT_TOKEN"
+headlessauthctl account revoke CREDENTIAL_ID --account-token "$ACCOUNT_TOKEN"
+headlessauthctl account rotate-recovery-codes --account-token "$ACCOUNT_TOKEN"
+headlessauthctl account delete --account-token "$ACCOUNT_TOKEN"
 
 # Roles and groups
 headlessauthctl roles list --q billing --limit 25
@@ -357,7 +357,7 @@ headlessauthctl invites revoke INVITE_ID
 headlessauthctl audit list --action role.created --actor operator --target role:admin --from 1700000000000 --to 1700001000000 --order desc
 ```
 
-User arguments may be a pairwise sub, username, or verified email (`users get` and `users verify-email --sub` take the literal pairwise sub). The Go client covers the complete operator/RP-management surface: health, readiness, OIDC discovery, public JWKS, Prometheus metrics, stats, paginated users, user resolution and per-sub descriptors, credential list/revoke, RP-authenticated password set and email verification start, GDPR erasure, all role/group/user assignment endpoints, invites, audit search, and the `/v1/inline/account/*` self-service endpoints via `account` (bearer `id_token`).
+User arguments may be a pairwise sub, username, or verified email (`users get` and `users verify-email --sub` take the literal pairwise sub). The Go client covers the complete operator/RP-management surface: health, readiness, OIDC discovery, public JWKS, Prometheus metrics, stats, paginated users, user resolution and per-sub descriptors, credential list/revoke, RP-authenticated password set and email verification start, GDPR erasure, all role/group/user assignment endpoints, invites, audit search, and the `/v1/inline/account/*` self-service endpoints via `account` (bearer account token).
 
 ## Credential lifecycle
 
@@ -380,23 +380,23 @@ curl -H "Authorization: Bearer $OPERATOR_TOKEN" -X DELETE \
 
 The final passkey cannot be revoked through this endpoint unless another sign-in method remains — a password credential, or a verified email that can still receive OTP codes when `EMAIL_AUTH_ENABLED=true`; when the passkey is the only sign-in method the endpoint returns `409 last_credential`. Removing all sign-in methods is an erasure decision and belongs to `DELETE /v1/users/:sub`. Timestamps are epoch milliseconds.
 
-End users self-serve the same operations with `Authorization: Bearer <id_token>` — the 120-second ES256 token the RP backend minted at `/v1/token` (verified against `/.well-known/jwks.json`, `iss` = `API_ORIGIN`, `aud` = `CLIENT_ID`):
+End users self-serve the same operations with an account token, which your backend gets by adding `scope: "account"` to the `/v1/token` exchange. It lasts until 15 minutes after the sign-in; the `id_token` is never accepted here:
 
 ```bash
 # Own-account inventory — same safe metadata plus username/email/hasPassword
-curl -H "authorization: Bearer $ID_TOKEN" \
+curl -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account/credentials
 
 # Revoke an own passkey / rotate the recovery-code set / erase the account
-curl -X DELETE -H "authorization: Bearer $ID_TOKEN" \
+curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account/credentials/CREDENTIAL_ID
-curl -X POST -H "authorization: Bearer $ID_TOKEN" \
+curl -X POST -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account/recovery-codes/rotate
-curl -X DELETE -H "authorization: Bearer $ID_TOKEN" \
+curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account
 ```
 
-The mutating endpoints require a fresh `auth_time` claim (≤ 900 s, else `403 reauth_required`), and revocation honors the same `409 last_credential` guard. The SDK helpers `getAccountCredentials`, `revokeAccountCredential`, `rotateRecoveryCodes`, and `deleteAccount` wrap these calls with `{ apiUrl, idToken }`; [docs/account-management.md](docs/account-management.md) covers the full self-service surface.
+The token can delete the account, so request it only for your settings page and keep it in memory. Revocation honors the same `409 last_credential` guard. The SDK helpers `getAccountCredentials`, `revokeAccountCredential`, `rotateRecoveryCodes`, and `deleteAccount` wrap these calls with `{ apiUrl, accountToken }`; [docs/account-management.md](docs/account-management.md) covers the full self-service surface.
 
 ## Configuration
 
@@ -460,7 +460,7 @@ Primary endpoints:
 - `POST /v1/inline/recover/options` / `POST /v1/inline/recover/verify`
 - `POST /v1/inline/credentials/add/options` / `POST /v1/inline/credentials/add/verify`
 - `POST /v1/inline/password/register`, `/login`, `/set`, `/reset/start`, `/reset/confirm` when enabled
-- `POST /v1/inline/email/verify/start` / `POST /v1/inline/email/verify/confirm` when enabled (bearer id_token, or RP credentials plus `sub`)
+- `POST /v1/inline/email/verify/start` / `POST /v1/inline/email/verify/confirm` when enabled (account token, or RP credentials plus `sub`)
 - `POST /v1/inline/email/login/start` / `POST /v1/inline/email/login/confirm` when enabled
 - `POST /v1/inline/totp/verify`; `POST /v1/inline/account/totp/enroll`, `/confirm`, `DELETE /v1/inline/account/totp`; `DELETE /v1/users/:sub/totp` — see [TOTP second factor](docs/account-management.md#totp-second-factor)
 - `POST /v1/pow/challenge` when `POW_ENABLED=true`
@@ -474,7 +474,7 @@ Primary endpoints:
 - `POST /v1/users`, `POST /v1/users/import` — see [creating and importing users](docs/account-management.md#creating-and-importing-users)
 - `POST /v1/users/:sub/suspend`, `POST /v1/users/:sub/reactivate`
 - `DELETE /v1/users/:sub`
-- `GET /v1/inline/account/credentials`, `DELETE /v1/inline/account/credentials/:credentialId`, `POST /v1/inline/account/recovery-codes/rotate`, `DELETE /v1/inline/account` — end-user self-service via `Authorization: Bearer <id_token>`
+- `GET /v1/inline/account/credentials`, `DELETE /v1/inline/account/credentials/:credentialId`, `POST /v1/inline/account/recovery-codes/rotate`, `DELETE /v1/inline/account` — end-user self-service with an account token
 - `GET /.well-known/openid-configuration`
 - `GET /.well-known/jwks.json`
 - `GET /v1/elements.js`, `/openapi.yaml`, `/llms.txt`, `/llms-full.txt`

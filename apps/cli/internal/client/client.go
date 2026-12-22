@@ -46,11 +46,11 @@ type OperatorAPI interface {
 	EraseUser(ctx context.Context, sub string) error
 
 	// End-user self-service endpoints. These authenticate with the account's
-	// own bearer id_token, never the operator token or RP client credentials.
-	AccountCredentials(ctx context.Context, idToken string) (AccountCredentials, error)
-	RevokeOwnCredential(ctx context.Context, idToken, credentialID string) (CredentialRevokeResponse, error)
-	RotateRecoveryCodes(ctx context.Context, idToken string) (RecoveryCodeRotation, error)
-	DeleteOwnAccount(ctx context.Context, idToken string) error
+	// own bearer account token, never the operator token or RP client credentials.
+	AccountCredentials(ctx context.Context, accountToken string) (AccountCredentials, error)
+	RevokeOwnCredential(ctx context.Context, accountToken, credentialID string) (CredentialRevokeResponse, error)
+	RotateRecoveryCodes(ctx context.Context, accountToken string) (RecoveryCodeRotation, error)
+	DeleteOwnAccount(ctx context.Context, accountToken string) error
 
 	ListRoles(ctx context.Context, opts PageOptions) (RoleList, error)
 	CreateRole(ctx context.Context, name, description string) (Role, error)
@@ -324,17 +324,17 @@ func (c *Client) doRequest(req *http.Request, out any, acceptNon2xx bool, sensit
 }
 
 // doAccountJSON issues /v1/inline/account/* calls. Those self-service
-// endpoints authenticate the end user with Authorization: Bearer <id_token>;
+// endpoints authenticate the end user with Authorization: Bearer <account token>;
 // the RP client credentials that newRequest attaches to every other
-// /v1/inline/* path must never be sent there. The id_token is registered as a
+// /v1/inline/* path must never be sent there. The account token is registered as a
 // sensitive value so transport and server errors are redacted before return.
-func (c *Client) doAccountJSON(ctx context.Context, method, path string, out any, idToken string) error {
+func (c *Client) doAccountJSON(ctx context.Context, method, path string, out any, accountToken string) error {
 	req, err := c.newRequest(ctx, method, path, nil, nil)
 	if err != nil {
-		return errors.New(c.redact(err.Error(), idToken))
+		return errors.New(c.redact(err.Error(), accountToken))
 	}
-	req.Header.Set("authorization", "Bearer "+idToken)
-	_, err = c.doRequest(req, out, false, idToken)
+	req.Header.Set("authorization", "Bearer "+accountToken)
+	_, err = c.doRequest(req, out, false, accountToken)
 	return err
 }
 
@@ -512,29 +512,29 @@ func (c *Client) EraseUser(ctx context.Context, sub string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/v1/users/"+segment(sub), nil, nil, &out)
 }
 
-// End-user self-service: bearer id_token authenticated account endpoints.
+// End-user self-service: bearer account token authenticated account endpoints.
 
-func (c *Client) AccountCredentials(ctx context.Context, idToken string) (AccountCredentials, error) {
+func (c *Client) AccountCredentials(ctx context.Context, accountToken string) (AccountCredentials, error) {
 	var out AccountCredentials
-	err := c.doAccountJSON(ctx, http.MethodGet, "/v1/inline/account/credentials", &out, idToken)
+	err := c.doAccountJSON(ctx, http.MethodGet, "/v1/inline/account/credentials", &out, accountToken)
 	return out, err
 }
 
-func (c *Client) RevokeOwnCredential(ctx context.Context, idToken, credentialID string) (CredentialRevokeResponse, error) {
+func (c *Client) RevokeOwnCredential(ctx context.Context, accountToken, credentialID string) (CredentialRevokeResponse, error) {
 	var out CredentialRevokeResponse
-	err := c.doAccountJSON(ctx, http.MethodDelete, "/v1/inline/account/credentials/"+segment(credentialID), &out, idToken)
+	err := c.doAccountJSON(ctx, http.MethodDelete, "/v1/inline/account/credentials/"+segment(credentialID), &out, accountToken)
 	return out, err
 }
 
-func (c *Client) RotateRecoveryCodes(ctx context.Context, idToken string) (RecoveryCodeRotation, error) {
+func (c *Client) RotateRecoveryCodes(ctx context.Context, accountToken string) (RecoveryCodeRotation, error) {
 	var out RecoveryCodeRotation
-	err := c.doAccountJSON(ctx, http.MethodPost, "/v1/inline/account/recovery-codes/rotate", &out, idToken)
+	err := c.doAccountJSON(ctx, http.MethodPost, "/v1/inline/account/recovery-codes/rotate", &out, accountToken)
 	return out, err
 }
 
-func (c *Client) DeleteOwnAccount(ctx context.Context, idToken string) error {
+func (c *Client) DeleteOwnAccount(ctx context.Context, accountToken string) error {
 	var out okResponse
-	return c.doAccountJSON(ctx, http.MethodDelete, "/v1/inline/account", &out, idToken)
+	return c.doAccountJSON(ctx, http.MethodDelete, "/v1/inline/account", &out, accountToken)
 }
 
 // RBAC roles, groups, and assignments.

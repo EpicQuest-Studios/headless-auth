@@ -17,22 +17,44 @@ on this surface accepts more than one kind of authority:
 | Actor | Credential | Endpoints |
 | --- | --- | --- |
 | End user (browser, inline) | WebAuthn ceremony or emailed one-time code — no account credential required | `POST /v1/inline/*` (CORS-allowlisted, PKCE + `bindToken` bound) |
-| End user (step-up) | `Authorization: Bearer <id_token>` — a valid, unexpired ES256 id_token | `/v1/inline/credentials/add/options`, `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `/v1/inline/account/*` |
+| End user (step-up) | `Authorization: Bearer <account_token>` — see [the account token](#the-account-token) | `/v1/inline/credentials/add/options`, `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `/v1/inline/account/*` |
 | RP backend (on behalf of a user) | `client_id` + `client_secret` (JSON body or HTTP Basic) plus the user's pairwise `sub` | `/v1/inline/password/set`, `/v1/inline/email/verify/*`, `POST /v1/token` |
 | Operator | `Authorization: Bearer <OPERATOR_TOKEN>` | `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`, `POST /v1/users`, `POST /v1/users/import`, `POST /v1/users/:sub/suspend` and `/reactivate`, `DELETE /v1/users/:sub`, and the rest of the management surface |
 
 - The RP `CLIENT_ID`/`CLIENT_SECRET` pair does **not** authorize operator
   endpoints, and `OPERATOR_TOKEN` is never accepted on `/v1/inline/*`.
-- `id_token`s expire 120 seconds after issue, so "recent id_token" requirements
-  are normally enforced by the token's own expiry. The destructive
-  self-service endpoints (`DELETE /v1/inline/account/credentials/:credentialId`,
-  `POST /v1/inline/account/recovery-codes/rotate`, `DELETE /v1/inline/account`)
-  additionally require a **fresh** `auth_time` claim — at most 900 seconds
-  old — and answer `403 reauth_required` when it is stale, so step-up is a
-  fresh inline sign-in whose code is exchanged for a new id_token.
+- An `id_token` tells your backend who signed in. It is never accepted as a
+  bearer token.
 - `sub` is always the pairwise subject from the id_token (stable for this
   deployment/client pair, unlinkable elsewhere). Operators can resolve it with
   `GET /v1/users` or `GET /v1/users/resolve?identifier=…`.
+
+### The account token
+
+For an account settings page, sign the user in again and ask for an account
+token when your backend exchanges the code:
+
+```bash
+curl -X POST http://localhost:3000/v1/token -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=authorization_code -d scope=account \
+  -d code="$CODE" -d code_verifier="$VERIFIER" -d redirect_uri=https://rp.example/callback
+# → 200 { "id_token": "…", "token_type": "Bearer", "expires_in": 120,
+#         "account_token": "…", "account_token_expires_in": 897 }
+```
+
+It works for any number of changes until **15 minutes after the sign-in**; then
+calls return `401 unauthorized` and the user signs in again. If the account has
+TOTP on, the sensitive calls also need a sign-in that used it, or they return
+`403 reauth_required`. Suspending or erasing the user stops the token at once.
+Changing the password does not.
+
+**Its holder can add a passkey, change the password and delete the account.** So:
+
+- ask for `scope=account` only when the user opens their settings, not on every
+  sign-in;
+- check that the `sub` matches your session before you use it;
+- give it to the browser only on that page and keep it in memory, never in
+  `localStorage` or a cookie. Or keep it on your backend and proxy the calls.
 
 ## Ceremony conventions
 
@@ -47,7 +69,7 @@ on this surface accepts more than one kind of authority:
 - A completed ceremony returns a one-time `code` and a `redirect` URL. The RP
   backend exchanges the code at `POST /v1/token` (with `code_verifier`,
   `client_id`, `client_secret`, `redirect_uri`) for an ES256 `id_token`
-  (`{ id_token, assertion, token_type: "Bearer", expires_in: 120 }`).
+  (`{ id_token, token_type: "Bearer", expires_in: 120 }`).
 - Errors share the `{ "error": { "code", "message" } }` envelope; `429`
   responses carry `Retry-After`. When `POW_ENABLED` covers a flow, `403
   pow_required`/`pow_invalid` envelopes embed a fresh single-use challenge to
@@ -113,23 +135,23 @@ with the `navigator.credentials.create()` attestation JSON and the rotated
 The minted `code` doubles as a fresh sign-in on the same pairwise `sub` —
 exchange it at `/v1/token` as usual.
 
-### Shortcut flow: bearer id_token
+### Shortcut flow: account token
 
 When the user authenticated with a non-passkey method (e.g. a password-first
-account when `PASSWORD_AUTH_ENABLED=true`), pass a recent id_token at options
+account when `PASSWORD_AUTH_ENABLED=true`), pass an account token at options
 time to skip the assert phase entirely:
 
 ```bash
 curl -X POST http://localhost:3000/v1/inline/credentials/add/options \
   -H "content-type: application/json" \
-  -H "authorization: Bearer $ID_TOKEN" \
+  -H "authorization: Bearer $ACCOUNT_TOKEN" \
   -d '{"client_id":"default","redirect_uri":"https://rp.example/callback",
        "code_challenge":"…","device_name":"Work laptop"}'
 # → 201 { "requestId", "bindToken", "options": { /* creation options */ }, "stage": "create" }
 ```
 
-Any valid bearer id_token whose `sub` resolves to an active user skips straight
-to the create phase; an invalid or expired token returns `401 unauthorized`.
+A valid account token skips straight to the create phase; an invalid or expired
+one returns `401 unauthorized`.
 There is no RP-credentials mode for this endpoint — the only on-behalf-of
 alternative is proving a passkey inline.
 
@@ -143,7 +165,7 @@ await addCredentialInline({
   clientId: "default",
   redirectUri: "https://rp.example/callback",
   deviceName: "Work laptop", // optional
-  idToken: idToken,          // optional; skips the assert phase
+  accountToken,              // optional; skips the assert phase
 });
 // → { code, codeVerifier, state, nonce, redirect }
 ```
@@ -164,14 +186,14 @@ username_taken`).
 
 Two authentication modes:
 
-**End-user self-service** — `Authorization: Bearer <id_token>`. The `sub` body
+**End-user self-service** — `Authorization: Bearer <account_token>`. The `sub` body
 field is optional and, when present, must equal the token's subject (`403
 forbidden` on mismatch):
 
 ```bash
 curl -X POST http://localhost:3000/v1/inline/password/set \
   -H "content-type: application/json" \
-  -H "authorization: Bearer $ID_TOKEN" \
+  -H "authorization: Bearer $ACCOUNT_TOKEN" \
   -d '{"password":"new-long-password","username":"alice"}'
 # → 200 { "ok": true, "sub": "…", "username": "alice", "password_set": true }
 ```
@@ -189,9 +211,7 @@ curl -X POST http://localhost:3000/v1/inline/password/set \
 
 Setting a password does not revoke passkeys, rotate recovery codes, or
 invalidate in-flight ceremonies, except that a password sign-in still waiting
-for its TOTP code is cancelled. Because id_tokens live 120 seconds, a
-self-service password change must be preceded by a fresh sign-in ceremony —
-the step-up pattern in section 5 applies.
+for its TOTP code is cancelled.
 
 ### Reset — `POST /v1/inline/password/reset/start` → `/confirm`
 
@@ -251,13 +271,13 @@ Both steps act on one account and need proof of it — the emailed code only sho
 who reads the inbox. Without that proof, someone could register with your user's
 address and take it over when the user follows the link. Send either:
 
-- `Authorization: Bearer <id_token>` — the signed-in user.
+- `Authorization: Bearer <account_token>` — the signed-in user.
 - RP credentials (`client_id`/`client_secret` body or Basic) plus `sub` — the RP
   on behalf of a user (`400 bad_request` without `sub`, `404 not_found` for an
   unknown/inactive subject).
 
-Anything else is `401`. id_tokens live 120 seconds, usually less than it takes to
-open an email, so the normal setup is: the page behind the link posts the code to
+Anything else is `401`. The link is often opened on another device or after the
+account token expired, so the normal setup is: the page behind the link posts the code to
 your backend, which confirms with RP credentials and the `sub` **from its own
 session**. Never take `sub` from the request. If nobody is signed in, ask the user
 to sign in first.
@@ -303,16 +323,15 @@ TOTP (authenticator app codes, RFC 6238: SHA-1, 6 digits, 30 s) is an optional
 second step after **password** and **email code** sign-in. Passkey sign-in never
 asks for it. Each user turns it on for themselves.
 
-**Set-up** needs a fresh id_token (`auth_time` at most 900 s old) and
-`TOTP_ENABLED=true`:
+**Set-up** needs an account token and `TOTP_ENABLED=true`:
 
 ```bash
 curl -X POST http://localhost:3000/v1/inline/account/totp/enroll \
-  -H "authorization: Bearer $ID_TOKEN"
+  -H "authorization: Bearer $ACCOUNT_TOKEN"
 # → 200 { "secret": "BASE32…", "otpauth_uri": "otpauth://totp/…" }  (show the URI as a QR code)
 
 curl -X POST http://localhost:3000/v1/inline/account/totp/confirm \
-  -H "authorization: Bearer $ID_TOKEN" -H "content-type: application/json" \
+  -H "authorization: Bearer $ACCOUNT_TOKEN" -H "content-type: application/json" \
   -d '{"code":"123456"}'
 # → 200 { "ok": true, "recoveryCodes": ["pkr-…", "… (10 total)"] }
 ```
@@ -647,19 +666,16 @@ a row is invalid. Running a file again is safe; users that exist are reported as
 ### Self-service account endpoints
 
 End users manage their own account through `/v1/inline/account/*`, all
-authenticated by `Authorization: Bearer <id_token>` — the ES256 id_token the RP
-backend obtained at `POST /v1/token` and hands back to the browser (or holds
-server-side and proxies). The token is verified against
-`/.well-known/jwks.json` (`iss` = `API_ORIGIN`, `aud` = `CLIENT_ID`, unexpired)
-and its `sub` must resolve to an **active** user; anything else is `401
-unauthorized`. These endpoints never accept `OPERATOR_TOKEN` or RP client
+authenticated by `Authorization: Bearer <account_token>` (see
+[the account token](#the-account-token)). Its `sub` must resolve to an
+**active** user; anything else is `401 unauthorized`. These endpoints never accept `OPERATOR_TOKEN` or RP client
 credentials, and CORS follows the same `ALLOWED_ORIGINS` allowlist as the rest
 of `/v1/inline/*` (preflights advertise `GET, POST, DELETE, OPTIONS`).
 
 ```bash
 # Credential inventory — same safe metadata as the operator list, plus
 # username/email/hasPassword/totpEnabled for the token's own subject.
-curl -H "authorization: Bearer $ID_TOKEN" \
+curl -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account/credentials
 # → 200 { "sub": "…", "username": null, "email": null, "emailVerified": false,
 #         "hasPassword": false, "credentials": [
@@ -667,19 +683,19 @@ curl -H "authorization: Bearer $ID_TOKEN" \
 #             "backupEligible", "backupState", "createdAt", "lastUsedAt" } ] }
 
 # Revoke one of the user's own passkeys
-curl -X DELETE -H "authorization: Bearer $ID_TOKEN" \
+curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account/credentials/$CREDENTIAL_ID
 # → 200 { "ok": true, "remainingCredentials": 1 }
 # → 403 reauth_required | 404 not_found | 409 last_credential
 
 # Rotate the recovery-code set — ten fresh pkr-… codes, shown once
-curl -X POST -H "authorization: Bearer $ID_TOKEN" \
+curl -X POST -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account/recovery-codes/rotate
 # → 200 { "recoveryCodes": ["pkr-…", "… (10 total)"] }
 # → 403 reauth_required
 
 # Erase the account — GDPR Art. 17 self-service
-curl -X DELETE -H "authorization: Bearer $ID_TOKEN" \
+curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account
 # → 200 { "ok": true, "erased": true } — user row, passkeys, the password
 #   credential, recovery codes, email verification rows, and RBAC assignments
@@ -690,14 +706,8 @@ curl -X DELETE -H "authorization: Bearer $ID_TOKEN" \
 #   user.erased event after the account is gone.
 ```
 
-The three mutating endpoints require a **fresh** `auth_time` claim: the
-id_token must have been issued from a sign-in no more than 900 seconds ago.
-Stale tokens get `403 { "error": { "code": "reauth_required" } }` — run
-`signInInline` again, exchange the code, and retry. Because id_tokens live
-only 120 seconds, any unexpired token normally satisfies the window; the check
-exists so a held-over or long-lived token can never alone authorize
-destruction. `GET /v1/inline/account/credentials` is read-only and needs only
-a valid token.
+`403 reauth_required` means the account has TOTP on and this sign-in did not use
+it: sign in again with the second factor.
 
 Revocation is scoped to the token's own `sub` — a `credentialId` belonging to
 another user returns `404 not_found`. The last-credential guard is identical
@@ -722,22 +732,22 @@ import {
   deleteAccount,
 } from "http://localhost:3000/v1/elements.js";
 
-const account = await getAccountCredentials({ apiUrl: API, idToken });
-await revokeAccountCredential({ apiUrl: API, idToken, credentialId });
-const { recoveryCodes } = await rotateRecoveryCodes({ apiUrl: API, idToken });
-await deleteAccount({ apiUrl: API, idToken }); // irreversible
+const account = await getAccountCredentials({ apiUrl: API, accountToken });
+await revokeAccountCredential({ apiUrl: API, accountToken, credentialId });
+const { recoveryCodes } = await rotateRecoveryCodes({ apiUrl: API, accountToken });
+await deleteAccount({ apiUrl: API, accountToken }); // irreversible
 ```
 
-All four methods take `{ apiUrl, idToken }` and throw `HeadlessAuthError` carrying
+All four methods take `{ apiUrl, accountToken }` and throw `HeadlessAuthError` carrying
 the server's error `code` (`unauthorized`, `reauth_required`,
 `last_credential`, `not_found`).
 
 ### What end users can self-serve
 
-- **Add a passkey** — passkey-gated two-phase ceremony, or a bearer id_token
+- **Add a passkey** — passkey-gated two-phase ceremony, or an account token
   shortcut (section 1).
-- **Set/change a password** — bearer id_token (section 2).
-- **Verify/link an email** — bearer id_token (section 3).
+- **Set/change a password** — account token (section 2).
+- **Verify/link an email** — account token (section 3).
 - **List and revoke own passkeys** — `GET`/`DELETE
   /v1/inline/account/credentials[/:credentialId]` (above).
 - **Rotate own recovery codes** — `POST /v1/inline/account/recovery-codes/rotate`.
@@ -753,18 +763,17 @@ still proxy it exactly as below.
 The RP backend already holds a verified session for the user and can hold
 `OPERATOR_TOKEN` as a server-side secret — in this single-tenant deployment the
 RP operator *is* the deployment operator. The simplest path is forwarding the
-user's fresh id_token to `/v1/inline/account/*` above; alternatively, build
+user's account token to `/v1/inline/account/*` above; alternatively, build
 thin, session-bound routes that call the operator surface on the user's
 behalf:
 
 1. **Source `sub` from the session, never from the client.** The `sub` was
    fixed at the `/v1/token` exchange; accept at most the `credentialId` path
    parameter from the client.
-2. **Step up before destructive calls.** Require a fresh id_token for revoke
+2. **Step up before destructive calls.** Require a fresh sign-in for revoke
    and erase operations — e.g. run `signInInline` again and exchange the code,
    then verify `sub` matches the session and `auth_time`/`iat` is seconds old.
-   (The `/v1/inline/account/*` endpoints enforce the 900-second `auth_time`
-   window server-side; for operator calls the freshness check is the RP's
+   (The account token enforces its 15 minutes itself; for operator calls the freshness check is the RP's
    responsibility.)
 3. **Map `409 last_credential` to UX.** When the passkey being revoked is the
    account's last sign-in method, the API refuses. Offer the user two paths:
@@ -773,7 +782,7 @@ behalf:
    email for OTP sign-in), or delete the account entirely via `DELETE
    /v1/users/:sub` — removal of all sign-in methods is an erasure decision.
 4. **Confirm erasure explicitly.** `DELETE /v1/users/:sub` is irreversible;
-   require the fresh-id_token step-up plus an explicit user confirmation, and
+   require the fresh sign-in plus an explicit user confirmation, and
    clear the RP's own session/data afterwards.
 
 ```ts
@@ -847,6 +856,7 @@ so two simultaneous deletes cannot both pass the guard.
 | Inline ceremony (`requestId`/`bindToken`) | 5 minutes |
 | Authorization `code` | 5 minutes |
 | `id_token` | 120 seconds |
+| `account_token` | until 15 minutes after the sign-in |
 | Email challenges (`evt_…`, `prt_…`, `eml_…`) | `EMAIL_VERIFICATION_TTL_SECONDS` (default 900 s) |
 | Recovery codes | until consumed or rotated by the next enrollment/recovery |
 | PoW challenge | `POW_CHALLENGE_TTL_SECONDS` (default 300 s), single-use |

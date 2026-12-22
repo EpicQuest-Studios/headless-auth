@@ -30,11 +30,7 @@ import {
 } from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
-import {
-  authenticateBearerIdToken,
-  mfaReauthFailure,
-  staleAuthFailure,
-} from "../lib/id-token-auth.js";
+import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
@@ -44,19 +40,19 @@ import { credentialDescriptor } from "./token.js";
 const err = (code: string, message: string) => ({ error: { code, message } });
 
 async function requireAccountUser(deps: AppDeps, c: Context) {
-  const bearer = await authenticateBearerIdToken(deps, c.req.header("authorization"));
+  const bearer = await authenticateAccountToken(deps, c.req.header("authorization"));
   if (bearer.status !== "authenticated" || typeof bearer.claims.sub !== "string") {
     return {
-      failure: c.json(err("unauthorized", "a valid bearer id_token is required"), 401),
+      failure: c.json(err("unauthorized", "a valid account token is required; sign in again"), 401),
     } as const;
   }
   return { user: bearer.user, sub: bearer.claims.sub, claims: bearer.claims } as const;
 }
 
 // User-scoped self-service account management: every endpoint authenticates
-// the end user with Authorization: Bearer <id_token> verified against this
-// service's public JWKS (iss=API_ORIGIN, aud=CLIENT_ID, active user). No
-// operator token and no RP client credentials are accepted here.
+// the end user with Authorization: Bearer <account_token>, which expires 15
+// minutes after the sign-in. No id_token, operator token, or RP client
+// credentials are accepted here.
 export function accountRoutes(deps: AppDeps) {
   const app = new Hono();
 
@@ -102,8 +98,6 @@ export function accountRoutes(deps: AppDeps) {
   app.delete("/v1/inline/account/credentials/:credentialId", async (c) => {
     const auth = await requireAccountUser(deps, c);
     if ("failure" in auth) return auth.failure;
-    const stale = staleAuthFailure(c, auth.claims);
-    if (stale) return stale;
     const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
     if (mfa) return mfa;
 
@@ -164,8 +158,6 @@ export function accountRoutes(deps: AppDeps) {
   app.post("/v1/inline/account/recovery-codes/rotate", async (c) => {
     const auth = await requireAccountUser(deps, c);
     if ("failure" in auth) return auth.failure;
-    const stale = staleAuthFailure(c, auth.claims);
-    if (stale) return stale;
     const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
     if (mfa) return mfa;
 
@@ -194,7 +186,7 @@ export function accountRoutes(deps: AppDeps) {
     });
 
     if ("error" in result) {
-      return c.json(err("unauthorized", "a valid bearer id_token is required"), 401);
+      return c.json(err("unauthorized", "a valid account token is required; sign in again"), 401);
     }
     return c.json({ recoveryCodes: result.recoveryCodes });
   });
@@ -203,8 +195,6 @@ export function accountRoutes(deps: AppDeps) {
   app.post("/v1/inline/account/totp/enroll", async (c) => {
     const auth = await requireAccountUser(deps, c);
     if ("failure" in auth) return auth.failure;
-    const stale = staleAuthFailure(c, auth.claims);
-    if (stale) return stale;
     if (!deps.env.TOTP_ENABLED) {
       return c.json(err("feature_disabled", "TOTP set-up is disabled"), 404);
     }
@@ -235,8 +225,6 @@ export function accountRoutes(deps: AppDeps) {
   app.post("/v1/inline/account/totp/confirm", async (c) => {
     const auth = await requireAccountUser(deps, c);
     if ("failure" in auth) return auth.failure;
-    const stale = staleAuthFailure(c, auth.claims);
-    if (stale) return stale;
     if (!deps.env.TOTP_ENABLED) {
       return c.json(err("feature_disabled", "TOTP set-up is disabled"), 404);
     }
@@ -300,8 +288,6 @@ export function accountRoutes(deps: AppDeps) {
   app.delete("/v1/inline/account/totp", async (c) => {
     const auth = await requireAccountUser(deps, c);
     if ("failure" in auth) return auth.failure;
-    const stale = staleAuthFailure(c, auth.claims);
-    if (stale) return stale;
 
     const existing = await getTotpCredential(deps.db, auth.user.id);
     if (!existing?.confirmed_at) {
@@ -392,13 +378,10 @@ export function accountRoutes(deps: AppDeps) {
 
   // Self-service GDPR Art. 17 erasure. The users-row delete cascades passkeys,
   // the password credential, recovery codes, email verification rows, and RBAC
-  // assignments; auth_requests keep no user link. Irreversible — a fresh
-  // auth_time is mandatory.
+  // assignments; auth_requests keep no user link. Irreversible.
   app.delete("/v1/inline/account", async (c) => {
     const auth = await requireAccountUser(deps, c);
     if ("failure" in auth) return auth.failure;
-    const stale = staleAuthFailure(c, auth.claims);
-    if (stale) return stale;
     const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
     if (mfa) return mfa;
 

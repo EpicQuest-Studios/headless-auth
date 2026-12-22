@@ -45,11 +45,7 @@ import {
 } from "../lib/webauthn.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { abortTx, lockUser, transact } from "../lib/tx.js";
-import {
-  authenticateBearerIdToken,
-  mfaReauthFailure,
-  staleAuthFailure,
-} from "../lib/id-token-auth.js";
+import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -810,17 +806,15 @@ export function inlineRoutes(deps: AppDeps) {
     if (failure) return failure;
     if (!("redirectOrigin" in validation)) throw new Error("unreachable");
 
-    const bearer = await authenticateBearerIdToken(deps, c.req.header("authorization"));
+    const bearer = await authenticateAccountToken(deps, c.req.header("authorization"));
     if (bearer.status === "invalid") {
-      return c.json(err("unauthorized", "invalid bearer id_token"), 401);
+      return c.json(err("unauthorized", "invalid account token"), 401);
     }
 
     const powFailure = await requirePow(deps, c, p.pow, "login");
     if (powFailure) return powFailure;
 
     if (bearer.status === "authenticated") {
-      const stale = staleAuthFailure(c, bearer.claims);
-      if (stale) return stale;
       const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
       if (mfa) return mfa;
       const user = bearer.user;

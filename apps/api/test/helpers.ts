@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { envSchema, type Env } from "@headless-auth/config";
 import { createDb, type Db } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
-import { ensureSigningKey } from "../src/lib/jwks.js";
+import { issueAccountToken } from "../src/lib/account-token.js";
+import { ensureSigningKey, loadSigningKey } from "../src/lib/jwks.js";
 import { createEmailOutbox, type EmailOutbox } from "../src/lib/email-outbox.js";
 import type { EmailMessage, EmailProvider } from "../src/lib/email.js";
 
@@ -37,6 +38,21 @@ export async function createTestHarness(
 /** `Authorization: Bearer <OPERATOR_TOKEN>` header value for operator endpoints. */
 export function operatorAuth(h: TestHarness): string {
   return `Bearer ${h.env.OPERATOR_TOKEN}`;
+}
+
+/** An account token for `sub`, signed in `authAgeSeconds` ago. */
+export async function mintAccountToken(
+  h: TestHarness,
+  input: { sub: string; acr?: string; amr?: string[]; authAgeSeconds?: number },
+): Promise<string> {
+  const key = await loadSigningKey(h.db, h.env.JWKS_ENCRYPTION_KEY);
+  const { token } = await issueAccountToken(h.env, key!, {
+    sub: input.sub,
+    acr: input.acr ?? "urn:headless-auth:acr:passkey",
+    amr: input.amr,
+    authTime: Math.floor(Date.now() / 1000) - (input.authAgeSeconds ?? 0),
+  });
+  return token;
 }
 
 export function pkcePair() {

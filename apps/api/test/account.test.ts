@@ -11,9 +11,14 @@ import {
   listUsers,
   updateUserEmail,
   upsertPasswordCredential, confirmTotpCredential, getTotpCredential } from "@headless-auth/db";
-import { hashPassword, sha256, signAssertion, uuidv7 } from "@headless-auth/crypto";
-import { loadSigningKey } from "../src/lib/jwks.js";
-import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
+import { hashPassword, sha256, uuidv7 } from "@headless-auth/crypto";
+import {
+  createTestHarness,
+  jsonRequest,
+  mintAccountToken,
+  pkcePair,
+  type TestHarness,
+} from "./helpers.js";
 
 const counters = vi.hoisted(() => new Map<string, number>());
 
@@ -131,7 +136,7 @@ async function signInPasskey(h: TestHarness, credentialId: string) {
   return { code: body.code, verifier };
 }
 
-async function exchangeForIdToken(
+async function exchangeForAccountToken(
   h: TestHarness,
   input: { code: string; verifier: string },
 ): Promise<string> {
@@ -142,32 +147,15 @@ async function exchangeForIdToken(
     client_secret: h.env.CLIENT_SECRET,
     redirect_uri: REDIRECT_URI,
     code_verifier: input.verifier,
+    scope: "account",
   });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { id_token: string }).id_token;
+  return ((await res.json()) as { account_token: string }).account_token;
 }
 
 async function freshTokenFor(h: TestHarness, credentialId: string): Promise<string> {
   const login = await signInPasskey(h, credentialId);
-  return exchangeForIdToken(h, login);
-}
-
-/** Mints a syntactically valid id_token with a controlled auth_time age. */
-async function mintToken(
-  h: TestHarness,
-  input: { sub: string; authAgeSeconds?: number },
-): Promise<string> {
-  const key = await loadSigningKey(h.db, h.env.JWKS_ENCRYPTION_KEY);
-  expect(key).toBeTruthy();
-  return signAssertion(key!, {
-    iss: h.env.API_ORIGIN,
-    aud: h.env.CLIENT_ID,
-    sub: input.sub,
-    jti: uuidv7(),
-    acr: "urn:headless-auth:acr:passkey",
-    authRequestId: uuidv7(),
-    authTime: Math.floor(Date.now() / 1000) - (input.authAgeSeconds ?? 0),
-  });
+  return exchangeForAccountToken(h, login);
 }
 
 function accountRequest(
@@ -182,8 +170,8 @@ function accountRequest(
   });
 }
 
-const claimsOf = (idToken: string) =>
-  JSON.parse(Buffer.from(idToken.split(".")[1]!, "base64url").toString("utf8")) as {
+const claimsOf = (accountToken: string) =>
+  JSON.parse(Buffer.from(accountToken.split(".")[1]!, "base64url").toString("utf8")) as {
     sub: string;
     auth_time: number;
   };
@@ -199,7 +187,7 @@ describe("user-scoped self-service account management", () => {
   it("never asks a passkey sign-in for a TOTP code", async () => {
     const h = await createTestHarness({ TOTP_ENABLED: true });
     const { credentialId, code, verifier } = await registerPasskey(h);
-    const token = await exchangeForIdToken(h, { code, verifier });
+    const token = await exchangeForAccountToken(h, { code, verifier });
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const started = await h.app.request("http://test.local/v1/inline/account/totp/enroll", {
       method: "POST",
@@ -218,7 +206,7 @@ describe("user-scoped self-service account management", () => {
   it("rejects missing, malformed, operator, tampered, and unknown-sub tokens with 401", async () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
-    const idToken = await exchangeForIdToken(h, registration);
+    const accountToken = await exchangeForAccountToken(h, registration);
 
     for (const request of [
       accountRequest(h, "GET", "/v1/inline/account/credentials"),
@@ -228,13 +216,13 @@ describe("user-scoped self-service account management", () => {
         h,
         "GET",
         "/v1/inline/account/credentials",
-        `${idToken.slice(0, -2)}xx`,
+        `${accountToken.slice(0, -2)}xx`,
       ),
       accountRequest(
         h,
         "GET",
         "/v1/inline/account/credentials",
-        await mintToken(h, { sub: "never-registered" }),
+        await mintAccountToken(h, { sub: "never-registered" }),
       ),
       h.app.request("http://test.local/v1/inline/account/credentials", {
         headers: {
@@ -255,10 +243,10 @@ describe("user-scoped self-service account management", () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
     const added = await addPasskey(h, registration.credentialId);
-    const idToken = await freshTokenFor(h, added.credentialId);
-    const sub = claimsOf(idToken).sub;
+    const accountToken = await freshTokenFor(h, added.credentialId);
+    const sub = claimsOf(accountToken).sub;
 
-    const res = await accountRequest(h, "GET", "/v1/inline/account/credentials", idToken);
+    const res = await accountRequest(h, "GET", "/v1/inline/account/credentials", accountToken);
     expect(res.status).toBe(200);
     const body = await res.json() as {
       sub: string;
@@ -291,14 +279,14 @@ describe("user-scoped self-service account management", () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
     const added = await addPasskey(h, registration.credentialId);
-    const idToken = await freshTokenFor(h, registration.credentialId);
-    const sub = claimsOf(idToken).sub;
+    const accountToken = await freshTokenFor(h, registration.credentialId);
+    const sub = claimsOf(accountToken).sub;
 
     const revoked = await accountRequest(
       h,
       "DELETE",
       `/v1/inline/account/credentials/${added.credentialId}`,
-      idToken,
+      accountToken,
     );
     expect(revoked.status).toBe(200);
     expect(((await revoked.json()) as { remainingCredentials: number }).remainingCredentials).toBe(1);
@@ -327,14 +315,14 @@ describe("user-scoped self-service account management", () => {
     const h = await createTestHarness();
     const first = await registerPasskey(h);
     const second = await registerPasskey(h);
-    const idToken = await freshTokenFor(h, first.credentialId);
+    const accountToken = await freshTokenFor(h, first.credentialId);
 
     for (const credentialId of ["no-such-credential", second.credentialId]) {
       const res = await accountRequest(
         h,
         "DELETE",
         `/v1/inline/account/credentials/${credentialId}`,
-        idToken,
+        accountToken,
       );
       expect(res.status).toBe(404);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe("not_found");
@@ -349,13 +337,13 @@ describe("user-scoped self-service account management", () => {
   it("enforces the last_credential guard unless a password credential exists", async () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
-    const idToken = await freshTokenFor(h, registration.credentialId);
+    const accountToken = await freshTokenFor(h, registration.credentialId);
 
     const blocked = await accountRequest(
       h,
       "DELETE",
       `/v1/inline/account/credentials/${registration.credentialId}`,
-      idToken,
+      accountToken,
     );
     expect(blocked.status).toBe(409);
     expect(((await blocked.json()) as { error: { code: string } }).error.code).toBe(
@@ -439,14 +427,14 @@ describe("user-scoped self-service account management", () => {
   it("rotates recovery codes atomically and invalidates the old set", async () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
-    const idToken = await exchangeForIdToken(h, registration);
-    const sub = claimsOf(idToken).sub;
+    const accountToken = await exchangeForAccountToken(h, registration);
+    const sub = claimsOf(accountToken).sub;
 
     const rotated = await accountRequest(
       h,
       "POST",
       "/v1/inline/account/recovery-codes/rotate",
-      idToken,
+      accountToken,
     );
     expect(rotated.status).toBe(200);
     const body = await rotated.json() as { recoveryCodes: string[] };
@@ -482,15 +470,14 @@ describe("user-scoped self-service account management", () => {
     await h.db.close();
   });
 
-  it("rejects stale auth_time with 403 reauth_required on every mutating endpoint", async () => {
+  it("rejects a token from a sign-in more than 15 minutes ago on every endpoint", async () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
     const added = await addPasskey(h, registration.credentialId);
-    const idToken = await exchangeForIdToken(h, registration);
-    const sub = claimsOf(idToken).sub;
+    const accountToken = await exchangeForAccountToken(h, registration);
+    const sub = claimsOf(accountToken).sub;
 
-    // auth_time just past the 900-second window; the token itself is unexpired.
-    const stale = await mintToken(h, { sub, authAgeSeconds: 901 });
+    const stale = await mintAccountToken(h, { sub, authAgeSeconds: 901 });
     for (const request of [
       accountRequest(
         h,
@@ -500,17 +487,12 @@ describe("user-scoped self-service account management", () => {
       ),
       accountRequest(h, "POST", "/v1/inline/account/recovery-codes/rotate", stale),
       accountRequest(h, "DELETE", "/v1/inline/account", stale),
+      accountRequest(h, "GET", "/v1/inline/account/credentials", stale),
     ]) {
       const res = await request;
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
-        "reauth_required",
-      );
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("unauthorized");
     }
-
-    // The read-only inventory still accepts the stale token's valid signature.
-    const list = await accountRequest(h, "GET", "/v1/inline/account/credentials", stale);
-    expect(list.status).toBe(200);
 
     // Nothing was mutated while the token was stale.
     const [user] = await listUsers(h.db);
@@ -522,8 +504,8 @@ describe("user-scoped self-service account management", () => {
   it("erases the account and cascades credentials, recovery codes, verifications, and RBAC", async () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
-    const idToken = await exchangeForIdToken(h, registration);
-    const sub = claimsOf(idToken).sub;
+    const accountToken = await exchangeForAccountToken(h, registration);
+    const sub = claimsOf(accountToken).sub;
     const [user] = await listUsers(h.db);
 
     // Attach rows the cascade must remove.
@@ -542,7 +524,7 @@ describe("user-scoped self-service account management", () => {
       expiresAt: Date.now() + 600_000,
     });
 
-    const erased = await accountRequest(h, "DELETE", "/v1/inline/account", idToken);
+    const erased = await accountRequest(h, "DELETE", "/v1/inline/account", accountToken);
     expect(erased.status).toBe(200);
     expect((await erased.json()) as { ok: boolean; erased: boolean }).toEqual({
       ok: true,
@@ -568,7 +550,7 @@ describe("user-scoped self-service account management", () => {
     expect(audits[0]).toMatchObject({ actor: `user:${sub}`, target: sub });
 
     // The token's subject no longer resolves, so even the read endpoint is 401.
-    const after = await accountRequest(h, "GET", "/v1/inline/account/credentials", idToken);
+    const after = await accountRequest(h, "GET", "/v1/inline/account/credentials", accountToken);
     expect(after.status).toBe(401);
     await h.db.close();
   });

@@ -46,11 +46,7 @@ import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
-import {
-  authenticateBearerIdToken,
-  mfaReauthFailure,
-  staleAuthFailure,
-} from "../lib/id-token-auth.js";
+import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
@@ -474,15 +470,13 @@ export function passwordRoutes(deps: AppDeps) {
     }
 
     const authorization = c.req.header("authorization");
-    const bearer = await authenticateBearerIdToken(deps, authorization);
+    const bearer = await authenticateAccountToken(deps, authorization);
     if (bearer.status === "invalid") {
-      return c.json(err("unauthorized", "invalid bearer id_token"), 401);
+      return c.json(err("unauthorized", "invalid account token"), 401);
     }
 
     let user: UserRow | undefined;
     if (bearer.status === "authenticated") {
-      const stale = staleAuthFailure(c, bearer.claims);
-      if (stale) return stale;
       const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
       if (mfa) return mfa;
       user = bearer.user;

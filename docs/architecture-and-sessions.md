@@ -207,7 +207,7 @@ Note the two `target` shapes: account-level events carry the bare pairwise
 
 headless-auth's offboarding primitive is **`DELETE /v1/users/:sub`** (operator) —
 `DELETE /v1/inline/account` runs the same erasure for the signed-in user with
-`Authorization: Bearer <id_token>` and a fresh `auth_time`. In one transaction
+an [account token](account-management.md#the-account-token). In one transaction
 the user row is deleted and the schema cascades to `webauthn_credentials`,
 `password_credentials`, `recovery_codes`, `email_verifications`, `user_roles`,
 and `user_groups`; `auth_requests.user_id` and

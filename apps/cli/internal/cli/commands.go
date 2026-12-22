@@ -562,22 +562,22 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 }
 
 // accountCommand covers the end-user self-service surface. Every action
-// authenticates with the account's id_token (--id-token flag or
-// HEADLESS_AUTH_ID_TOKEN) sent as the bearer credential — never the operator token.
+// authenticates with the account token (--account-token flag or
+// HEADLESS_AUTH_ACCOUNT_TOKEN) sent as the bearer credential — never the operator token.
 func accountCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, getenv func(string) string) (commandResult, error) {
-	idToken := values["id-token"]
-	if idToken == "" {
-		idToken = getenv("HEADLESS_AUTH_ID_TOKEN")
+	accountToken := values["account-token"]
+	if accountToken == "" {
+		accountToken = getenv("HEADLESS_AUTH_ACCOUNT_TOKEN")
 	}
-	if idToken == "" {
-		return commandResult{}, &usageError{"missing id token; use --id-token or HEADLESS_AUTH_ID_TOKEN"}
+	if accountToken == "" {
+		return commandResult{}, &usageError{"missing account token; use --account-token or HEADLESS_AUTH_ACCOUNT_TOKEN"}
 	}
 	switch action {
 	case "credentials":
-		if err := expectArgs(args, 0, "account credentials --id-token <token>"); err != nil {
+		if err := expectArgs(args, 0, "account credentials --account-token <token>"); err != nil {
 			return commandResult{}, err
 		}
-		account, err := api.AccountCredentials(ctx, idToken)
+		account, err := api.AccountCredentials(ctx, accountToken)
 		if err != nil {
 			return commandResult{}, err
 		}
@@ -591,10 +591,10 @@ func accountCommand(ctx context.Context, api client.OperatorAPI, action string, 
 		}, "\n")
 		return commandResult{payload: account, human: human}, nil
 	case "revoke":
-		if err := expectArgs(args, 1, "account revoke <credentialId> --id-token <token>"); err != nil {
+		if err := expectArgs(args, 1, "account revoke <credentialId> --account-token <token>"); err != nil {
 			return commandResult{}, err
 		}
-		revoked, err := api.RevokeOwnCredential(ctx, idToken, args[0])
+		revoked, err := api.RevokeOwnCredential(ctx, accountToken, args[0])
 		if err != nil {
 			return commandResult{}, err
 		}
@@ -602,20 +602,20 @@ func accountCommand(ctx context.Context, api client.OperatorAPI, action string, 
 		human := fmt.Sprintf("credential revoked: %s\nremainingCredentials: %d", args[0], revoked.RemainingCredentials)
 		return commandResult{payload: payload, human: human}, nil
 	case "rotate-recovery-codes":
-		if err := expectArgs(args, 0, "account rotate-recovery-codes --id-token <token>"); err != nil {
+		if err := expectArgs(args, 0, "account rotate-recovery-codes --account-token <token>"); err != nil {
 			return commandResult{}, err
 		}
-		rotation, err := api.RotateRecoveryCodes(ctx, idToken)
+		rotation, err := api.RotateRecoveryCodes(ctx, accountToken)
 		if err != nil {
 			return commandResult{}, err
 		}
 		lines := append([]string{"recovery codes rotated; store them now — they are shown exactly once:"}, rotation.RecoveryCodes...)
 		return commandResult{payload: rotation, human: strings.Join(lines, "\n")}, nil
 	case "delete":
-		if err := expectArgs(args, 0, "account delete --id-token <token>"); err != nil {
+		if err := expectArgs(args, 0, "account delete --account-token <token>"); err != nil {
 			return commandResult{}, err
 		}
-		if err := api.DeleteOwnAccount(ctx, idToken); err != nil {
+		if err := api.DeleteOwnAccount(ctx, accountToken); err != nil {
 			return commandResult{}, err
 		}
 		return commandResult{payload: map[string]any{"ok": true, "erased": true}, human: "account erased"}, nil

@@ -110,7 +110,7 @@ async function createHarness(
 async function exchangeAndVerify(
   h: Harness,
   input: { code: string; verifier: string },
-): Promise<{ idToken: string; claims: JWTPayload }> {
+): Promise<{ accountToken: string; claims: JWTPayload }> {
   const res = await jsonRequest(h.app, "/v1/token", {
     grant_type: "authorization_code",
     code: input.code,
@@ -118,9 +118,10 @@ async function exchangeAndVerify(
     client_secret: h.env.CLIENT_SECRET,
     redirect_uri: REDIRECT_URI,
     code_verifier: input.verifier,
+    scope: "account",
   });
   expect(res.status).toBe(200);
-  const body = await res.json() as { id_token: string };
+  const body = await res.json() as { id_token: string; account_token: string };
   const jwksRes = await h.app.request("http://test.local/.well-known/jwks.json");
   const jwks = createLocalJWKSet(await jwksRes.json() as JSONWebKeySet);
   const { payload } = await jwtVerify(body.id_token, jwks, {
@@ -128,7 +129,7 @@ async function exchangeAndVerify(
     audience: h.env.CLIENT_ID,
     algorithms: ["ES256"],
   });
-  return { idToken: body.id_token, claims: payload };
+  return { accountToken: body.account_token, claims: payload };
 }
 
 async function passwordRegister(
@@ -464,7 +465,7 @@ describe("username, email, and password authentication foundations", () => {
     expect(deleteLastPasskey.status).toBe(200);
   });
 
-  it("lets a password-authenticated user add a passkey with bearer id_token and use either factor", async () => {
+  it("lets a password-authenticated user add a passkey with an account token and use either factor", async () => {
     const h = await createHarness();
     const registration = await passwordRegister(h, { username: "password-first" });
     const passwordToken = await exchangeAndVerify(h, {
@@ -479,7 +480,7 @@ describe("username, email, and password authentication foundations", () => {
       redirect_uri: REDIRECT_URI,
       code_challenge: challenge,
       device_name: "Laptop",
-    }, { origin: RP_ORIGIN, headers: { authorization: `Bearer ${passwordToken.idToken}` } });
+    }, { origin: RP_ORIGIN, headers: { authorization: `Bearer ${passwordToken.accountToken}` } });
     expect(options.status).toBe(201);
     const optionsBody = await options.json() as { requestId: string; bindToken: string; stage?: string };
     expect(optionsBody.stage).toBe("create");
@@ -501,7 +502,7 @@ describe("username, email, and password authentication foundations", () => {
     void verifier;
   });
 
-  it("accepts bearer id_token authentication for password set and rejects subject mismatch", async () => {
+  it("accepts an account token authentication for password set and rejects subject mismatch", async () => {
     const h = await createHarness();
     const registration = await passwordRegister(h, { username: "bearer-user" });
     const token = await exchangeAndVerify(h, {
@@ -511,11 +512,11 @@ describe("username, email, and password authentication foundations", () => {
     const mismatch = await jsonRequest(h.app, "/v1/inline/password/set", {
       sub: "not-the-subject",
       password: PASSWORD2,
-    }, { origin: RP_ORIGIN, headers: { authorization: `Bearer ${token.idToken}` } });
+    }, { origin: RP_ORIGIN, headers: { authorization: `Bearer ${token.accountToken}` } });
     expect(mismatch.status).toBe(403);
     const set = await jsonRequest(h.app, "/v1/inline/password/set", {
       password: PASSWORD2,
-    }, { origin: RP_ORIGIN, headers: { authorization: `Bearer ${token.idToken}` } });
+    }, { origin: RP_ORIGIN, headers: { authorization: `Bearer ${token.accountToken}` } });
     expect(set.status).toBe(200);
     expect((await passwordLogin(h, { identifier: "bearer-user", password: PASSWORD2 })).res.status).toBe(200);
   });

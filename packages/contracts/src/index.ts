@@ -96,9 +96,11 @@ export type CredentialListResponse = z.infer<typeof CredentialListResponseSchema
 
 export const TokenResponseSchema = z.object({
   id_token: z.string(),
-  assertion: z.string(),
   token_type: z.literal("Bearer"),
   expires_in: z.number().int().positive(),
+  /** Only when the request asked for `scope: "account"`. */
+  account_token: z.string().optional(),
+  account_token_expires_in: z.number().int().nonnegative().optional(),
 });
 export type TokenResponse = z.infer<typeof TokenResponseSchema>;
 

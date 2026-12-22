@@ -24,7 +24,7 @@ import type { AppDeps } from "../app.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
-import { authenticateBearerIdToken } from "../lib/id-token-auth.js";
+import { authenticateAccountToken } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
@@ -86,7 +86,7 @@ export function emailRoutes(deps: AppDeps) {
   };
 
   /**
-   * The account an email verification acts on, proven by a bearer id_token or by RP
+   * The account an email verification acts on, proven by an account token or by RP
    * credentials plus `sub`. The emailed code alone is not enough: it proves who reads
    * the inbox, not whose account asked, so a stranger's registration could otherwise
    * claim the address when its owner follows the link.
@@ -110,9 +110,9 @@ export function emailRoutes(deps: AppDeps) {
       return { failure: verificationRateLimited(c) };
     }
 
-    const bearer = await authenticateBearerIdToken(deps, authorization);
+    const bearer = await authenticateAccountToken(deps, authorization);
     if (bearer.status === "invalid") {
-      return { failure: c.json(err("unauthorized", "invalid bearer id_token"), 401) };
+      return { failure: c.json(err("unauthorized", "invalid account token"), 401) };
     }
     if (bearer.status === "authenticated") return { user: bearer.user };
 
@@ -127,7 +127,7 @@ export function emailRoutes(deps: AppDeps) {
           : c.json(
               err(
                 "unauthorized",
-                "a bearer id_token or relying-party credentials with sub are required",
+                "an account token or relying-party credentials with sub are required",
               ),
               401,
             ),

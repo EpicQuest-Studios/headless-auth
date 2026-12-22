@@ -119,19 +119,19 @@ func (f *fakeAPI) EraseUser(_ context.Context, sub string) error {
 	f.record("users:erase:" + sub)
 	return nil
 }
-func (f *fakeAPI) AccountCredentials(_ context.Context, idToken string) (client.AccountCredentials, error) {
+func (f *fakeAPI) AccountCredentials(_ context.Context, accountToken string) (client.AccountCredentials, error) {
 	f.record("account:credentials")
 	return client.AccountCredentials{Sub: "sub-1", Credentials: f.credentials.Credentials}, nil
 }
-func (f *fakeAPI) RevokeOwnCredential(_ context.Context, idToken, credentialID string) (client.CredentialRevokeResponse, error) {
+func (f *fakeAPI) RevokeOwnCredential(_ context.Context, accountToken, credentialID string) (client.CredentialRevokeResponse, error) {
 	f.record("account:revoke:" + credentialID)
 	return client.CredentialRevokeResponse{OK: true, RemainingCredentials: 1}, nil
 }
-func (f *fakeAPI) RotateRecoveryCodes(_ context.Context, idToken string) (client.RecoveryCodeRotation, error) {
+func (f *fakeAPI) RotateRecoveryCodes(_ context.Context, accountToken string) (client.RecoveryCodeRotation, error) {
 	f.record("account:rotate-recovery-codes")
 	return client.RecoveryCodeRotation{RecoveryCodes: []string{"pkr_one", "pkr_two"}}, nil
 }
-func (f *fakeAPI) DeleteOwnAccount(_ context.Context, idToken string) error {
+func (f *fakeAPI) DeleteOwnAccount(_ context.Context, accountToken string) error {
 	f.record("account:delete")
 	return nil
 }

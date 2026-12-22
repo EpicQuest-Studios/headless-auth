@@ -90,17 +90,19 @@ Headless SDK exports: \`signInInline\`, \`registerInline\`, \`recoverInline\`,
 \`addCredentialInline\`, \`consumePending\`, plus the self-service account
 helpers \`getAccountCredentials\`, \`revokeAccountCredential\`,
 \`rotateRecoveryCodes\`, and \`deleteAccount\` (each takes \`{ apiUrl,
-idToken }\`). \`addCredentialInline\` runs the passkey-gated two-phase ceremony
+accountToken }\`). \`addCredentialInline\` runs the passkey-gated two-phase ceremony
 at /v1/inline/credentials/add/* so a signed-in user can enroll additional
 passkeys (phone + laptop) on the same sub.
 
 Recovery revokes all prior credentials by default (revoke_existing=true at the
-recover/options step). Users self-manage their own account with a bearer
-id_token (Authorization: Bearer <id_token>) at /v1/inline/account/*: GET
+recover/options step). Users self-manage their own account with
+Authorization: Bearer <account_token> at /v1/inline/account/*: GET
 credentials inventory, DELETE credentials/:credentialId, POST
 recovery-codes/rotate (ten fresh pkr-… codes shown once), and DELETE
-/v1/inline/account for GDPR self-erasure; the mutating endpoints require a
-fresh auth_time (≤900s, else 403 reauth_required). Operator-token-authenticated
+/v1/inline/account for GDPR self-erasure. Get an account_token by adding
+scope: "account" to the /v1/token exchange; it lasts until 15 minutes after the
+sign-in and can delete the account, so request it only for a settings page and
+keep it in memory. An id_token is never accepted as a bearer. Operator-token-authenticated
 server-to-server management
 (Authorization: Bearer <OPERATOR_TOKEN>): GET /v1/users/:sub (descriptor:
 status, hasPassword, passkeyCount, createdAt), GET
@@ -130,7 +132,7 @@ descriptors with hasPassword/passkeyCount but never password hashes; GET
 /v1/stats returns JSON table counts. The headlessauthctl CLI in apps/cli drives the
 same HTTP surface (users get/list/resolve/credentials/revoke-credential/
 set-password/verify-email/erase, roles/groups/invites/audit listing, invite
-mint/revoke, account self-service via id_token, and metrics).
+mint/revoke, account self-service via account token, and metrics).
 
 REGISTRATION_MODE=open|invite|closed gates only new-user registration; sign-in,
 recovery, and passkey-gated credential-add remain available in every mode. In
@@ -152,19 +154,19 @@ redirect_uri } PKCE exchange shape. Login identifiers are normalized usernames o
 verified email addresses only; failures use generic 401 invalid_credentials.
 EMAIL_AUTH_ENABLED=true exposes POST /v1/inline/email/verify/start and confirm plus
 POST /v1/inline/email/login/start and confirm. Unverified email never signs in or
-links identities. Both verify steps need a bearer id_token or RP credentials+sub;
+links identities. Both verify steps need an account token or RP credentials+sub;
 the emailed code alone is not accepted. Passwordless email login dispatches a one-time eml_… code only
 for active users with verified email while the start endpoint returns generic 202
 responses. Password-issued id_tokens use acr urn:headless-auth:acr:password and amr
 ["pwd"], email-OTP id_tokens use acr urn:headless-auth:acr:email and amr ["otp"];
 username-bearing users also emit preferred_username. Passkey users can set a
-password at /password/set with a recent bearer id_token or RP credentials+sub.
-Password users can add a passkey by sending that bearer id_token to
+password at /password/set with an account token or RP credentials+sub.
+Password users can add a passkey by sending an account token to
 /v1/inline/credentials/add/options, then verifying the new attestation normally;
 all methods resolve to the same pairwise sub.
 TOTP is an optional second factor for password and email-code sign-in only.
 TOTP_ENABLED=true lets users set it up at POST
-/v1/inline/account/totp/enroll then /confirm with a fresh bearer id_token. For
+/v1/inline/account/totp/enroll then /confirm with an account token. For
 enrolled users password/login and email/login/confirm return
 { totp_required, totp_token } instead of a code; POST /v1/inline/totp/verify
 with totp_token, redirect_uri and code (or recovery_code) returns the code, and

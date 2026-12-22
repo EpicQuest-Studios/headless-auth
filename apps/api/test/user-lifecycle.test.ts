@@ -69,9 +69,10 @@ describe("suspending and reactivating users", () => {
       code_verifier: verifier,
       client_id: h.env.CLIENT_ID,
       client_secret: h.env.CLIENT_SECRET,
+      scope: "account",
     });
 
-  /** A password user with a verified email, plus the id_token from signing up. */
+  /** A password user with a verified email, plus the account token from signing up. */
   async function createAlice() {
     const g = grant();
     const res = await post("/v1/inline/password/register", {
@@ -81,10 +82,10 @@ describe("suspending and reactivating users", () => {
     });
     expect(res.status).toBe(201);
     const token = await exchange((await json<{ code: string }>(res)).code, g.verifier);
-    const idToken = (await json<{ id_token: string }>(token)).id_token;
+    const accountToken = (await json<{ account_token: string }>(token)).account_token;
     const user = (await getUserByUsername(h.db, "alice"))!;
     await updateUserEmail(h.db, user.id, EMAIL, Date.now());
-    return { sub: user.pairwise_sub!, idToken };
+    return { sub: user.pairwise_sub!, accountToken };
   }
 
   const login = (g = grant()) =>
@@ -118,11 +119,11 @@ describe("suspending and reactivating users", () => {
     expect((await exchange(code, g.verifier)).status).toBe(400);
   });
 
-  it("rejects a token issued before suspension", async () => {
-    const { sub, idToken } = await createAlice();
+  it("rejects an account token issued before suspension", async () => {
+    const { sub, accountToken } = await createAlice();
     await operator("POST", `/v1/users/${sub}/suspend`);
     const res = await h.app.request("http://test.local/v1/inline/account/credentials", {
-      headers: { authorization: `Bearer ${idToken}` },
+      headers: { authorization: `Bearer ${accountToken}` },
     });
     expect(res.status).toBe(401);
   });
@@ -193,8 +194,8 @@ describe("suspending and reactivating users", () => {
   });
 
   it("voids a sign-in that was waiting for its TOTP code", async () => {
-    const { sub, idToken } = await createAlice();
-    const bearer = { authorization: `Bearer ${idToken}` };
+    const { sub, accountToken } = await createAlice();
+    const bearer = { authorization: `Bearer ${accountToken}` };
     expect((await post("/v1/inline/account/totp/enroll", {}, bearer)).status).toBe(200);
     const user = (await getUserByUsername(h.db, "alice"))!;
     const secret = openSecret(
@@ -249,9 +250,9 @@ describe("suspending and reactivating users", () => {
   });
 
   it("requires the operator token and an existing user", async () => {
-    const { sub, idToken } = await createAlice();
+    const { sub, accountToken } = await createAlice();
     for (const action of ["suspend", "reactivate"]) {
-      const res = await post(`/v1/users/${sub}/${action}`, {}, { authorization: `Bearer ${idToken}` });
+      const res = await post(`/v1/users/${sub}/${action}`, {}, { authorization: `Bearer ${accountToken}` });
       expect(res.status).toBe(401);
       expect((await operator("POST", `/v1/users/unknown/${action}`)).status).toBe(404);
     }

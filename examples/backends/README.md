@@ -31,8 +31,7 @@ dependencies listed there.
    `redirect_uri`, and `code_verifier` — as JSON or
    `application/x-www-form-urlencoded`, with the secret in the body or as HTTP
    Basic auth. The code is single-use and consumed atomically; success returns
-   `{ id_token, assertion, token_type: "Bearer", expires_in: 120 }`
-   (`assertion` is a compatibility alias of `id_token`). Failures are
+   `{ id_token, token_type: "Bearer", expires_in: 120 }`. Failures are
    `401 invalid_client` (bad credentials) or `400 invalid_grant` (expired or
    consumed code, `redirect_uri` mismatch, wrong `code_verifier`).
 4. **Backend verifies the ES256 `id_token`.** Fetch keys from

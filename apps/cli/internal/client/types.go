@@ -204,7 +204,7 @@ type EmailVerifyStartRequest struct {
 }
 
 // AccountCredentials is the GET /v1/inline/account/credentials self-service
-// inventory for the bearer id_token's subject.
+// inventory for the bearer account token's subject.
 type AccountCredentials struct {
 	Sub           string       `json:"sub"`
 	Username      *string      `json:"username"`

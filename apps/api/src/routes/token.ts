@@ -30,6 +30,7 @@ import {
 import { ACR_EMAIL, ACR_PASSKEY, ACR_PASSWORD } from "@headless-auth/contracts";
 import type { AppDeps } from "../app.js";
 import { ensureSigningKey, loadPublicJwks, loadSigningKey } from "../lib/jwks.js";
+import { issueAccountToken } from "../lib/account-token.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { clientCredentialsValid, parseBasicAuth } from "../lib/rp-auth.js";
@@ -121,6 +122,7 @@ export function tokenRoutes(deps: AppDeps) {
         client_secret: z.string().min(8).max(512),
         redirect_uri: z.url(),
         code_verifier: z.string().min(43).max(128),
+        scope: z.string().max(256).optional(),
       })
       .parse(raw);
 
@@ -195,12 +197,8 @@ export function tokenRoutes(deps: AppDeps) {
     const passwordAuth =
       prepared.kind === "password_register" || prepared.kind === "password_login";
     const emailAuth = prepared.kind === "email_login";
-    const idToken = await signAssertion(signingKey, {
-      iss: deps.env.API_ORIGIN,
-      aud: deps.env.CLIENT_ID,
+    const authentication = {
       sub: prepared.pairwiseSub,
-      jti: prepared.jti,
-      nonce: prepared.ctx.nonce,
       acr: emailAuth ? ACR_EMAIL : passwordAuth ? ACR_PASSWORD : ACR_PASSKEY,
       amr: prepared.ctx.secondFactor
         ? emailAuth
@@ -212,6 +210,13 @@ export function tokenRoutes(deps: AppDeps) {
             ? ["pwd"]
             : undefined,
       authTime: prepared.ctx.authTime ?? Math.floor(prepared.createdAt / 1000),
+    };
+    const idToken = await signAssertion(signingKey, {
+      ...authentication,
+      iss: deps.env.API_ORIGIN,
+      aud: deps.env.CLIENT_ID,
+      jti: prepared.jti,
+      nonce: prepared.ctx.nonce,
       ctxHash: prepared.ctx.ctxHash,
       preferredUsername: prepared.user.username ?? undefined,
       email: prepared.user.email ?? undefined,
@@ -222,11 +227,18 @@ export function tokenRoutes(deps: AppDeps) {
       expiresInSeconds: 120,
     });
 
+    // Opt-in: an ordinary sign-in should not produce a token that can delete the account.
+    const account = body.scope?.split(" ").includes("account")
+      ? await issueAccountToken(deps.env, signingKey, authentication)
+      : null;
+
     return c.json({
       id_token: idToken,
-      assertion: idToken,
       token_type: "Bearer",
       expires_in: 120,
+      ...(account
+        ? { account_token: account.token, account_token_expires_in: account.expiresIn }
+        : {}),
     });
   });
 

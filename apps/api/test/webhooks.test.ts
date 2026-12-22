@@ -1,10 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { derivePairwiseSub, signAssertion, userIdBytes, uuidv7 } from "@headless-auth/crypto";
+import { derivePairwiseSub, userIdBytes, uuidv7 } from "@headless-auth/crypto";
 import { insertUser } from "@headless-auth/db";
-import { loadSigningKey } from "../src/lib/jwks.js";
 import { emitSecurityEvent, signWebhookPayload } from "../src/lib/webhooks.js";
-import { createTestHarness, operatorAuth, type TestHarness } from "./helpers.js";
+import { createTestHarness, mintAccountToken, operatorAuth, type TestHarness } from "./helpers.js";
 
 const SECRET = "test-webhook-secret-at-least-24c";
 const HOOK_URL = "https://ops.example.com/hooks/headless-auth";
@@ -158,20 +157,6 @@ async function seedUser(h: TestHarness): Promise<{ userId: string; sub: string }
   return { userId, sub };
 }
 
-async function freshIdToken(h: TestHarness, sub: string): Promise<string> {
-  const key = await loadSigningKey(h.db, h.env.JWKS_ENCRYPTION_KEY);
-  expect(key).toBeTruthy();
-  return signAssertion(key!, {
-    iss: h.env.API_ORIGIN,
-    aud: h.env.CLIENT_ID,
-    sub,
-    jti: uuidv7(),
-    acr: "urn:headless-auth:acr:passkey",
-    authRequestId: uuidv7(),
-    authTime: Math.floor(Date.now() / 1000),
-  });
-}
-
 describe("route-level security event emission", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -219,11 +204,11 @@ describe("route-level security event emission", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("{}", { status: 200 }));
     const { sub } = await seedUser(h);
-    const idToken = await freshIdToken(h, sub);
+    const accountToken = await mintAccountToken(h, { sub });
 
     const res = await h.app.request("http://test.local/v1/inline/account", {
       method: "DELETE",
-      headers: { authorization: `Bearer ${idToken}` },
+      headers: { authorization: `Bearer ${accountToken}` },
     });
     expect(res.status).toBe(200);
 

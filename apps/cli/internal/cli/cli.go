@@ -53,11 +53,11 @@ Users:
   headlessauthctl users reactivate <user>
   headlessauthctl users erase <user>
 
-Account (end-user self-service, authenticated by the user's id_token):
-  headlessauthctl account credentials --id-token <token>
-  headlessauthctl account revoke <credentialId> --id-token <token>
-  headlessauthctl account rotate-recovery-codes --id-token <token>
-  headlessauthctl account delete --id-token <token>
+Account (end-user self-service, authenticated by the user's account token):
+  headlessauthctl account credentials --account-token <token>
+  headlessauthctl account revoke <credentialId> --account-token <token>
+  headlessauthctl account rotate-recovery-codes --account-token <token>
+  headlessauthctl account delete --account-token <token>
 
 Roles:
   headlessauthctl roles list [--limit n] [--cursor cursor] [--sort name|created_at] [--order asc|desc] [--q query]
@@ -100,7 +100,7 @@ Global options:
   --client-id id          relying-party client id (users set-password/verify-email only)
   --client-secret key     relying-party client secret (never printed)
   --operator-token token  operator bearer token for the management API (never printed)
-  --id-token token        end-user id_token for account self-service commands (never printed)
+  --account-token token   end-user account token for account self-service commands (never printed)
   --json                  print machine-readable JSON
   -h, --help              print this help
   --version               print version
@@ -108,7 +108,7 @@ Global options:
 Environment:
   HEADLESS_AUTH_URL, HEADLESS_AUTH_CLIENT_ID, HEADLESS_AUTH_CLIENT_SECRET, HEADLESS_AUTH_OPERATOR_TOKEN
   HEADLESS_AUTH_PROFILE, HEADLESS_AUTH_THEME, HEADLESS_AUTH_DEFAULT_LIMIT, HEADLESS_AUTH_CONFIG
-  HEADLESS_AUTH_ID_TOKEN, HEADLESS_AUTH_USER_PASSWORD
+  HEADLESS_AUTH_ACCOUNT_TOKEN, HEADLESS_AUTH_USER_PASSWORD
   Generic fallbacks: CLIENT_ID, CLIENT_SECRET, OPERATOR_TOKEN
 
 The operator token authorizes the management surface (/v1/users, /v1/roles,
@@ -116,7 +116,7 @@ The operator token authorizes the management surface (/v1/users, /v1/roles,
 credentials remain in use for "users set-password"
 (POST /v1/inline/password/set) and "users verify-email"
 (POST /v1/inline/email/verify/start). "account" commands authenticate with the
-end user's id_token (--id-token or HEADLESS_AUTH_ID_TOKEN) instead.
+end user's account token (--account-token or HEADLESS_AUTH_ACCOUNT_TOKEN) instead.
 
 User identifiers may be a pairwise sub, username, or verified email address.
 `
@@ -173,7 +173,7 @@ var valueFlags = map[string]bool{
 	"client-secret-env":  true,
 	"sub":                true,
 	"email":              true,
-	"id-token":           true,
+	"account-token":      true,
 }
 
 var boolFlags = map[string]bool{
@@ -478,7 +478,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	// start) and do not call an operator endpoint.
 	needsRpClient := resource == "users" && len(parsed.positionals) > 1 &&
 		(parsed.positionals[1] == "set-password" || parsed.positionals[1] == "verify-email")
-	// `account` commands authenticate with the end user's id_token, which is
+	// `account` commands authenticate with the end user's account token, which is
 	// validated inside accountCommand to keep the missing-token error a usage error.
 	selfService := resource == "account"
 	if !publicResource && !needsRpClient && !selfService && resolved.OperatorToken == "" {
@@ -492,7 +492,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	if parsed.values["limit"] == "" {
 		parsed.values["limit"] = strconv.Itoa(resolved.DefaultLimit)
 	}
-	secretValues := []string{resolved.ClientSecret, resolved.OperatorToken, parsed.values["id-token"], envOrDefault(runtime)("HEADLESS_AUTH_ID_TOKEN")}
+	secretValues := []string{resolved.ClientSecret, resolved.OperatorToken, parsed.values["account-token"], envOrDefault(runtime)("HEADLESS_AUTH_ACCOUNT_TOKEN")}
 	result, err := execute(ctx, api, parsed, envOrDefault(runtime))
 	if err != nil {
 		var usageErr *usageError

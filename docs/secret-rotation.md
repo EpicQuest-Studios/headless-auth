@@ -138,7 +138,7 @@ Pepper-keyed persisted state:
 | `users.pairwise_sub` | stored `derivePairwiseSub` output, `UNIQUE` + indexed | Goes stale; must be rewritten or nulled — the lazy backfill in `resolveUserBySubInDb` only repairs `NULL` rows, so stale non-null rows never self-heal |
 | `recovery_codes.code_hmac` | `HMAC-SHA256(APP_SUB_PEPPER, code)` | Every digest becomes unmatchable. One-way: **cannot be re-indexed** — codes must be re-issued |
 | `audit_events.actor` / `.target` | historical rows embed old subs | Left unchanged; keep the mapping table for forensic correlation |
-| Live `id_token`s | minted with old sub | Expire in ≤120 s; bearer-authorized calls carrying them then fail `401 unauthorized` |
+| Live `id_token`s and account tokens | minted with old sub | Expire in ≤120 s and ≤15 min; calls with an old account token fail `401 unauthorized` |
 | RP-side data | sessions, foreign keys, caches keyed by `sub` | Orphaned unless migrated with the mapping |
 
 What survives untouched: internal `users.id` and every foreign key to it
@@ -254,8 +254,8 @@ migration:
    them) so orphaned digests do not linger.
 2. Re-issue per user. Users who can still sign in (passkey/password sign-in
    is unaffected by the pepper flip) can self-serve through
-   `POST /v1/inline/account/recovery-codes/rotate` — bearer `id_token` with a
-   fresh `auth_time` — which consumes every stale digest and mints ten fresh
+   `POST /v1/inline/account/recovery-codes/rotate` — with an account
+   token — which consumes every stale digest and mints ten fresh
    `pkr-…` codes under the new pepper, shown once. For bulk re-issue, an
    operator script works too: generate ten `pkr-…` codes, insert rows with
    `code_hmac = hmacSha256(NEW_PEPPER, code)` keyed to the internal `user_id`

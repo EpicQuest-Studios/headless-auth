@@ -8,7 +8,7 @@ const EMAIL = "victim@example.com";
 
 interface Account {
   sub: string;
-  idToken: string;
+  accountToken: string;
   /** The verification code this account's registration mailed. */
   code: string;
 }
@@ -43,15 +43,15 @@ describe("email verification is bound to the account that asked for it", () => {
     const exchanged = await jsonRequest(
       h.app,
       "/v1/token",
-      { code, redirect_uri: REDIRECT_URI, code_verifier: verifier, ...rp("") },
+      { code, redirect_uri: REDIRECT_URI, code_verifier: verifier, scope: "account", ...rp("") },
       { headers },
     );
     expect(exchanged.status).toBe(200);
-    const idToken = ((await exchanged.json()) as { id_token: string }).id_token;
+    const { account_token: accountToken } = (await exchanged.json()) as { account_token: string };
     const claims = JSON.parse(
-      Buffer.from(idToken.split(".")[1]!, "base64url").toString("utf8"),
+      Buffer.from(accountToken.split(".")[1]!, "base64url").toString("utf8"),
     ) as { sub: string };
-    return { sub: claims.sub, idToken, code: h.email.sent.at(-1)!.message.code };
+    return { sub: claims.sub, accountToken, code: h.email.sent.at(-1)!.message.code };
   }
 
   const confirm = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
@@ -93,7 +93,7 @@ describe("email verification is bound to the account that asked for it", () => {
     expect(await errorCode(viaRp)).toBe("invalid_code");
     const viaBearer = await confirm(
       { token: attacker.code },
-      { authorization: `Bearer ${victim.idToken}` },
+      { authorization: `Bearer ${victim.accountToken}` },
     );
     expect(viaBearer.status).toBe(400);
     expect(await getUserByEmail(h.db, EMAIL)).toBeUndefined();
@@ -101,11 +101,11 @@ describe("email verification is bound to the account that asked for it", () => {
     expect((await confirm({ token: attacker.code, ...rp(attacker.sub) })).status).toBe(200);
   });
 
-  it("confirms the caller's own code with a bearer id_token", async () => {
+  it("confirms the caller's own code with an account token", async () => {
     const victim = await register("victim-password");
     const res = await confirm(
       { token: victim.code },
-      { authorization: `Bearer ${victim.idToken}` },
+      { authorization: `Bearer ${victim.accountToken}` },
     );
     expect(res.status).toBe(200);
     expect((await getUserByEmail(h.db, EMAIL))?.pairwise_sub).toBe(victim.sub);

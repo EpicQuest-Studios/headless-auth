@@ -121,6 +121,9 @@ export async function generateEs256Key(kid: string): Promise<SigningKey> {
   return { kid, privateJwk, publicJwk };
 }
 
+/** How a passkey sign-in is described: proof of possession plus user verification. */
+export const PASSKEY_AMR = ["pop", "uv"];
+
 export interface AssertionClaims {
   iss: string;
   aud: string;
@@ -147,7 +150,7 @@ export async function signAssertion(
   const nowSec = Math.floor(Date.now() / 1000);
   const jwt = new SignJWT({
     acr: claims.acr,
-    amr: claims.amr ?? ["pop", "uv"],
+    amr: claims.amr ?? PASSKEY_AMR,
     auth_time: claims.authTime ?? nowSec,
     rid: claims.authRequestId,
     ...(claims.nonce ? { nonce: claims.nonce } : {}),
@@ -169,4 +172,36 @@ export async function signAssertion(
     .setExpirationTime(`${claims.expiresInSeconds ?? 120}s`);
   const privateKey = await importJWK(key.privateJwk, "ES256");
   return jwt.sign(privateKey);
+}
+
+export const ACCOUNT_TOKEN_TYP = "account+jwt";
+
+export interface AccountTokenClaims {
+  iss: string;
+  aud: string;
+  sub: string;
+  jti: string;
+  acr: string;
+  amr: string[];
+  /** Epoch seconds of the sign-in. */
+  authTime: number;
+  /** Epoch seconds. */
+  expiresAt: number;
+}
+
+/** A token for managing one's own account. Its `typ` and audience keep it apart from an id_token. */
+export async function signAccountToken(
+  key: SigningKey,
+  claims: AccountTokenClaims,
+): Promise<string> {
+  const privateKey = await importJWK(key.privateJwk, "ES256");
+  return new SignJWT({ acr: claims.acr, amr: claims.amr, auth_time: claims.authTime })
+    .setProtectedHeader({ alg: "ES256", kid: key.kid, typ: ACCOUNT_TOKEN_TYP })
+    .setIssuer(claims.iss)
+    .setAudience(claims.aud)
+    .setSubject(claims.sub)
+    .setJti(claims.jti)
+    .setIssuedAt()
+    .setExpirationTime(claims.expiresAt)
+    .sign(privateKey);
 }

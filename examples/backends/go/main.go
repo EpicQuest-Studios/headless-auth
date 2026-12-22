@@ -40,11 +40,10 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// tokenResponse mirrors the POST /v1/token contract: {id_token, assertion,
+// tokenResponse mirrors the POST /v1/token contract: {id_token,
 // token_type: "Bearer", expires_in: 120} or an {error:{code,message}} envelope.
 type tokenResponse struct {
 	IDToken   string `json:"id_token"`
-	Assertion string `json:"assertion"`
 	TokenType string `json:"token_type"`
 	ExpiresIn int    `json:"expires_in"`
 	Error     *struct {

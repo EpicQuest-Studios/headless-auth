@@ -256,8 +256,8 @@ export interface InlineRegisterOptions extends InlineBaseOptions {
 }
 
 export interface InlineAddCredentialOptions extends InlineBaseOptions {
-  /** Recent ES256 id_token (skips the initial passkey assertion for password-authenticated users). */
-  idToken?: string | undefined;
+  /** Account token; skips proving an existing passkey first. */
+  accountToken?: string | undefined;
 }
 
 export interface InlineRecoverOptions extends InlineBaseOptions {
@@ -502,7 +502,7 @@ export async function addCredentialInline(
     nonce,
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
-  }, opts, opts.idToken ? { authorization: `Bearer ${opts.idToken}` } : {});
+  }, opts, opts.accountToken ? { authorization: `Bearer ${opts.accountToken}` } : {});
   const optJson = (await optRes.json().catch(() => ({}))) as {
     requestId?: string;
     bindToken?: string;
@@ -578,17 +578,16 @@ export async function addCredentialInline(
   };
 }
 
-// ── Self-Service Account Management (bearer id_token) ──────────────────
+// ── Self-Service Account Management (account token) ──────────────────
 
 export interface AccountRequestOptions {
   apiUrl: string;
   /**
-   * ES256 id_token whose pairwise `sub` is the account being managed. Destructive
-   * calls (revoke, rotate, erase) additionally require a fresh `auth_time`
-   * claim (≤ 15 minutes old), so complete a fresh sign-in first; the server
-   * answers `403 reauth_required` when the token is too old.
+   * `account_token` your backend received from `POST /v1/token` with
+   * `scope: "account"`. It expires 15 minutes after the sign-in (then `401
+   * unauthorized`) and can delete the account: keep it in memory only.
    */
-  idToken: string;
+  accountToken: string;
 }
 
 export interface AccountCredentialDescriptor {
@@ -647,7 +646,7 @@ async function accountFetch(
   body?: unknown,
 ): Promise<Response> {
   const base = opts.apiUrl.replace(/\/$/, "");
-  const authorization = `Bearer ${opts.idToken}`;
+  const authorization = `Bearer ${opts.accountToken}`;
   return fetch(`${base}${path}`, {
     method,
     ...(body === undefined
@@ -698,7 +697,7 @@ export async function revokeAccountCredential(
 
 /**
  * Replace all of the account's recovery codes with ten fresh pkr-… codes.
- * Requires a fresh `auth_time` (≤ 15 min). The new codes are returned exactly
+ * The new codes are returned exactly
  * once — show them to the user immediately; they cannot be fetched again.
  */
 export async function rotateRecoveryCodes(
@@ -716,7 +715,6 @@ export async function rotateRecoveryCodes(
 
 /**
  * Start TOTP set-up. Nothing is enforced until {@link confirmTotp} succeeds.
- * Requires a fresh `auth_time` (≤ 15 min).
  */
 export async function enrollTotp(opts: AccountRequestOptions): Promise<TotpEnrollResponse> {
   const res = await accountFetch(opts, "POST", "/v1/inline/account/totp/enroll");
@@ -745,7 +743,7 @@ export async function confirmTotp(
   return json;
 }
 
-/** Turn TOTP off. Requires a fresh `auth_time` (≤ 15 min) and a current TOTP or recovery code. */
+/** Turn TOTP off. Requires a current TOTP or recovery code. */
 export async function disableTotp(
   opts: AccountRequestOptions & ({ code: string } | { recoveryCode: string }),
 ): Promise<{ ok: true }> {
@@ -763,8 +761,7 @@ export async function disableTotp(
 /**
  * Permanently erase the signed-in account (GDPR Art. 17): the user row,
  * passkeys, password credential, recovery codes, email verification rows, and
- * RBAC assignments are deleted. Requires a fresh `auth_time` (≤ 15 min) and is
- * irreversible — clear the RP session afterwards.
+ * RBAC assignments are deleted. Irreversible — clear the RP session afterwards.
  */
 export async function deleteAccount(
   opts: AccountRequestOptions,

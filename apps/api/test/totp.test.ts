@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { openSecret, signAssertion, totpCode, totpStep, uuidv7 } from "@headless-auth/crypto";
+import { openSecret, totpCode, totpStep, uuidv7 } from "@headless-auth/crypto";
 import { getTotpCredential, getUserByUsername, updateUserEmail, withTx } from "@headless-auth/db";
 import { DEFAULT_TOTP_ENCRYPTION_KEY } from "@headless-auth/config";
 import { buildApp } from "../src/app.js";
-import { loadSigningKey } from "../src/lib/jwks.js";
 import { assertTotpKeyConfigured } from "../src/lib/totp.js";
 import {
   captureEmail,
   createTestHarness,
   jsonRequest,
+  mintAccountToken,
   operatorAuth,
   pkcePair,
   settleEmailAfterRequests,
@@ -36,7 +36,7 @@ const PASSWORD = "correct horse battery staple";
 const harness = (overrides: Parameters<typeof createTestHarness>[0] = {}) =>
   createTestHarness({ PASSWORD_AUTH_ENABLED: true, TOTP_ENABLED: true, ...overrides });
 
-async function exchange(h: TestHarness, code: string, verifier: string): Promise<string> {
+async function exchangeTokens(h: TestHarness, code: string, verifier: string) {
   const res = await jsonRequest(h.app, "/v1/token", {
     grant_type: "authorization_code",
     code,
@@ -44,10 +44,14 @@ async function exchange(h: TestHarness, code: string, verifier: string): Promise
     client_secret: h.env.CLIENT_SECRET,
     redirect_uri: REDIRECT_URI,
     code_verifier: verifier,
+    scope: "account",
   });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { id_token: string }).id_token;
+  return (await res.json()) as { id_token: string; account_token: string };
 }
+
+const exchange = async (h: TestHarness, code: string, verifier: string) =>
+  (await exchangeTokens(h, code, verifier)).id_token;
 
 const claimsOf = (token: string) =>
   JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as {
@@ -66,7 +70,7 @@ async function register(h: TestHarness, username: string) {
   );
   expect(res.status).toBe(201);
   const { code } = (await res.json()) as { code: string };
-  const token = await exchange(h, code, verifier);
+  const { account_token: token } = await exchangeTokens(h, code, verifier);
   return { token, sub: claimsOf(token).sub };
 }
 
@@ -114,19 +118,6 @@ async function totpEnabled(h: TestHarness, token: string): Promise<boolean> {
 
 const errorCode = async (res: Response) =>
   ((await res.json()) as { error: { code: string } }).error.code;
-
-async function staleToken(h: TestHarness, sub: string): Promise<string> {
-  const key = await loadSigningKey(h.db, h.env.JWKS_ENCRYPTION_KEY);
-  return signAssertion(key!, {
-    iss: h.env.API_ORIGIN,
-    aud: h.env.CLIENT_ID,
-    sub,
-    jti: uuidv7(),
-    acr: "urn:headless-auth:acr:password",
-    authRequestId: uuidv7(),
-    authTime: Math.floor(Date.now() / 1000) - 1000,
-  });
-}
 
 describe("TOTP set-up", () => {
   it("enables TOTP only once a code is confirmed, and returns recovery codes", async () => {
@@ -194,15 +185,15 @@ describe("TOTP set-up", () => {
   it("requires a fresh sign-in to set up or disable", async () => {
     const h = await harness();
     const { sub } = await register(h, "ann");
-    const stale = await staleToken(h, sub);
+    const stale = await mintAccountToken(h, { sub, authAgeSeconds: 901 });
     for (const [method, path] of [
       ["POST", "/v1/inline/account/totp/enroll"],
       ["POST", "/v1/inline/account/totp/confirm"],
       ["DELETE", "/v1/inline/account/totp"],
     ] as const) {
       const res = await account(h, method, path, stale, method === "POST" ? { code: "000000" } : undefined);
-      expect(res.status).toBe(403);
-      expect(await errorCode(res)).toBe("reauth_required");
+      expect(res.status).toBe(401);
+      expect(await errorCode(res)).toBe("unauthorized");
     }
   });
 

@@ -29,7 +29,6 @@ export type HeadlessAuthClaims = JWTPayload & {
 
 interface TokenResponse {
   id_token: string;
-  assertion: string; // compatibility alias of id_token
   token_type: "Bearer";
   expires_in: 120;
 }

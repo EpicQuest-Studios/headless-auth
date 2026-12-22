@@ -134,7 +134,7 @@ function solvePow(challenge: string, difficulty: number): string {
   }
 }
 
-async function exchange(h: Harness, code: string, verifier: string): Promise<string> {
+async function exchangeTokens(h: Harness, code: string, verifier: string) {
   const res = await jsonRequest(h.app, "/v1/token", {
     grant_type: "authorization_code",
     code,
@@ -142,10 +142,14 @@ async function exchange(h: Harness, code: string, verifier: string): Promise<str
     client_secret: h.env.CLIENT_SECRET,
     redirect_uri: REDIRECT_URI,
     code_verifier: verifier,
+    scope: "account",
   });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { id_token: string }).id_token;
+  return (await res.json()) as { id_token: string; account_token: string };
 }
+
+const exchange = async (h: Harness, code: string, verifier: string) =>
+  (await exchangeTokens(h, code, verifier)).id_token;
 
 const decodeClaims = (jwt: string) =>
   JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
@@ -205,7 +209,7 @@ async function registerVerifiedPasswordUser(h: Harness, username: string, email:
     { origin: RP_ORIGIN },
   );
   expect(confirm.status).toBe(200);
-  const token = await exchange(h, regBody.code, verifier);
+  const { account_token: token } = await exchangeTokens(h, regBody.code, verifier);
   return { token, sub: String(decodeClaims(token).sub) };
 }
 
@@ -943,7 +947,11 @@ describe("security hardening regressions", () => {
       { origin: RP_ORIGIN },
     );
     expect(step2.status).toBe(200);
-    const mfaToken = await exchange(h, ((await step2.json()) as { code: string }).code, pair.verifier);
+    const { account_token: mfaToken } = await exchangeTokens(
+      h,
+      ((await step2.json()) as { code: string }).code,
+      pair.verifier,
+    );
 
     // Disabling TOTP rejects empty body (400) and wrong code (401), and accepts recovery code (200).
     const emptyDisable = await h.app.request("http://test.local/v1/inline/account/totp", {

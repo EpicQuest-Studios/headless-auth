@@ -165,10 +165,9 @@ paths:
         passkey on the same pairwise sub (create phase) — no recovery code is
         required and recovery codes are not rotated. The ceremony state is one
         server-side request driven through the two verify phases below; the
-        optional device_name is stored on the new credential. When
-        PASSWORD_AUTH_ENABLED is enabled, Authorization: Bearer <recent id_token>
-        from a password-issued token instead returns phase-2 registration options
-        immediately (the response includes stage=create) for the same user account.
+        optional device_name is stored on the new credential. With
+        Authorization: Bearer <account_token> the assert phase is skipped: the
+        response holds phase-2 registration options and stage=create.
       requestBody:
         required: true
         content:
@@ -251,13 +250,12 @@ paths:
       summary: list the signed-in account's credentials — user self-service
       description: >
         Browser-callable self-service endpoint. Authenticate with
-        Authorization: Bearer <id_token> verified against the service JWKS
-        (iss=API_ORIGIN, aud=CLIENT_ID, unexpired, resolving to an active
-        user). Returns the account's pairwise sub, username, email,
+        Authorization: Bearer <account_token>, resolving to an active user.
+        Returns the account's pairwise sub, username, email,
         emailVerified, hasPassword, and safe per-credential metadata (ids,
         device names, transports, backup flags, epoch-ms timestamps); public
         key material, counters, and password hashes are never exposed.
-      security: [{ bearerIdToken: [] }]
+      security: [{ accountToken: [] }]
       responses:
         '200':
           description: account credential inventory for the token's subject
@@ -271,17 +269,14 @@ paths:
       tags: [relying-party]
       summary: revoke one of the signed-in account's own passkeys — user self-service
       description: >
-        Removes the passkey so it can no longer authenticate. The bearer
-        id_token must carry a fresh auth_time claim (at most 900 seconds old);
-        stale tokens fail with 403 reauth_required — complete a fresh sign-in
-        and retry. Only credentials belonging to the token's subject are
+        Removes the passkey so it can no longer authenticate. Only credentials belonging to the token's subject are
         revocable. When the target is the final passkey, revocation is allowed
         only if the user still has another sign-in method: a password
         credential, or — when EMAIL_AUTH_ENABLED is on — a verified email
         address that can still receive sign-in OTP codes. Otherwise the
         endpoint returns 409 last_credential and full erasure remains
         DELETE /v1/inline/account.
-      security: [{ bearerIdToken: [] }]
+      security: [{ accountToken: [] }]
       parameters:
         - { name: credentialId, in: path, required: true, schema: { type: string } }
       responses:
@@ -308,9 +303,8 @@ paths:
         Atomically consumes all active recovery codes on the account and mints
         exactly ten fresh single-use pkr-… codes, returned once in this
         response — they are stored only as HMAC digests and cannot be fetched
-        again. The bearer id_token must carry a fresh auth_time claim (at most
-        900 seconds old); stale tokens fail with 403 reauth_required.
-      security: [{ bearerIdToken: [] }]
+        again.
+      security: [{ accountToken: [] }]
       responses:
         '200':
           description: ten fresh recovery codes, shown exactly once
@@ -326,10 +320,9 @@ paths:
       summary: start TOTP set-up — user self-service
       description: >
         Returns a new base32 secret and otpauth:// URI. Nothing is enforced
-        until /v1/inline/account/totp/confirm accepts a code. Requires a fresh
-        auth_time (at most 900 seconds old). Returns 404 feature_disabled unless
+        until /v1/inline/account/totp/confirm accepts a code. Returns 404 feature_disabled unless
         TOTP_ENABLED=true and 409 totp_already_enabled when TOTP is already on.
-      security: [{ bearerIdToken: [] }]
+      security: [{ accountToken: [] }]
       responses:
         '200':
           description: pending authenticator secret
@@ -342,7 +335,6 @@ paths:
                   secret: { type: string, description: base32 secret for manual entry }
                   otpauth_uri: { type: string, description: render as a QR code }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/ReauthRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: TOTP already enabled }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -352,9 +344,8 @@ paths:
       summary: confirm TOTP set-up with a code — user self-service
       description: >
         Turns TOTP on. Ten single-use recovery codes are returned once, only
-        when the account has no unused ones; existing codes stay valid. Requires
-        a fresh auth_time.
-      security: [{ bearerIdToken: [] }]
+        when the account has no unused ones; existing codes stay valid.
+      security: [{ accountToken: [] }]
       requestBody:
         required: true
         content:
@@ -379,7 +370,6 @@ paths:
                     maxItems: 10
                     items: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/ReauthRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: TOTP already enabled }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -388,9 +378,8 @@ paths:
       tags: [relying-party]
       summary: turn TOTP off — user self-service
       description: >
-        Requires a valid recent bearer id_token (auth_time <= 900s) and re-entry
-        of either a valid 6-digit TOTP code or a single-use pkr-… recovery code.
-      security: [{ bearerIdToken: [] }]
+        Requires re-entry of either a valid 6-digit TOTP code or a single-use pkr-… recovery code.
+      security: [{ accountToken: [] }]
       requestBody:
         required: true
         content:
@@ -399,8 +388,7 @@ paths:
       responses:
         '200': { description: TOTP disabled }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { description: missing/invalid id_token or invalid TOTP/recovery code, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { $ref: '#/components/responses/ReauthRequired' }
+        '401': { description: missing/invalid account token or invalid TOTP/recovery code, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/account:
@@ -408,7 +396,7 @@ paths:
       tags: [relying-party]
       summary: self-service account erasure — GDPR Art. 17
       description: >
-        Permanently erases the account identified by the bearer id_token's
+        Permanently erases the account identified by the account token's
         subject: the user row, passkey credentials, the password credential,
         recovery codes, email verification rows, and RBAC assignments are
         deleted (ON DELETE CASCADE); auth_requests.user_id and
@@ -417,11 +405,9 @@ paths:
         the same transaction and, when EVENT_WEBHOOK_URL/SECRET are
         configured, a signed user.erased security event is pushed to the
         webhook after commit; prior audit_events rows are intentionally
-        retained (they age out after 90 days). The id_token must carry a
-        fresh auth_time claim (at most 900 seconds old); stale tokens fail
-        with 403 reauth_required. This action is irreversible — relying
+        retained (they age out after 90 days). This action is irreversible — relying
         parties should clear their own session and user data afterwards.
-      security: [{ bearerIdToken: [] }]
+      security: [{ accountToken: [] }]
       responses:
         '200':
           description: account erased
@@ -504,14 +490,14 @@ paths:
       summary: set or replace the password on an existing user
       description: >
         Combined-account endpoint for passkey-first users. Authenticate either
-        with Authorization: Bearer <recent id_token> or with RP client
+        with Authorization: Bearer <account_token> or with RP client
         credentials plus the pairwise sub in the JSON body. May also set the
         canonical lowercase username. One users row can then sign in through
         either password or passkey ceremonies with the same pairwise sub.
-        Bearer tokens must satisfy the fresh auth_time window and MFA policy
-        when TOTP is enabled, and successful updates emit a password.set
+        Account tokens must come from a sign-in with the second factor when
+        TOTP is enabled. Successful updates emit a password.set
         security event webhook when configured.
-      security: [{ basicAuth: [] }, { bearerIdToken: [] }]
+      security: [{ basicAuth: [] }, { accountToken: [] }]
       requestBody:
         required: true
         content:
@@ -620,11 +606,11 @@ paths:
       tags: [relying-party]
       summary: start or resend email verification for an authenticated account
       description: >
-        Opt-in EMAIL_AUTH_ENABLED endpoint. Requires a bearer id_token, or RP
+        Opt-in EMAIL_AUTH_ENABLED endpoint. Requires an account token, or RP
         client credentials (HTTP Basic or JSON body) plus sub; there is no
         anonymous resend. Verification tokens are stored only as SHA-256 hashes
         and delivered as structured secrets through EmailProvider.
-      security: [{ basicAuth: [] }, { bearerIdToken: [] }]
+      security: [{ basicAuth: [] }, { accountToken: [] }]
       requestBody:
         required: true
         content:
@@ -633,7 +619,7 @@ paths:
       responses:
         '202': { description: verification request accepted, content: { application/json: { schema: { $ref: '#/components/schemas/OkResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { description: missing or invalid id_token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: email already belongs to another user, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -643,14 +629,14 @@ paths:
       tags: [relying-party]
       summary: consume an email verification challenge and mark the email verified
       description: >
-        Requires the account that requested the verification: a bearer id_token,
+        Requires the account that requested the verification: an account token,
         or RP client credentials (HTTP Basic or JSON body) plus sub. The emailed
         code alone is not accepted, and a code issued to another account returns
         400 invalid_code without being consumed.
         Atomically consumes the purpose=verify_email token. If another user
         already owns the verified email the transaction fails with 409 conflict;
         unverified email is never used to merge or link identities.
-      security: [{ basicAuth: [] }, { bearerIdToken: [] }]
+      security: [{ basicAuth: [] }, { accountToken: [] }]
       requestBody:
         required: true
         content:
@@ -659,7 +645,7 @@ paths:
       responses:
         '200': { description: email verified, content: { application/json: { schema: { $ref: '#/components/schemas/EmailVerifyConfirmResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { description: missing or invalid id_token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: verified email conflict, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -701,6 +687,8 @@ paths:
         Accepts application/json or application/x-www-form-urlencoded. Client
         authentication is required either in the body or with HTTP Basic auth.
         The authorization code is consumed atomically and cannot be replayed.
+        Pass scope=account only for the account settings page: it adds an
+        account_token that lets its holder manage, and delete, the account.
       security: [{ basicAuth: [] }]
       requestBody:
         required: true
@@ -727,12 +715,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [id_token, assertion, token_type, expires_in]
+                required: [id_token, token_type, expires_in]
                 properties:
                   id_token: { type: string, description: ES256 JWT with pairwise sub and optional preferred_username/ctx_hash/email/roles/groups claims }
-                  assertion: { type: string, description: same JWT, retained as a compatibility alias }
                   token_type: { type: string, enum: [Bearer] }
                   expires_in: { type: integer, enum: [120] }
+                  account_token: { type: string, description: "only with scope=account; bearer token for /v1/inline/account/* and the other endpoints marked accountToken" }
+                  account_token_expires_in: { type: integer, description: seconds left of the 15 minutes since the sign-in }
         '400': { $ref: '#/components/responses/InvalidGrant' }
         '401': { $ref: '#/components/responses/InvalidClient' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -1638,7 +1627,7 @@ components:
       type: object
       required: [password]
       properties:
-        sub: { type: string, description: required with RP client credentials; optional consistency check with bearer id_token }
+        sub: { type: string, description: required with RP client credentials; optional consistency check with an account token }
         username: { type: string, pattern: '^[a-z0-9_.-]{3,32}$' }
         password: { type: string, minLength: 1, maxLength: 128, format: password }
         client_id: { type: string }
@@ -1737,6 +1726,7 @@ components:
         client_secret: { type: string, minLength: 8 }
         redirect_uri: { type: string, format: uri }
         code_verifier: { type: string, minLength: 43, maxLength: 128 }
+        scope: { type: string, maxLength: 256, description: space-separated; account adds an account_token to the response }
     EmailTestRequest:
       type: object
       required: [to]
@@ -1807,7 +1797,7 @@ components:
       type: object
       required: [sub, username, email, emailVerified, hasPassword, totpEnabled, credentials]
       properties:
-        sub: { type: string, description: pairwise subject from the bearer id_token }
+        sub: { type: string, description: pairwise subject from the account token }
         username: { type: string, nullable: true }
         email: { type: string, nullable: true }
         emailVerified: { type: boolean }
@@ -2094,7 +2084,7 @@ components:
             properties:
               requestId: { type: string, format: uuid }
               bindToken: { type: string, description: must be returned by the same caller at verify time }
-              stage: { type: string, enum: [create], description: present when bearer id_token authentication skips the initial passkey assertion }
+              stage: { type: string, enum: [create], description: present when an account token skips the initial passkey assertion }
               options: { type: object, description: WebAuthn creation or request options JSON }
     InlineComplete:
       description: verified ceremony
@@ -2204,7 +2194,7 @@ components:
       description: resource not found
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     ReauthRequired:
-      description: bearer id_token auth_time is older than 900 seconds; complete a fresh sign-in and retry
+      description: the account has TOTP enabled and the account token comes from a sign-in without it; sign in again with the second factor
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     LastCredential:
       description: refusing to revoke the last remaining sign-in credential
@@ -2221,8 +2211,8 @@ components:
       type: http
       scheme: bearer
       description: OPERATOR_TOKEN bearer credential for the server-to-server operator management surface
-    bearerIdToken:
+    accountToken:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: recent ES256 id_token issued by this service
+      description: account_token from POST /v1/token with scope=account; expires 15 minutes after the sign-in. An id_token is not accepted.

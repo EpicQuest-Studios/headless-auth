@@ -353,7 +353,8 @@ describe("PostgreSQL shared rate limiter", () => {
 const TEST_POSTGRES_URL = process.env.TEST_POSTGRES_URL;
 const describePostgres = TEST_POSTGRES_URL ? describe : describe.skip;
 
-describePostgres("PostgreSQL integration (TEST_POSTGRES_URL)", () => {
+// Every createDb reconciles the whole schema, which takes seconds on a busy machine.
+describePostgres("PostgreSQL integration (TEST_POSTGRES_URL)", { timeout: 30_000 }, () => {
   it("applies status changes and password upgrades once", async () => {
     const db = await createDb(TEST_POSTGRES_URL!, { postgresPoolMax: 4 });
     try {

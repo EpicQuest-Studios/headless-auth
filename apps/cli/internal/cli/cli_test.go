@@ -401,8 +401,8 @@ func TestUsersGetAndVerifyEmailCommands(t *testing.T) {
 	}
 }
 
-func TestAccountSelfServiceCommandsUseIdToken(t *testing.T) {
-	idToken := "test-id-token.jwt"
+func TestAccountSelfServiceCommandsUseAccountToken(t *testing.T) {
+	accountToken := "test-account-token.jwt"
 	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/inline/account/credentials":
@@ -423,30 +423,30 @@ func TestAccountSelfServiceCommandsUseIdToken(t *testing.T) {
 	})
 	configPath := filepath.Join(t.TempDir(), "config.json")
 
-	creds := runTestCLI(t, h, append(baseArgs(h), "account", "credentials", "--id-token", idToken), nil, configPath)
+	creds := runTestCLI(t, h, append(baseArgs(h), "account", "credentials", "--account-token", accountToken), nil, configPath)
 	if creds.code != 0 || !strings.Contains(creds.stdout, "sub: sub-1") || !strings.Contains(creds.stdout, "cred-1") {
 		t.Fatalf("account credentials: code=%d stdout=%q stderr=%q", creds.code, creds.stdout, creds.stderr)
 	}
-	if got := h.requests[0].auth; got != "Bearer "+idToken {
-		t.Fatalf("account credentials auth = %q, want bearer id_token", got)
+	if got := h.requests[0].auth; got != "Bearer "+accountToken {
+		t.Fatalf("account credentials auth = %q, want bearer account token", got)
 	}
-	// HEADLESS_AUTH_ID_TOKEN supplies the credential when --id-token is omitted.
-	envCreds := runTestCLI(t, h, append(baseArgs(h), "account", "credentials"), map[string]string{"HEADLESS_AUTH_ID_TOKEN": "env-token"}, configPath)
+	// HEADLESS_AUTH_ACCOUNT_TOKEN supplies the credential when --account-token is omitted.
+	envCreds := runTestCLI(t, h, append(baseArgs(h), "account", "credentials"), map[string]string{"HEADLESS_AUTH_ACCOUNT_TOKEN": "env-token"}, configPath)
 	if envCreds.code != 0 {
 		t.Fatalf("account credentials via env: code=%d stderr=%q", envCreds.code, envCreds.stderr)
 	}
 	if got := h.requests[len(h.requests)-1].auth; got != "Bearer env-token" {
-		t.Fatalf("env id_token auth = %q", got)
+		t.Fatalf("env account token auth = %q", got)
 	}
-	revoke := runTestCLI(t, h, append(baseArgs(h), "account", "revoke", "cred-1", "--id-token", idToken), nil, configPath)
+	revoke := runTestCLI(t, h, append(baseArgs(h), "account", "revoke", "cred-1", "--account-token", accountToken), nil, configPath)
 	if revoke.code != 0 || !strings.Contains(revoke.stdout, "remainingCredentials: 0") {
 		t.Fatalf("account revoke: code=%d stdout=%q stderr=%q", revoke.code, revoke.stdout, revoke.stderr)
 	}
-	rotate := runTestCLI(t, h, append(baseArgs(h), "account", "rotate-recovery-codes", "--id-token", idToken), nil, configPath)
+	rotate := runTestCLI(t, h, append(baseArgs(h), "account", "rotate-recovery-codes", "--account-token", accountToken), nil, configPath)
 	if rotate.code != 0 || !strings.Contains(rotate.stdout, "pkr_one") || !strings.Contains(rotate.stdout, "pkr_two") {
 		t.Fatalf("account rotate: code=%d stdout=%q stderr=%q", rotate.code, rotate.stdout, rotate.stderr)
 	}
-	deleted := runTestCLI(t, h, append(baseArgs(h), "account", "delete", "--id-token", idToken), nil, configPath)
+	deleted := runTestCLI(t, h, append(baseArgs(h), "account", "delete", "--account-token", accountToken), nil, configPath)
 	if deleted.code != 0 || !strings.Contains(deleted.stdout, "account erased") {
 		t.Fatalf("account delete: code=%d stdout=%q stderr=%q", deleted.code, deleted.stdout, deleted.stderr)
 	}
@@ -463,31 +463,31 @@ func TestAccountSelfServiceCommandsUseIdToken(t *testing.T) {
 			t.Fatalf("request %d = %s, want %s", i, got, want[i])
 		}
 	}
-	if strings.Contains(creds.stdout+creds.stderr+revoke.stdout+rotate.stdout+deleted.stdout, idToken) {
-		t.Fatal("CLI output leaks id_token")
+	if strings.Contains(creds.stdout+creds.stderr+revoke.stdout+rotate.stdout+deleted.stdout, accountToken) {
+		t.Fatal("CLI output leaks account token")
 	}
 
 	missing := runTestCLI(t, h, append(baseArgs(h), "account", "credentials"), nil, configPath)
-	if missing.code != 2 || !strings.Contains(missing.stderr, "HEADLESS_AUTH_ID_TOKEN") {
+	if missing.code != 2 || !strings.Contains(missing.stderr, "HEADLESS_AUTH_ACCOUNT_TOKEN") {
 		t.Fatalf("account without token: code=%d stderr=%q", missing.code, missing.stderr)
 	}
-	unknown := runTestCLI(t, h, append(baseArgs(h), "account", "explode", "--id-token", idToken), nil, configPath)
+	unknown := runTestCLI(t, h, append(baseArgs(h), "account", "explode", "--account-token", accountToken), nil, configPath)
 	if unknown.code != 2 || !strings.Contains(unknown.stderr, "unknown account action") {
 		t.Fatalf("account unknown action: code=%d stderr=%q", unknown.code, unknown.stderr)
 	}
 }
 
-func TestAccountErrorOutputRedactsIdToken(t *testing.T) {
-	idToken := "echoed-id-token"
+func TestAccountErrorOutputRedactsAccountToken(t *testing.T) {
+	accountToken := "echoed-account-token"
 	h := newCLIHarness(t, func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(t, w, 500, map[string]any{"error": map[string]string{"code": "echo", "message": "echo " + idToken}})
+		jsonResponse(t, w, 500, map[string]any{"error": map[string]string{"code": "echo", "message": "echo " + accountToken}})
 	})
-	result := runTestCLI(t, h, []string{"--url", h.server.URL, "account", "credentials", "--id-token", idToken}, nil, filepath.Join(t.TempDir(), "config.json"))
+	result := runTestCLI(t, h, []string{"--url", h.server.URL, "account", "credentials", "--account-token", accountToken}, nil, filepath.Join(t.TempDir(), "config.json"))
 	if result.code == 0 {
 		t.Fatal("expected failure")
 	}
-	if strings.Contains(result.stderr+result.stdout, idToken) {
-		t.Fatalf("CLI output leaks id_token: %q %q", result.stderr, result.stdout)
+	if strings.Contains(result.stderr+result.stdout, accountToken) {
+		t.Fatalf("CLI output leaks account token: %q %q", result.stderr, result.stdout)
 	}
 	if !strings.Contains(result.stderr, "echo") {
 		t.Fatalf("stderr lost server code: %q", result.stderr)
