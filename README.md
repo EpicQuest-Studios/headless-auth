@@ -458,7 +458,8 @@ See [.env.example](.env.example). Important values:
 | `DATABASE_URL` | `./data/headless-auth.db` | SQLite path, `file:` URI, `:memory:`, or `postgres://` / `postgresql://` URL |
 | `DB_POOL_MAX` | `10` | PostgreSQL pool size per pod (1-100; unused for SQLite) |
 | `DB_SCHEMA` | `public` | required PostgreSQL `current_schema()` at bootstrap; startup refuses when the database user's search_path resolves elsewhere. The role also needs `CREATE ON DATABASE` for the reconciler's scratch schema |
-| `RP_ID` | `localhost` | configured-mode WebAuthn relying-party ID / parent domain |
+| `TOKEN_RATE_LIMIT_PER_MINUTE` | `3000` | `/v1/token` calls allowed per minute from one address, 1-1000000; raise it if one backend handles more than 50 sign-ins a second |
+| `RP_ID` | `localhost` | configured-mode WebAuthn relying-party ID / parent domain; startup fails when an allowed origin is neither this host nor a subdomain of it |
 | `RP_ID_MODE` | `origin` | `origin` derives rpId from `redirect_uri`; `configured` validates against `RP_ID` |
 | `RP_NAME` | `headless-auth` | relying-party display name in WebAuthn registration options |
 | `API_ORIGIN` | `http://localhost:3000` | JWT issuer and public API origin |

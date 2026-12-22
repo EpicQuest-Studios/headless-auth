@@ -165,9 +165,9 @@ Mine the assertion before trusting it for high-value operations:
   reject a replayed token used to bootstrap additional sessions.
 - **`rid`** — the `auth_request` id behind the assertion, useful for
   correlating a session back to its originating ceremony in the audit log.
-- **`ctx_hash` / `act`** — when you bind a transaction payload at ceremony
-  init (`action_context`) or mint a delegated token (`actor`), verify these
-  on the sensitive action itself rather than trusting a session note.
+- **`ctx_hash`** — when you bind a transaction payload at ceremony init
+  (`action_context`), verify it on the sensitive action itself rather than
+  trusting a session note.
 
 ### 4. Audit-driven eviction
 

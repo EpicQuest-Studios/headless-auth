@@ -82,3 +82,19 @@ describe("passkey options rate limit", () => {
     expect(verifies.indexOf(429)).toBe(30);
   });
 });
+
+describe("token rate limit", () => {
+  it("follows TOKEN_RATE_LIMIT_PER_MINUTE and leaves operator endpoints at 300", async () => {
+    const { env, db } = await createTestHarness({ TOKEN_RATE_LIMIT_PER_MINUTE: 305 });
+    const app = buildApp({ env, db });
+    const statuses: number[] = [];
+    for (let i = 0; i < 306; i++) statuses.push((await jsonRequest(app, "/v1/token", {})).status);
+    expect(statuses.indexOf(429)).toBe(305);
+
+    const operator: number[] = [];
+    for (let i = 0; i < 301; i++) {
+      operator.push((await app.request("http://test.local/v1/stats")).status);
+    }
+    expect(operator.indexOf(429)).toBe(300);
+  });
+});

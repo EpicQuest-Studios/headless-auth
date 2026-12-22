@@ -72,7 +72,7 @@ def verify_id_token(id_token: str, nonce: str) -> dict:
         issuer=API_URL,
     )
     # claims: sub (pairwise), jti, rid, auth_time, acr, amr; optional
-    # preferred_username, email/email_verified, roles, groups, ctx_hash, act.
+    # preferred_username, email/email_verified, roles, groups, ctx_hash.
     if claims.get("nonce") != nonce:
         raise ValueError("nonce mismatch")
     return claims

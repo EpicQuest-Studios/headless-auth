@@ -426,8 +426,8 @@ export function buildApp(
 
   app.use("/v1/*", async (c, next) => {
     if (c.req.path === "/v1/elements.js" || c.req.method === "OPTIONS") return next();
+    const token = c.req.path === "/v1/token";
     const serverToServer =
-      c.req.path === "/v1/token" ||
       c.req.path === "/v1/users" ||
       c.req.path === "/v1/audit" ||
       c.req.path === "/v1/stats" ||
@@ -441,7 +441,13 @@ export function buildApp(
     // Passkey autofill asks for options on each of them.
     const pageLoad =
       c.req.path === "/v1/inline/config" || c.req.path === "/v1/inline/auth/options";
-    const limit = serverToServer ? 300 : pageLoad ? 120 : 30;
+    const limit = token
+      ? deps.env.TOKEN_RATE_LIMIT_PER_MINUTE
+      : serverToServer
+        ? 300
+        : pageLoad
+          ? 120
+          : 30;
     if (limiter) {
       const bucketPath = pageLoad ? c.req.path : c.req.path.split("/").slice(0, 4).join("/");
       const remaining = await limiter.check(`${extractIp(c)}:${bucketPath}`, limit, 60);

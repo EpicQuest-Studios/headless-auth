@@ -81,6 +81,7 @@ Changing the password does not.
 - Request bodies are limited to 64 KiB (`413 payload_too_large`), and a global
   per-IP limiter caps `/v1/*` at 30 req/min for browser-callable paths and
   300 req/min for server-to-server paths, before any per-route limits below.
+  `/v1/token` has its own cap, `TOKEN_RATE_LIMIT_PER_MINUTE` (3000 by default).
 
 ## 1. Adding another passkey
 
@@ -850,7 +851,7 @@ so two simultaneous deletes cannot both pass the guard.
 | --- | --- | --- |
 | `/v1/inline/recover/options` | 10 per IP | 600 s |
 | `/v1/inline/password/reset/start` | 10 per IP + 5 per email | 600 s |
-| `/v1/inline/password/reset/confirm` | 10 per IP + 5 per email | 600 s |
+| `/v1/inline/password/reset/confirm` | 10 per IP | 600 s |
 | `/v1/inline/email/verify/start` | 10 per IP (not with RP credentials) + 5 per email | 600 s |
 | `/v1/inline/email/verify/confirm` | 10 per IP (not with RP credentials) + 5 per account | 600 s |
 | `/v1/inline/email/login/start` | 10 per IP + 5 per email | 600 s |

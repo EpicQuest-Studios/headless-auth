@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadConfigFile, loadEnv } from "../src/index.js";
+import { envSchema, loadConfigFile, loadEnv } from "../src/index.js";
 
 const tempDirs: string[] = [];
 
@@ -20,6 +21,26 @@ afterEach(() => {
     const dir = tempDirs.pop();
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("infra/kubernetes/config.example.yaml", () => {
+  it("starts in production with only the secrets added", () => {
+    const example = fileURLToPath(
+      new URL("../../../infra/kubernetes/config.example.yaml", import.meta.url),
+    );
+    const secret = "example-secret-0123456789-abcdef";
+    const env = envSchema.parse({
+      ...loadConfigFile(example),
+      DATABASE_URL: "postgres://user:pass@db/auth",
+      CLIENT_SECRET: secret,
+      OPERATOR_TOKEN: secret,
+      APP_SUB_PEPPER: secret,
+      JWKS_ENCRYPTION_KEY: secret,
+    });
+    expect(env.NODE_ENV).toBe("production");
+    expect(env.RP_ID).toBe("example.com");
+    expect(env.TOKEN_RATE_LIMIT_PER_MINUTE).toBe(3000);
+  });
 });
 
 describe("loadConfigFile", () => {

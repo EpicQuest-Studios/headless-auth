@@ -532,6 +532,21 @@ describe("username, email, and password authentication foundations", () => {
     expect(statuses[5]).toBe(429);
   });
 
+  it("does not let junk confirmations from other addresses block a password reset", async () => {
+    const h = await createHarness({ CLIENT_IP_HEADER: "x-real-ip" }, { rateLimiter: true });
+    const confirm = (ip: string, token: string) =>
+      jsonRequest(
+        h.app,
+        "/v1/inline/password/reset/confirm",
+        { email: "victim@example.com", token, password: PASSWORD2 },
+        { origin: RP_ORIGIN, headers: { "x-real-ip": ip } },
+      );
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await confirm("203.0.113.1", `prt_junk${i}`)).status);
+    expect(statuses).toEqual([...Array(10).fill(400), 429]);
+    expect((await confirm("203.0.113.2", "prt_junk")).status).toBe(400);
+  });
+
   it("advertises password and email endpoints when enabled", async () => {
     const h = await createHarness();
     const discovery = await (await h.app.request("http://test.local/.well-known/oauth-authorization-server")).json() as Record<string, unknown>;

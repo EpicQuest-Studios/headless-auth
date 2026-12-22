@@ -144,6 +144,9 @@ export const envSchema = z
     DATABASE_URL: z.string().min(1).default("./data/headless-auth.db"),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
 
+    /** Sign-ins (code exchanges) a backend may make per minute from one address. */
+    TOKEN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(1_000_000).default(3000),
+
     RP_ID: z.string().min(1).default("localhost"),
     RP_ID_MODE: z.enum(["origin", "configured"]).default("origin"),
     RP_NAME: z.string().min(1).default("headless-auth"),
@@ -267,6 +270,21 @@ export const envSchema = z
         path: ["ALLOWED_ORIGINS"],
         message: err instanceof Error ? err.message : "invalid ALLOWED_ORIGINS",
       });
+    }
+
+    // Browsers refuse a passkey whose RP ID is not the page's host or a parent of it.
+    if (val.RP_ID_MODE === "configured") {
+      const rpId = val.RP_ID.toLowerCase();
+      const outside = allowedOrigins.filter(
+        ({ host }) => host !== rpId && !host.endsWith(`.${rpId}`),
+      );
+      if (outside.length > 0) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["RP_ID"],
+          message: `RP_ID ${val.RP_ID} must be the host, or a parent domain, of every allowed origin; it does not cover ${outside.map(({ origin }) => origin).join(", ")}`,
+        });
+      }
     }
 
     try {

@@ -21,6 +21,8 @@ server:
   # Single header your ingress/reverse proxy overwrites with the client IP.
   # Leave unset for direct connections.
   clientIpHeader: x-real-ip
+  # /v1/token calls allowed per minute from one address (your backend).
+  tokenRateLimitPerMinute: 3000
 
 database:
   # Keep DATABASE_URL in secrets/env because PostgreSQL URLs embed credentials.
@@ -28,7 +30,8 @@ database:
   poolMax: 10
 
 auth:
-  rpId: auth.example.com
+  # The domain passkeys belong to: every allowed origin must be it or a subdomain.
+  rpId: example.com
   rpIdMode: configured
   rpName: Acme
   apiOrigin: https://auth.example.com

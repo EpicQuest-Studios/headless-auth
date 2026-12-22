@@ -117,7 +117,7 @@ public final class HeadlessAuthTokenVerifier {
   static JWTClaimsSet verifyIdToken(String idToken, String nonce) throws Exception {
     JWTClaimsSet claims = JWT_PROCESSOR.process(idToken, null);
     // claims: sub (pairwise), jti, rid, auth_time, acr, amr; optional
-    // preferred_username, email/email_verified, roles, groups, ctx_hash, act.
+    // preferred_username, email/email_verified, roles, groups, ctx_hash.
     if (!nonce.equals(claims.getStringClaim("nonce"))) {
       throw new IllegalArgumentException("nonce mismatch");
     }

@@ -34,6 +34,49 @@ describe("authentication foundation environment configuration", () => {
     expect(envSchema.safeParse({ ...base, RP_ID_MODE: "parent" }).success).toBe(false);
   });
 
+  it("refuses configured mode when an allowed origin is outside RP_ID", () => {
+    const configured = { ...base, RP_ID_MODE: "configured", RP_ID: "auth.example.com" };
+    const wrong = envSchema.safeParse({
+      ...configured,
+      ALLOWED_ORIGINS: "https://auth.example.com,https://app.example.com",
+    });
+    expect(wrong.success).toBe(false);
+    expect(wrong.error?.issues).toEqual([
+      expect.objectContaining({
+        path: ["RP_ID"],
+        message: expect.stringContaining("https://app.example.com"),
+      }),
+    ]);
+    // A shared suffix is not a parent domain.
+    expect(
+      envSchema.safeParse({
+        ...configured,
+        RP_ID: "example.com",
+        ALLOWED_ORIGINS: "https://notexample.com",
+      }).success,
+    ).toBe(false);
+    expect(
+      envSchema.safeParse({
+        ...configured,
+        RP_ID: "Example.com",
+        ALLOWED_ORIGINS: "https://example.com,https://app.example.com",
+      }).success,
+    ).toBe(true);
+    // Origin mode ignores RP_ID.
+    expect(
+      envSchema.safeParse({ ...base, RP_ID: "auth.example.com", ALLOWED_ORIGINS: "https://app.example.com" })
+        .success,
+    ).toBe(true);
+  });
+
+  it("caps /v1/token at 3000 requests a minute unless configured", () => {
+    expect(envSchema.parse(base).TOKEN_RATE_LIMIT_PER_MINUTE).toBe(3000);
+    expect(
+      envSchema.parse({ ...base, TOKEN_RATE_LIMIT_PER_MINUTE: "50" }).TOKEN_RATE_LIMIT_PER_MINUTE,
+    ).toBe(50);
+    expect(envSchema.safeParse({ ...base, TOKEN_RATE_LIMIT_PER_MINUTE: "0" }).success).toBe(false);
+  });
+
   it.each([
     ["false", false],
     ["0", false],

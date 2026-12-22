@@ -617,13 +617,9 @@ export function passwordRoutes(deps: AppDeps) {
     const email = normalizeEmail(body.email);
     if (
       await rateLimitExceeded(deps, c, [
+        // No limit per email: the code cannot be guessed, and anyone could use the
+        // owner's attempts up.
         { key: "password-reset-confirm", limit: 10, windowSeconds: 600 },
-        {
-          key: `password-reset-confirm:${hashIdentifier(email)}`,
-          limit: 5,
-          windowSeconds: 600,
-          perIp: false,
-        },
       ])
     ) {
       c.header("retry-after", "600");

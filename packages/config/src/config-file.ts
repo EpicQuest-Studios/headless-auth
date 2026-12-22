@@ -26,6 +26,7 @@ const NESTED_KEY_MAP: Readonly<Record<string, keyof Env>> = {
   "server.port": "PORT",
   "server.bindHost": "BIND_HOST",
   "server.clientIpHeader": "CLIENT_IP_HEADER",
+  "server.tokenRateLimitPerMinute": "TOKEN_RATE_LIMIT_PER_MINUTE",
   "database.schema": "DB_SCHEMA",
   "database.poolMax": "DB_POOL_MAX",
   "auth.rpId": "RP_ID",

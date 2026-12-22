@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { listUsers } from "@headless-auth/db";
+import { buildApp } from "../src/app.js";
 import { pairwiseSubForUser } from "../src/lib/user-resolution.js";
 import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
 
@@ -77,7 +78,6 @@ const CONFIGURED_ALLOWED_ORIGINS = [
   APP_ORIGIN,
   ACME_ORIGIN,
   PARENT_ORIGIN,
-  EVIL_ORIGIN,
 ].join(",");
 
 beforeEach(() => {
@@ -260,7 +260,10 @@ describe("RP_ID_MODE", () => {
   });
 
   it("rejects allowlisted hosts outside the configured parent domain", async () => {
-    const h = await configuredHarness();
+    const base = await configuredHarness();
+    // Startup refuses this setting, so put it past the check to test the request guard.
+    const env = { ...base.env, ALLOWED_ORIGINS: `${CONFIGURED_ALLOWED_ORIGINS},${EVIL_ORIGIN}` };
+    const h = { ...base, env, app: buildApp({ env, db: base.db }, { rateLimiter: false }) };
     const evil = await jsonRequest(h.app, "/v1/inline/auth/options", {
       client_id: h.env.CLIENT_ID,
       redirect_uri: `${EVIL_ORIGIN}/callback`,
