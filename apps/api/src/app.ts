@@ -181,7 +181,9 @@ login so that other people's wrong guesses cannot lock this device out.
 EMAIL_AUTH_ENABLED=true exposes POST /v1/inline/email/verify/start and confirm plus
 POST /v1/inline/email/login/start and confirm. Unverified email never signs in or
 links identities. Both verify steps need an account token or RP credentials+sub;
-the emailed code alone is not accepted. Passwordless email login dispatches a one-time eml_… code only
+the emailed code alone is not accepted. Sign-up and verify/start answer the same
+when the email belongs to another account: it is not attached, no code is sent, and
+its owner is told by mail. Passwordless email login dispatches a one-time eml_… code only
 for active users with verified email while the start endpoint returns generic 202
 responses. Password-issued id_tokens use acr urn:headless-auth:acr:password and amr
 ["pwd"], email-OTP id_tokens use acr urn:headless-auth:acr:email and amr ["otp"];

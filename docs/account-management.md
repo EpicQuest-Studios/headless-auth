@@ -195,6 +195,16 @@ account's username, email or `RP_NAME`, with digits or symbols around them
 password per line, such as a list of leaked passwords. The check applies to new
 passwords only; existing and imported ones keep working.
 
+**Sign-up with an email.** `POST /v1/inline/password/register` never says that an
+email belongs to someone else. A taken address gets the same `201` as a free one
+and the person is signed in to a new account, but the address is not attached to
+it. Its owner gets an `address_in_use` email instead of a code, at most once a day.
+So after sign-up, don't tell people their email is confirmed or unused: say that a
+code is on its way and that they should check their inbox. Someone who forgot they
+already had an account ends up with a second, empty one; the email tells them to
+use the first. A taken **username** is still reported (`409 username_taken`).
+Without `EMAIL_AUTH_ENABLED` the email is ignored, so ask for a username.
+
 **Known devices.** Someone who guesses wrong passwords can use up an account's
 sign-in limit. So that this doesn't lock out the owner, password sign-in,
 sign-up and reset confirm return a `device_token`. Keep it on the device and send
@@ -289,8 +299,9 @@ after `EMAIL_VERIFICATION_TTL_SECONDS`.
 
 Verifying writes `email` + `email_verified_at` onto the user row, which makes
 the address usable for password login, password reset, and email OTP login.
-Unverified email is never used to link identities; if another user already
-owns the verified address the request fails with `409 conflict`.
+Unverified email is never used to link identities. If the address belongs to
+another account, start answers as usual but sends no code: the owner gets an
+`address_in_use` email instead.
 
 Both steps act on one account and need proof of it — the emailed code only shows
 who reads the inbox. Without that proof, someone could register with your user's
@@ -319,7 +330,7 @@ curl -X POST http://localhost:3000/v1/inline/email/verify/confirm \
   -u "$CLIENT_ID:$CLIENT_SECRET" -H "content-type: application/json" \
   -d '{"sub":"…pairwise sub…","email":"alice@example.com","token":"evt_…"}'
 # → 200 { "ok": true, "email": "alice@example.com", "email_verified": true }
-# → 400 invalid_code | 401 no account proof | 409 conflict (verified elsewhere)
+# → 400 invalid_code | 401 no account proof | 409 conflict (verified elsewhere since)
 ```
 
 ### Passwordless email OTP login — `POST /v1/inline/email/login/start` → `/confirm`
@@ -487,6 +498,7 @@ When something about an account changes, its owner gets an email, so a stranger 
 | `passkey_removed` | a passkey was removed, by the user or an operator |
 | `account_recovered` | a recovery code was used (one mail, also covering what recovery removed) |
 | `totp_disabled` | TOTP was turned off, by the user or an operator |
+| `address_in_use` | someone tried to use the address for another account; at most once a day |
 
 Notices go only to a **verified** address, so accounts without one get none, and they need a mail provider but not
 `EMAIL_AUTH_ENABLED`. They have no code and no link, which also makes a fake one easier to spot. They are queued in

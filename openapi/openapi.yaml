@@ -456,7 +456,10 @@ paths:
         Limited to 10 requests per IP per 10 minutes before proof-of-work; when an
         email is given and email authentication is enabled, also limited to 5 per
         normalized email per 10 minutes across all IPs after proof-of-work,
-        because each registration queues a verification mail to that address.
+        because each registration queues a mail to that address.
+        An email that belongs to another account gets the same 201 answer as a
+        free one: it is not attached, and its owner is told by mail. Without
+        EMAIL_AUTH_ENABLED the email is ignored.
       requestBody:
         required: true
         content:
@@ -472,7 +475,7 @@ paths:
         '401': { $ref: '#/components/responses/InvalidClient' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: feature_disabled when password authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: username_taken or email_taken, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: username_taken, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/password/login:
     post:
@@ -632,7 +635,9 @@ paths:
         Opt-in EMAIL_AUTH_ENABLED endpoint. Requires an account token, or RP
         client credentials (HTTP Basic or JSON body) plus sub; there is no
         anonymous resend. Verification tokens are stored only as SHA-256 hashes
-        and delivered as structured secrets through EmailProvider.
+        and delivered as structured secrets through EmailProvider. An email that
+        belongs to another account gets the same 202: no code is sent, and its
+        owner is told by mail.
       security: [{ basicAuth: [] }, { accountToken: [] }]
       requestBody:
         required: true
@@ -645,7 +650,6 @@ paths:
         '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: email already belongs to another user, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/email/verify/confirm:
     post:
@@ -671,7 +675,7 @@ paths:
         '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: feature_disabled when email authentication is disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: verified email conflict, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'conflict: the address was verified on another account after this code was sent', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/pow/challenge:
     post:
