@@ -401,7 +401,7 @@ export function passwordRoutes(deps: AppDeps) {
       );
       return c.json(err("invalid_credentials", "invalid username, email, or password"), 401);
     }
-    // Imported bcrypt hashes move to argon2id once the password is known.
+    // Imported bcrypt and weak argon2id hashes are replaced once the password is known.
     if (credential && passwordHashNeedsUpgrade(body.password, credential.password_hash)) {
       await replacePasswordHash(
         deps.db,

@@ -712,8 +712,13 @@ a row is invalid. Running a file again is safe; users that exist are reported as
 `conflict`. If a run was cut off, find a missing `sub` with `GET /v1/users/resolve`.
 
 - `password_hash` takes bcrypt (`$2a$`, `$2b$`, `$2y$`, cost 4–14) or an argon2id
-  PHC string. bcrypt hashes become argon2id at the user's next password sign-in.
-  Passwords over 72 bytes stay on bcrypt, which ignores everything past that.
+  PHC string. bcrypt and weak argon2id hashes are replaced with our own argon2id
+  settings at the user's next password sign-in. Passwords over 72 bytes stay on
+  bcrypt, which ignores everything past that.
+- argon2id settings are limited, because anyone can trigger a check by typing a
+  password: memory up to 256 MiB, memory × passes up to 768 MiB, parallelism up to
+  8, and a hash of at least 16 bytes. Anything else is `unsupported_password_hash`;
+  import that user without it and let them reset the password.
 - An email needs `"email_verified": true`. Set it only if your old system really
   verified the address: it is a way to sign in.
 - Every user needs a sign-in method that is enabled here: a password, or a

@@ -87,7 +87,39 @@ describe("password hashing primitives", () => {
     expect(imported?.algorithm).toBe("argon2id");
     expect(await verifyPassword("imported password", imported!.hash)).toBe(true);
     expect(await verifyPassword("other", imported!.hash)).toBe(false);
-    expect(passwordHashNeedsUpgrade("imported password", imported!.hash)).toBe(false);
+  });
+
+  const SALT = "A".repeat(22);
+  const TAG = "A".repeat(43);
+
+  it("limits what one check of an imported argon2id hash may cost", async () => {
+    const imported = (settings: string, tag = TAG) =>
+      parseImportedPasswordHash(`$argon2id$v=19$${settings}$${SALT}$${tag}`);
+    // Common presets, up to libsodium's "moderate".
+    for (const settings of ["m=65536,t=3,p=4", "m=65536,t=12,p=1", "m=262144,t=3,p=1", "m=47104,t=1,p=8"]) {
+      expect(imported(settings), settings).not.toBeNull();
+    }
+    for (const settings of ["m=262145,t=1,p=1", "m=262144,t=4,p=1", "m=65536,t=13,p=1", "m=65536,t=3,p=9"]) {
+      expect(imported(settings), settings).toBeNull();
+    }
+    expect(imported("m=19456,t=2,p=1", "A".repeat(22))).not.toBeNull();
+    expect(imported("m=19456,t=2,p=1", "A".repeat(20))).toBeNull();
+
+    // Also at sign-in, for a hash that got into the database another way.
+    const tooBig = argon2idPhc("right password", { m: 262_152, t: 1, p: 1 });
+    expect(await verifyPassword("right password", tooBig)).toBe(false);
+  });
+
+  it("upgrades argon2id hashes weaker than the recommended minimum, and no others", async () => {
+    const upgrade = (settings: string) =>
+      passwordHashNeedsUpgrade("any password", `$argon2id$v=19$${settings}$${SALT}$${TAG}`);
+    for (const settings of ["m=1024,t=1,p=1", "m=19456,t=1,p=1", "m=4096,t=100,p=1"]) {
+      expect(upgrade(settings), settings).toBe(true);
+    }
+    for (const settings of ["m=47104,t=1,p=1", "m=19456,t=2,p=1", "m=7168,t=5,p=1", "m=65536,t=3,p=4"]) {
+      expect(upgrade(settings), settings).toBe(false);
+    }
+    expect(passwordHashNeedsUpgrade("any password", await hashPassword("any password"))).toBe(false);
   });
 
   it("refuses hashes it could not verify later", () => {

@@ -7,9 +7,31 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [0.6.0](#060--2026-12-22)
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## 0.6.0 — 2026-12-22
+
+Closes the findings of a second security review, mainly around account recovery and
+imported password hashes.
+
+### Breaking changes
+
+#### Costly argon2id hashes are refused
+
+One wrong password against an imported hash could keep the server busy for minutes.
+argon2id now has limits: memory up to 256 MiB, memory × passes up to 768 MiB,
+parallelism up to 8, and a hash of at least 16 bytes. Hashes made by headless-auth and
+common presets are well inside them.
+
+- **Look for:** users you imported with `password_hash` starting with `$argon2id$` and
+  an `m=` above 262144, an unusually high `t=`, or a `p=` above 8.
+- **Change:** import such users without the hash and let them reset their password. New
+  imports of these hashes return `unsupported_password_hash`.
+- **If you skip it:** users already imported with such a hash get
+  `401 invalid_credentials` for the right password until they reset it.
 
 ## 0.5.0 — 2026-12-22
 

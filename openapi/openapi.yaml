@@ -1094,7 +1094,7 @@ paths:
         Up to 500 users and 1 MiB per request. Every row commits on its own and
         gets a result in request order, so one bad row does not stop the rest
         and the same batch can be sent again: existing users are reported as
-        conflicts. bcrypt hashes are replaced with argon2id at the user's next
+        conflicts. bcrypt and weak argon2id hashes are replaced at the user's next
         password sign-in. Results never contain emails or hashes.
       security: [{ operatorBearerAuth: [] }]
       requestBody:
@@ -1954,7 +1954,7 @@ components:
         email: { type: string, format: email, maxLength: 320 }
         email_verified: { type: boolean, description: must be true when email is set }
         password: { type: string, format: password, maxLength: 128 }
-        password_hash: { type: string, maxLength: 512, description: 'bcrypt ($2a$, $2b$, $2y$; cost 4-14) or argon2id PHC string; not together with password' }
+        password_hash: { type: string, maxLength: 512, description: 'bcrypt ($2a$, $2b$, $2y$; cost 4-14) or argon2id PHC string (memory up to 256 MiB, memory x passes up to 768 MiB, parallelism up to 8); not together with password' }
     UserCreated:
       type: object
       required: [sub, username, email, emailVerified, status]
@@ -1972,7 +1972,7 @@ components:
         username: { type: string, pattern: '^[a-z0-9_.-]{3,32}$' }
         email: { type: string, format: email, maxLength: 320 }
         email_verified: { type: boolean, description: must be true when email is set }
-        password_hash: { type: string, maxLength: 512, description: 'bcrypt ($2a$, $2b$, $2y$; cost 4-14) or argon2id PHC string' }
+        password_hash: { type: string, maxLength: 512, description: 'bcrypt ($2a$, $2b$, $2y$; cost 4-14) or argon2id PHC string (memory up to 256 MiB, memory x passes up to 768 MiB, parallelism up to 8)' }
     UserImportReport:
       type: object
       required: [created, conflicts, invalid, results]

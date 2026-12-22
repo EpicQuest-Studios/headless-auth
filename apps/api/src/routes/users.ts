@@ -31,7 +31,7 @@ export const USER_IMPORT_PATH = "/v1/users/import";
 const FAILURES = {
   bad_request: "invalid user fields",
   email_not_verified: "email requires email_verified: true",
-  unsupported_password_hash: "password_hash must be bcrypt (cost 4-14) or argon2id",
+  unsupported_password_hash: "password_hash must be bcrypt (cost 4-14) or argon2id (memory up to 256 MiB, memory x passes up to 768 MiB)",
   ...PASSWORD_FAILURE_TEXT,
   no_sign_in_method: "the user would have no enabled way to sign in",
   username_taken: "username is already taken",

@@ -10,9 +10,15 @@ const ARGON2_PASSES = 2;
 const ARGON2_PARALLELISM = 1;
 const ARGON2_TAG_LENGTH = 32;
 const ARGON2_VERSION = 19;
-const ARGON2_MAX_MEMORY = 1_048_576;
-const ARGON2_MAX_PASSES = 64;
-const ARGON2_MAX_PARALLELISM = 64;
+// Anyone can trigger a check by typing a password, so its cost is capped: KiB of
+// memory, and memory times passes. Enough for libsodium's "moderate" preset.
+const ARGON2_MAX_MEMORY = 262_144;
+const ARGON2_MAX_COST = 786_432;
+const ARGON2_MAX_PARALLELISM = 8;
+// The weakest settings OWASP recommends are m=7168,t=5.
+const ARGON2_WEAK_MEMORY = 7_168;
+const ARGON2_WEAK_COST = 35_840;
+const ARGON2_MIN_TAG_LENGTH = 16;
 const SALT_BYTES = 16;
 const MAX_PASSWORD_LENGTH = 128;
 const DUMMY_SALT_B64URL = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -82,12 +88,12 @@ function parsePhcArgon2id(storedHash: string): {
     return null;
   }
   if (parallelism < 1 || parallelism > ARGON2_MAX_PARALLELISM) return null;
-  if (passes < 1 || passes > ARGON2_MAX_PASSES) return null;
   if (memory < 8 * parallelism || memory > ARGON2_MAX_MEMORY) return null;
+  if (passes < 1 || memory * passes > ARGON2_MAX_COST) return null;
 
   const salt = Buffer.from(parts[4] ?? "", "base64url");
   const hash = Buffer.from(parts[5] ?? "", "base64url");
-  if (salt.length < 8 || hash.length < 4) return null;
+  if (salt.length < 8 || hash.length < ARGON2_MIN_TAG_LENGTH) return null;
   if (salt.toString("base64url") !== parts[4] || hash.toString("base64url") !== parts[5]) {
     return null;
   }
@@ -122,12 +128,18 @@ export function parseImportedPasswordHash(
 }
 
 /**
- * Whether a password that just matched `storedHash` should be re-hashed with
- * argon2id. Never for one bcrypt cut short: it ignores bytes past 72, so the
- * match does not prove the rest was typed correctly.
+ * Whether a password that just matched `storedHash` should be hashed again with
+ * our settings: bcrypt, or argon2id weaker than OWASP's minimum. Never for a
+ * password bcrypt cut short: it ignores bytes past 72, so the match does not
+ * prove the rest was typed correctly.
  */
 export function passwordHashNeedsUpgrade(password: string, storedHash: string): boolean {
-  return BCRYPT_RE.test(storedHash) && Buffer.byteLength(password, "utf8") <= 72;
+  if (BCRYPT_RE.test(storedHash)) return Buffer.byteLength(password, "utf8") <= 72;
+  const params = parsePhcArgon2id(storedHash)?.params;
+  return (
+    params !== undefined &&
+    (params.memory < ARGON2_WEAK_MEMORY || params.memory * params.passes < ARGON2_WEAK_COST)
+  );
 }
 
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {

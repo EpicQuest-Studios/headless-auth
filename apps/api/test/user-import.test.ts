@@ -1,3 +1,4 @@
+import { argon2Sync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   getPasswordCredentialByUserId,
@@ -144,6 +145,34 @@ describe("creating and importing users", () => {
     expect(upgraded?.password_hash).toMatch(/^\$argon2id\$/);
     expect((await login("alice", "U*U")).status).toBe(200);
     expect((await login("alice", "wrong")).status).toBe(401);
+  });
+
+  it("replaces a weak imported argon2id hash at the next sign-in, and refuses a costly one", async () => {
+    const salt = Buffer.alloc(16, 7);
+    const derived = argon2Sync("argon2id", {
+      message: "old password",
+      nonce: salt,
+      parallelism: 1,
+      tagLength: 32,
+      memory: 1024,
+      passes: 1,
+    });
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64").replace(/=+$/, "");
+    const phc = (settings: string) => `$argon2id$v=19$${settings}$${b64(salt)}$${b64(derived)}`;
+    const report = await importUsers([
+      { username: "alice", password_hash: phc("m=1024,t=1,p=1") },
+      { username: "bob", password_hash: phc("m=1048576,t=64,p=1") },
+    ]);
+    expect(report.results).toMatchObject([
+      { status: "created" },
+      { status: "invalid", code: "unsupported_password_hash" },
+    ]);
+
+    expect((await login("alice", "wrong")).status).toBe(401);
+    expect((await storedHash("alice"))?.password_hash).toContain("$m=1024,");
+    expect((await login("alice", "old password")).status).toBe(200);
+    expect((await storedHash("alice"))?.password_hash).toContain("$m=19456,t=2,p=1$");
+    expect((await login("alice", "old password")).status).toBe(200);
   });
 
   it("keeps imported users out of the orphan cleanup", async () => {
