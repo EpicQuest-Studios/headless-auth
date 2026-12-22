@@ -42,6 +42,7 @@ auth:
   passwordAuthEnabled: false
   emailAuthEnabled: false
   passwordMinLength: 12
+  # passwordBlocklistFile: /etc/headless-auth/blocked-passwords.txt
   emailVerificationTtlSeconds: 900
   totpEnabled: false
   clientId: default

@@ -468,6 +468,7 @@ See [.env.example](.env.example). Important values:
 | `PASSWORD_AUTH_ENABLED` | `false` | opt-in username/email password register/login/set/reset endpoints |
 | `EMAIL_AUTH_ENABLED` | `false` | opt-in email verification and passwordless email OTP login endpoints |
 | `PASSWORD_MIN_LENGTH` | `12` | password length policy, 8-128 characters |
+| `PASSWORD_BLOCKLIST_FILE` | unset | extra passwords to refuse, one per line, on top of the built-in check for common ones |
 | `EMAIL_VERIFICATION_TTL_SECONDS` | `900` | email verification/reset/login token lifetime, 60-86400 seconds |
 | `TOTP_ENABLED` | `false` | allow users to set up TOTP; enrolled users are asked for a code even when this is off |
 | `TOTP_ENCRYPTION_KEY` | `dev-totp-key-change-me-32-bytes-min!!` | encrypts TOTP secrets at rest; change before production (24+ chars) |

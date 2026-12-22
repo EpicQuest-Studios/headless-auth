@@ -446,7 +446,9 @@ paths:
       summary: register a username/email password account inline
       description: >
         Opt-in PASSWORD_AUTH_ENABLED endpoint. Requires at least one username or
-        email plus a password satisfying PASSWORD_MIN_LENGTH. The redirect_uri
+        email plus a password satisfying PASSWORD_MIN_LENGTH (400
+        password_too_weak) that is not easy to guess (400
+        password_too_common). The redirect_uri
         origin and Origin header rules are identical to passkey ceremonies. The
         account can later hold both password and passkey credentials under the
         same pairwise sub. Registration mode open/invite/closed is enforced;
@@ -1076,7 +1078,7 @@ paths:
             schema: { $ref: '#/components/schemas/UserCreateRequest' }
       responses:
         '201': { description: user created, content: { application/json: { schema: { $ref: '#/components/schemas/UserCreated' } } } }
-        '400': { description: 'bad_request, email_not_verified, password_too_weak, unsupported_password_hash, or no_sign_in_method', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'bad_request, email_not_verified, password_too_weak, password_too_common, unsupported_password_hash, or no_sign_in_method', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { description: username_taken or email_taken, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }

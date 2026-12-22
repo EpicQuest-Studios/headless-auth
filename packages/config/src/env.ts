@@ -156,6 +156,8 @@ export const envSchema = z
     PASSWORD_AUTH_ENABLED: envBoolean(false),
     EMAIL_AUTH_ENABLED: envBoolean(false),
     PASSWORD_MIN_LENGTH: z.coerce.number().int().min(8).max(128).default(12),
+    /** Extra passwords to refuse, one per line. Read once at boot. */
+    PASSWORD_BLOCKLIST_FILE: z.string().min(1).optional(),
     EMAIL_VERIFICATION_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
     TOTP_ENABLED: envBoolean(false),
     TOTP_ENCRYPTION_KEY: z.string().min(16).default(DEFAULT_TOTP_ENCRYPTION_KEY),

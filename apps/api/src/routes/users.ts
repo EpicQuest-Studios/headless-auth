@@ -10,7 +10,6 @@ import {
   normalizeUsername,
   parseImportedPasswordHash,
   uuidv7,
-  validatePasswordStrength,
   type PasswordAlgorithm,
 } from "@headless-auth/crypto";
 import {
@@ -22,6 +21,7 @@ import {
 import type { AppDeps } from "../app.js";
 import { audit, reqMeta, type AuditMeta } from "../lib/audit.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
+import { PASSWORD_FAILURE_TEXT } from "../lib/password-policy.js";
 import { abortTx, transact } from "../lib/tx.js";
 import { pairwiseSubForUser } from "../lib/user-resolution.js";
 
@@ -32,7 +32,7 @@ const FAILURES = {
   bad_request: "invalid user fields",
   email_not_verified: "email requires email_verified: true",
   unsupported_password_hash: "password_hash must be bcrypt (cost 4-14) or argon2id",
-  password_too_weak: "password does not meet the configured length policy",
+  ...PASSWORD_FAILURE_TEXT,
   no_sign_in_method: "the user would have no enabled way to sign in",
   username_taken: "username is already taken",
   email_taken: "email is already taken",
@@ -78,9 +78,8 @@ async function createUser(
     password = parseImportedPasswordHash(input.password_hash);
     if (!password) return { error: "unsupported_password_hash" };
   } else if (input.password !== undefined) {
-    if (!validatePasswordStrength(input.password, deps.env.PASSWORD_MIN_LENGTH)) {
-      return { error: "password_too_weak" };
-    }
+    const refused = deps.passwordPolicy!.check(input.password, [input.username, input.email]);
+    if (refused) return { error: refused };
   }
 
   // Without one, nobody could use the account and the janitor would delete it.

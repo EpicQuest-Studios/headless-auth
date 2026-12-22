@@ -35,6 +35,7 @@ import { loadEmailTemplates, type EmailTemplates } from "./lib/email-templates.j
 import { audit, reqMeta } from "./lib/audit.js";
 import { rateLimitIp } from "./lib/client-ip.js";
 import { authenticateOperator } from "./lib/operator-auth.js";
+import { createPasswordPolicy, type PasswordPolicy } from "./lib/password-policy.js";
 
 export interface AppDeps {
   env: Env;
@@ -46,6 +47,8 @@ export interface AppDeps {
   emailTemplates?: EmailTemplates | undefined;
   /** Builds the auth emails. Built from the settings and `emailTemplates` when not injected. */
   emailComposer?: AuthEmailComposer | undefined;
+  /** Built from the settings when not injected. */
+  passwordPolicy?: PasswordPolicy | undefined;
   rateLimiter?: RateLimiter | null | undefined;
   /** Returns true when the process has received SIGTERM/SIGINT and is draining. */
   isDraining?: () => boolean;
@@ -163,7 +166,8 @@ registration_closed; missing/invalid invites return invite_required/invalid_invi
 
 ## Optional password/email foundation
 PASSWORD_AUTH_ENABLED=true exposes POST /v1/inline/password/register, login, set,
-reset/start, and reset/confirm. Registration requires username or email plus a
+reset/start, and reset/confirm. New passwords that are too short
+(password_too_weak) or easy to guess (password_too_common) return 400. Registration requires username or email plus a
 password, honors REGISTRATION_MODE and invite tokens, and returns the same { code,
 redirect_uri } PKCE exchange shape. Login identifiers are normalized usernames or
 verified email addresses only; failures use generic 401 invalid_credentials.
@@ -420,6 +424,7 @@ export function buildApp(
         deps.env,
         deps.emailTemplates ?? loadEmailTemplates(deps.env.EMAIL_TEMPLATES_FILE),
       ),
+    passwordPolicy: deps.passwordPolicy ?? createPasswordPolicy(deps.env),
     rateLimiter: limiter,
   };
   const extractIp = (c: {

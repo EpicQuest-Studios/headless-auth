@@ -48,6 +48,7 @@ export const ErrorCodeSchema = z.enum([
   "invalid_totp_token",
   "email_taken",
   "password_too_weak",
+  "password_too_common",
   "feature_disabled",
   "pow_required",
   "pow_invalid",

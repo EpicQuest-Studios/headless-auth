@@ -32,6 +32,7 @@ describe("password and email contracts", () => {
       "invalid_totp_token",
       "email_taken",
       "password_too_weak",
+      "password_too_common",
       "feature_disabled",
     ]) {
       expect(ErrorCodeSchema.safeParse(code).success).toBe(true);

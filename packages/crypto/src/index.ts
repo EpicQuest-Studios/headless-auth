@@ -164,3 +164,5 @@ export {
   openSecret,
 } from "./totp.js";
 export type { SealOptions } from "./totp.js";
+
+export { isCommonPassword, type CommonPasswordOptions } from "./common-passwords.js";

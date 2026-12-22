@@ -188,6 +188,13 @@ otherwise return `404 feature_disabled`. Password strength is enforced against
 `PASSWORD_MIN_LENGTH` (`400 password_too_weak`). Passwords and hashes are never
 logged or returned.
 
+**Easy-to-guess passwords** are refused with `400 password_too_common`: those made
+only of one or two common words, keyboard or counting runs, repeats, or the
+account's username, email or `RP_NAME`, with digits or symbols around them
+(`password1234`, `Acme2025!!`). `PASSWORD_BLOCKLIST_FILE` adds your own list, one
+password per line, such as a list of leaked passwords. The check applies to new
+passwords only; existing and imported ones keep working.
+
 **Known devices.** Someone who guesses wrong passwords can use up an account's
 sign-in limit. So that this doesn't lock out the owner, password sign-in,
 sign-up and reset confirm return a `device_token`. Keep it on the device and send

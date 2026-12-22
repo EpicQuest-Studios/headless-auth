@@ -38,6 +38,7 @@ const NESTED_KEY_MAP: Readonly<Record<string, keyof Env>> = {
   "auth.passwordAuthEnabled": "PASSWORD_AUTH_ENABLED",
   "auth.emailAuthEnabled": "EMAIL_AUTH_ENABLED",
   "auth.passwordMinLength": "PASSWORD_MIN_LENGTH",
+  "auth.passwordBlocklistFile": "PASSWORD_BLOCKLIST_FILE",
   "auth.emailVerificationTtlSeconds": "EMAIL_VERIFICATION_TTL_SECONDS",
   "auth.totpEnabled": "TOTP_ENABLED",
   "auth.clientId": "CLIENT_ID",

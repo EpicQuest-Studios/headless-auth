@@ -183,6 +183,7 @@ interface Form {
 const ERROR_FIELD: Record<string, string> = {
   invalid_credentials: "password",
   password_too_weak: "password",
+  password_too_common: "password",
   username_taken: "username",
   email_taken: "email",
   invalid_code: "code",
@@ -195,6 +196,7 @@ const ERROR_TEXT: Record<string, string> = {
   invalid_credentials: "That username or password isn’t right.",
   invalid_code: "That code isn’t right, or it has expired.",
   invalid_totp_token: "That took too long. Sign in again.",
+  password_too_common: "That password is easy to guess. Try a few unrelated words.",
   username_taken: "That username is taken. Try another one.",
   email_taken: "That email can’t be used. Try another one, or leave it out.",
   invite_required: "Enter your invite token.",

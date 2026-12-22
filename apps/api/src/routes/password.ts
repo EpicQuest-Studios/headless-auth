@@ -15,7 +15,6 @@ import {
   sealSecret,
   sha256,
   uuidv7,
-  validatePasswordStrength,
   verifyDummyPassword,
   passwordHashNeedsUpgrade,
   verifyPassword,
@@ -48,6 +47,7 @@ import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import { issueDeviceToken, knownDevice } from "../lib/device-token.js";
 import { newEmailChallenge, queueEmailChallenge } from "../lib/email-challenges.js";
 import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
+import { PASSWORD_FAILURE_TEXT } from "../lib/password-policy.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
@@ -101,10 +101,6 @@ function validationErrorResponse(
 
 function hashIdentifier(value: string): string {
   return sha256(value).toString("base64url");
-}
-
-function passwordStrengthValid(deps: AppDeps, password: string): boolean {
-  return validatePasswordStrength(password, deps.env.PASSWORD_MIN_LENGTH);
 }
 
 async function insertPasswordAuthorizationGrant(
@@ -182,9 +178,8 @@ export function passwordRoutes(deps: AppDeps) {
     if (deps.env.REGISTRATION_MODE === "closed") {
       return c.json(err("registration_closed", "registration is closed"), 403);
     }
-    if (!passwordStrengthValid(deps, body.password)) {
-      return c.json(err("password_too_weak", "password does not meet the configured length policy"), 400);
-    }
+    const refused = deps.passwordPolicy!.check(body.password, [body.username, body.email]);
+    if (refused) return c.json(err(refused, PASSWORD_FAILURE_TEXT[refused]), 400);
 
     // A registration with an email queues a verification mail to an address the
     // caller does not own, so it is limited per address (across all IPs) after PoW
@@ -481,9 +476,8 @@ export function passwordRoutes(deps: AppDeps) {
     const body = InlinePasswordSetRequestSchema.parse(
       normalizePasswordBody(await c.req.json()),
     );
-    if (!passwordStrengthValid(deps, body.password)) {
-      return c.json(err("password_too_weak", "password does not meet the configured length policy"), 400);
-    }
+    const refused = deps.passwordPolicy!.check(body.password, [body.username]);
+    if (refused) return c.json(err(refused, PASSWORD_FAILURE_TEXT[refused]), 400);
 
     const authorization = c.req.header("authorization");
     const bearer = await authenticateAccountToken(deps, authorization);
@@ -515,6 +509,11 @@ export function passwordRoutes(deps: AppDeps) {
       if (!user || user.status !== "active") {
         return c.json(err("not_found", "user not found"), 404);
       }
+    }
+
+    // Only now is it known whose password this is.
+    if (deps.passwordPolicy!.check(body.password, [user.username, user.email])) {
+      return c.json(err("password_too_common", PASSWORD_FAILURE_TEXT.password_too_common), 400);
     }
 
     const passwordHash = await hashPassword(body.password);
@@ -632,9 +631,8 @@ export function passwordRoutes(deps: AppDeps) {
     const body = PasswordResetConfirmRequestSchema.parse(
       normalizePasswordBody(await c.req.json()),
     );
-    if (!passwordStrengthValid(deps, body.password)) {
-      return c.json(err("password_too_weak", "password does not meet the configured length policy"), 400);
-    }
+    const refused = deps.passwordPolicy!.check(body.password, [body.email]);
+    if (refused) return c.json(err(refused, PASSWORD_FAILURE_TEXT[refused]), 400);
     const email = normalizeEmail(body.email);
     if (
       await rateLimitExceeded(deps, c, [
@@ -666,6 +664,8 @@ export function passwordRoutes(deps: AppDeps) {
       ) {
         abortTx("invalid_code");
       }
+      // Aborting puts the code back, so the user can try another password.
+      if (deps.passwordPolicy!.check(body.password, [user.username])) abortTx("password_too_common");
       await upsertPasswordCredential(tx, {
         id: uuidv7(),
         userId: user.id,
@@ -677,6 +677,9 @@ export function passwordRoutes(deps: AppDeps) {
       return { sub, userId: user.id };
     });
 
+    if ("error" in result && result.error === "password_too_common") {
+      return c.json(err("password_too_common", PASSWORD_FAILURE_TEXT.password_too_common), 400);
+    }
     if ("error" in result) {
       return c.json(err("invalid_code", "password reset code is invalid or expired"), 400);
     }

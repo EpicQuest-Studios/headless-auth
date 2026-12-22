@@ -32,6 +32,7 @@ data:
   # PASSWORD_AUTH_ENABLED: "false"
   # EMAIL_AUTH_ENABLED: "false"
   # PASSWORD_MIN_LENGTH: "12"
+  # PASSWORD_BLOCKLIST_FILE: /etc/headless-auth/blocked-passwords.txt
   # EMAIL_VERIFICATION_TTL_SECONDS: "900"
   # TOTP_ENABLED: "false"
   # Optional proof-of-work abuse protection; the bundled web component solves
