@@ -7,9 +7,11 @@ import {
   newPkceSession,
   postInlineWithPow,
   unb64url,
+  type ApiErrorBody,
   type CompletedResponse,
   type InlineAuthResult,
   type InlineBaseOptions,
+  type PkceSession,
 } from "./core.js";
 
 // ── WebAuthn JSON ↔ Browser Credential Helpers ─────────────────────────────
@@ -126,44 +128,68 @@ export interface InlineRecoverOptions extends InlineBaseOptions, AccountNameOpti
   revokeExisting?: boolean | undefined;
 }
 
+export interface AuthRequest {
+  requestId: string;
+  bindToken: string;
+  publicKey: PublicKeyCredentialRequestOptions;
+}
+
+export const authOptionsBody = (opts: InlineBaseOptions, session: PkceSession) => ({
+  ...initBody(opts, session),
+  ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
+});
+
+export async function readAuthOptions(res: Response): Promise<AuthRequest> {
+  const json = (await res.json().catch(() => ({}))) as ApiErrorBody & {
+    requestId?: string;
+    bindToken?: string;
+    options?: Record<string, unknown>;
+  };
+  if (!res.ok || !json.requestId || !json.bindToken || !json.options) {
+    throw apiError(json, "Failed to initialize inline passkey sign-in");
+  }
+  return {
+    requestId: json.requestId,
+    bindToken: json.bindToken,
+    publicKey: toRequestOptions(json.options),
+  };
+}
+
+export async function verifyAssertion(
+  opts: InlineBaseOptions,
+  request: AuthRequest,
+  cred: Credential | null,
+  session: PkceSession,
+): Promise<InlineAuthResult> {
+  const res = await fetch(`${apiBase(opts)}/v1/inline/auth/verify`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      requestId: request.requestId,
+      bindToken: request.bindToken,
+      response: credentialToJSON(cred),
+    }),
+  });
+  const json = (await res.json().catch(() => ({}))) as CompletedResponse;
+  return completeSignIn(res, json, session, "Inline passkey verification failed");
+}
+
 /**
  * Perform a 100% inline passkey login on the client's website with zero redirects
  * to the authentication service. The passkey assertion runs directly against the client's own
  * domain (`rpId = location.hostname`).
  */
 export async function signInInline(opts: InlineBaseOptions): Promise<InlineAuthResult> {
-  const base = apiBase(opts);
   const session = await newPkceSession();
-
-  const optRes = await postInlineWithPow(base, "/v1/inline/auth/options", {
-    ...initBody(opts, session),
-    ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
-  }, opts);
-  const optJson = (await optRes.json().catch(() => ({}))) as {
-    requestId?: string;
-    bindToken?: string;
-    options?: Record<string, unknown>;
-    error?: { message?: string; code?: string };
-  };
-  if (!optRes.ok || !optJson.requestId || !optJson.bindToken || !optJson.options) {
-    throw apiError(optJson, "Failed to initialize inline passkey sign-in");
-  }
-
-  const cred = await navigator.credentials.get({
-    publicKey: toRequestOptions(optJson.options),
-  });
-
-  const verRes = await fetch(`${base}/v1/inline/auth/verify`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      requestId: optJson.requestId,
-      bindToken: optJson.bindToken,
-      response: credentialToJSON(cred),
-    }),
-  });
-  const verJson = (await verRes.json().catch(() => ({}))) as CompletedResponse;
-  return completeSignIn(verRes, verJson, session, "Inline passkey verification failed");
+  const res = await postInlineWithPow(
+    apiBase(opts),
+    "/v1/inline/auth/options",
+    authOptionsBody(opts, session),
+    opts,
+  );
+  const request = await readAuthOptions(res);
+  const cred = await navigator.credentials.get({ publicKey: request.publicKey });
+  return verifyAssertion(opts, request, cred, session);
 }
 
 /**

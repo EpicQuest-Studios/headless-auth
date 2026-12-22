@@ -325,3 +325,72 @@ describe("passkey", () => {
     expect(alertText()).toMatch(/closed or timed out/i);
   });
 });
+
+describe("passkey autofill", () => {
+  let prompts: { mediation?: string; signal?: AbortSignal; pick: (value: unknown) => void }[];
+
+  beforeEach(() => {
+    prompts = [];
+    replies["auth/options"] = Array.from({ length: 5 }, (): Reply => [200, creation]);
+    vi.stubGlobal(
+      "PublicKeyCredential",
+      Object.assign(class {}, { isConditionalMediationAvailable: async () => true }),
+    );
+    vi.stubGlobal("navigator", {
+      credentials: {
+        get: (request: { mediation?: string; signal?: AbortSignal }) =>
+          new Promise((resolve, reject) => {
+            prompts.push({ ...request, pick: resolve });
+            request.signal?.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          }),
+      },
+    });
+  });
+
+  it("offers passkeys in the username field", async () => {
+    await mount([200, everything]);
+    expect(field("Username or email").autocomplete).toBe("username webauthn");
+    expect(prompts).toMatchObject([{ mediation: "conditional" }]);
+    replies["auth/verify"] = [[200, done]];
+    prompts[0]!.pick(credential);
+    await settle();
+    expect(events).toMatchObject([{ type: "success", detail: { code: "pkc_1" } }]);
+  });
+
+  it("stays off without a field to fill, or when it would cost proof-of-work", async () => {
+    await mount([200, { ...everything, methods: ["passkey"] }]);
+    element.remove();
+    await mount([200, { ...everything, login_pow: true }]);
+    element.remove();
+    await mount([200, everything], { methods: "password" });
+    expect(prompts).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("gives way to the passkey button and comes back when that is dismissed", async () => {
+    await mount([200, everything]);
+    button("Sign in with a passkey").click();
+    expect(prompts[0]!.signal!.aborted).toBe(true);
+    await settle();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]!.mediation).toBeUndefined();
+    prompts[1]!.pick(Promise.reject(new DOMException("closed", "NotAllowedError")));
+    await settle();
+    expect(prompts).toHaveLength(3);
+    expect(prompts[2]!.mediation).toBe("conditional");
+    expect(alertText()).toMatch(/closed or timed out/i);
+  });
+
+  it("stops when the user goes to another screen or the element is removed", async () => {
+    await mount([200, everything]);
+    await press("Create an account");
+    expect(prompts[0]!.signal!.aborted).toBe(true);
+    await press("Have an account? Sign in");
+    expect(prompts).toHaveLength(2);
+    element.remove();
+    expect(prompts[1]!.signal!.aborted).toBe(true);
+    expect(events).toEqual([]);
+  });
+});

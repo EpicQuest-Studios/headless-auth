@@ -6,6 +6,7 @@ import {
   type InlineConfig,
   type SignInMethod,
 } from "./core.js";
+import { autofillSignInInline } from "./autofill.js";
 import { confirmEmailSignInInline, startEmailSignInInline } from "./email.js";
 import { recoverInline, registerInline, signInInline } from "./passkey.js";
 import {
@@ -243,6 +244,7 @@ export class HeadlessAuthLogin extends HTMLElement {
   #challenge: TotpChallenge | null = null;
   #busy = false;
   #loadId = 0;
+  #autofill: AbortController | null = null;
 
   constructor() {
     super();
@@ -351,6 +353,7 @@ export class HeadlessAuthLogin extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this.#stopAutofill();
     this.#loadId++;
   }
 
@@ -372,6 +375,7 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   async #load() {
     const id = ++this.#loadId;
+    this.#stopAutofill();
     this.#config = null;
     // Frameworks set attributes one by one; wait until they are all there.
     await Promise.resolve();
@@ -462,6 +466,7 @@ export class HeadlessAuthLogin extends HTMLElement {
           content.push(
             this.#button(this.label, offered.length === 1 ? "primary" : "secondary", () =>
               void this.#run("Waiting for your passkey…", async () => {
+                this.#stopAutofill();
                 this.#finish(await signInInline(this.#options()));
               }),
             ),
@@ -519,6 +524,8 @@ export class HeadlessAuthLogin extends HTMLElement {
     this.#body.replaceChildren(...content);
     this.#say(opts.message ?? "");
     if (opts.focus) this.focus();
+    this.#stopAutofill();
+    this.#startAutofill();
   }
 
   get #emailEnabled(): boolean {
@@ -532,7 +539,7 @@ export class HeadlessAuthLogin extends HTMLElement {
         {
           name: "identifier",
           label: this.#emailEnabled ? "Username or email" : "Username",
-          autocomplete: "username",
+          autocomplete: this.#autofillToken,
         },
         { name: "password", label: "Password", type: "password", autocomplete: "current-password" },
       ],
@@ -546,7 +553,7 @@ export class HeadlessAuthLogin extends HTMLElement {
     return {
       title: "Sign in with an emailed code",
       fields: [
-        { name: "email", label: "Email", type: "email", autocomplete: "username", value: this.#email },
+        { name: "email", label: "Email", type: "email", autocomplete: this.#autofillToken, value: this.#email },
       ],
       submit: "Email me a code",
       onSubmit: async ({ email = "" }) => {
@@ -845,6 +852,35 @@ export class HeadlessAuthLogin extends HTMLElement {
     else input.removeAttribute("aria-describedby");
   }
 
+  // ── Passkey autofill ─────────────────────────────────────────────────────
+
+  get #autofillToken(): string {
+    return this.#offered.includes("passkey") ? "username webauthn" : "username";
+  }
+
+  /** Runs only next to a field that can show the passkeys, and never costs proof-of-work. */
+  #startAutofill() {
+    if (this.#autofill || this.#config?.loginPow) return;
+    if (!this.#body.querySelector('input[autocomplete~="webauthn"]')) return;
+    const controller = new AbortController();
+    this.#autofill = controller;
+    void autofillSignInInline({ ...this.#options(), signal: controller.signal })
+      .then((result) => {
+        if (result && !controller.signal.aborted) this.#finish(result);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        this.#autofill = null;
+        this.#fail(error);
+        this.#startAutofill();
+      });
+  }
+
+  #stopAutofill() {
+    this.#autofill?.abort();
+    this.#autofill = null;
+  }
+
   // ── Running and finishing ────────────────────────────────────────────────
 
   #options(): InlineBaseOptions {
@@ -868,7 +904,10 @@ export class HeadlessAuthLogin extends HTMLElement {
     try {
       await work();
     } catch (error) {
-      if (this.isConnected) this.#fail(error);
+      if (this.isConnected) {
+        this.#fail(error);
+        this.#startAutofill();
+      }
     } finally {
       this.#busy = false;
       this.#body.toggleAttribute("data-busy", false);
@@ -932,6 +971,7 @@ export class HeadlessAuthLogin extends HTMLElement {
   #complete(result: InlineAuthResult) {
     // The page moved on while the prompt was open: don't pull the user back.
     if (!this.isConnected) return;
+    this.#stopAutofill();
     this.#say("Signing you in…");
     const proceed = this.dispatchEvent(
       new CustomEvent("headless-auth-success", {

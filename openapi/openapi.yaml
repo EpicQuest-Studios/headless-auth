@@ -64,6 +64,8 @@ paths:
       tags: [relying-party]
       summary: create inline passkey authentication options
       description: >
+        Limited to 120 requests a minute per IP, apart from verify, because
+        passkey autofill asks for options on every load of a login page.
         Browser-callable endpoint. The redirect_uri origin must be present in
         ALLOWED_ORIGINS and, when an Origin header is present, must exactly
         match it. WebAuthn rpId is the redirect_uri hostname in the default

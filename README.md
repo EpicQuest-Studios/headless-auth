@@ -131,6 +131,8 @@ The element shows **every sign-in method the server has enabled**: passkeys alwa
 | `hide-links` | Hides the sign-up and recovery links, for pages with their own |
 | `disabled` | Disables the form |
 
+When the page has a username or email field, that field's autofill also offers the user's passkeys in browsers that support it. This stays off when `POW_PROTECT` covers `login`, so page loads never cost the visitor's CPU.
+
 Style it with `::part(button)`, `::part(input)` and the `--headless-auth-*` custom properties, such as `--headless-auth-bg`, `--headless-auth-fg` and `--headless-auth-radius`.
 
 On success the element fires `headless-auth-success`, then goes to `redirect-uri` unless you call `preventDefault()`. Failures fire `headless-auth-error` with `{ message, code }`. After a password sign-up with an email address, `event.detail.emailVerificationRequired` is `true`: ask for the emailed code and let **your backend** confirm it, as the [demo](apps/demo/src/index.ts) does. Until then the user signs in with their username.
@@ -150,6 +152,7 @@ import {
   registerInline,
   recoverInline,
   addCredentialInline,
+  autofillSignInInline,
   // Passwords
   signInWithPasswordInline,
   registerWithPasswordInline,
@@ -184,6 +187,16 @@ if (result.totpRequired) {
 }
 location.href = result.redirect;
 ```
+
+To offer passkeys in the autofill of your own field, give it `autocomplete="username webauthn"` and start `autofillSignInInline` when the page shows it:
+
+```ts
+const autofill = new AbortController();
+const result = await autofillSignInInline({ ...base, signal: autofill.signal });
+if (result) location.href = result.redirect; // null: aborted, or not supported here
+```
+
+Call `autofill.abort()` before any other passkey prompt; browsers allow one at a time.
 
 The account settings helpers wrap the `/v1/inline/account/*` self-service surface (see [Credential lifecycle](#credential-lifecycle)) and take `{ apiUrl, accountToken }`.
 

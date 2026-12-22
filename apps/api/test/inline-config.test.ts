@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { createTestHarness, type TestHarness } from "./helpers.js";
+import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
 
 const ORIGIN = "http://localhost:4000";
 const getConfig = (h: Pick<TestHarness, "app">, origin: string | null = ORIGIN) =>
@@ -56,5 +56,29 @@ describe("GET /v1/inline/config", () => {
     for (let i = 0; i < 121; i++) statuses.push((await getConfig(h)).status);
     expect(statuses.slice(0, 120).every((status) => status === 200)).toBe(true);
     expect(statuses[120]).toBe(429);
+  });
+});
+
+describe("passkey options rate limit", () => {
+  it("allows 120 a minute, because autofill asks on every page load", async () => {
+    const { env, db } = await createTestHarness();
+    const app = buildApp({ env, db });
+    const post = async (path: string, body: unknown) =>
+      (await jsonRequest(app, path, body, { origin: ORIGIN, headers: { "x-real-ip": "203.0.113.8" } }))
+        .status;
+    const init = {
+      client_id: env.CLIENT_ID,
+      redirect_uri: `${ORIGIN}/callback`,
+      code_challenge: pkcePair().challenge,
+    };
+    const statuses: number[] = [];
+    for (let i = 0; i < 121; i++) statuses.push(await post("/v1/inline/auth/options", init));
+    expect(statuses.slice(0, 120).every((status) => status === 200)).toBe(true);
+    expect(statuses[120]).toBe(429);
+
+    // Verify keeps its own, lower limit.
+    const verifies: number[] = [];
+    for (let i = 0; i < 31; i++) verifies.push(await post("/v1/inline/auth/verify", {}));
+    expect(verifies.indexOf(429)).toBe(30);
   });
 });

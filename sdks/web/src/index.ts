@@ -8,7 +8,19 @@ export type {
   PendingLogin,
   SignInMethod,
 } from "./core.js";
-export * from "./passkey.js";
+export {
+  addCredentialInline,
+  recoverInline,
+  registerInline,
+  signInInline,
+} from "./passkey.js";
+export type {
+  AccountNameOption,
+  InlineAddCredentialOptions,
+  InlineRecoverOptions,
+  InlineRegisterOptions,
+} from "./passkey.js";
+export { autofillSignInInline } from "./autofill.js";
 export * from "./password.js";
 export * from "./email.js";
 export { verifyTotpInline } from "./totp.js";

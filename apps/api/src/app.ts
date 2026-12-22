@@ -94,7 +94,8 @@ your backend, which confirms it at /v1/inline/email/verify/confirm with its
 client credentials and the sub from its own session.
 
 Headless SDK exports: \`signInInline\`, \`registerInline\`, \`recoverInline\`,
-\`addCredentialInline\`, \`signInWithPasswordInline\`,
+\`addCredentialInline\`, \`autofillSignInInline\` (passkeys in the autofill of a
+field with autocomplete="username webauthn"), \`signInWithPasswordInline\`,
 \`registerWithPasswordInline\`, \`startPasswordResetInline\`,
 \`confirmPasswordResetInline\`, \`startEmailSignInInline\`,
 \`confirmEmailSignInInline\`, \`verifyTotpInline\`, \`getInlineConfig\`,
@@ -437,10 +438,12 @@ export function buildApp(
       c.req.path.startsWith("/v1/roles") ||
       c.req.path.startsWith("/v1/groups");
     // Loaded with every login page, so an office behind one address needs more room.
-    const pageLoad = c.req.path === "/v1/inline/config";
+    // Passkey autofill asks for options on each of them.
+    const pageLoad =
+      c.req.path === "/v1/inline/config" || c.req.path === "/v1/inline/auth/options";
     const limit = serverToServer ? 300 : pageLoad ? 120 : 30;
     if (limiter) {
-      const bucketPath = c.req.path.split("/").slice(0, 4).join("/");
+      const bucketPath = pageLoad ? c.req.path : c.req.path.split("/").slice(0, 4).join("/");
       const remaining = await limiter.check(`${extractIp(c)}:${bucketPath}`, limit, 60);
       if (remaining < 0) {
         c.header("retry-after", "60");
