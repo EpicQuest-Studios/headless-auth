@@ -186,8 +186,9 @@ affected.
 - Failed passwords, TOTP codes and recovery codes are in the audit log as
   `password.login_failed`, `totp.verify_failed` and `recovery_code.verify_failed`.
 - Password sign-in, sign-up and reset return a `device_token`. Send it with the next
-  password sign-in, and other people's wrong guesses cannot lock that device out.
-  The SDK and login element do this for you.
+  password sign-in, and wrong guesses against the account from elsewhere cannot lock
+  that device out. The limit per IP still applies, so people who share an IP address can
+  still block each other. The SDK and login element do this for you.
 - `TOKEN_RATE_LIMIT_PER_MINUTE` sets the `/v1/token` limit per IP. The default is
   3000; it was fixed at 300.
 - Metrics for the webhook queue: `headless_auth_webhook_outbox_pending`,

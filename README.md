@@ -365,7 +365,7 @@ headlessauthctl users resolve alice
 headlessauthctl users get SUB                          # descriptor: status, hasPassword, passkeyCount, createdAt
 headlessauthctl users credentials alice
 headlessauthctl users revoke-credential alice CREDENTIAL_ID
-headlessauthctl users set-password alice --username alice --password "$NEW_PASSWORD"
+headlessauthctl users set-password alice --username alice   # password via HEADLESS_AUTH_USER_PASSWORD
 headlessauthctl users verify-email --sub SUB --email alice@example.com  # RP-credentialed /v1/inline/email/verify/start
 headlessauthctl email test --to ops@example.com   # one sample email through the configured provider (exit 1 with a reason code on failure)
 headlessauthctl users create --username alice --email alice@example.com --email-verified   # password via HEADLESS_AUTH_USER_PASSWORD
@@ -375,11 +375,11 @@ headlessauthctl users reactivate alice
 headlessauthctl users reset-totp alice
 headlessauthctl users erase alice
 
-# End-user self-service — account token via --account-token or HEADLESS_AUTH_ACCOUNT_TOKEN
-headlessauthctl account credentials --account-token "$ACCOUNT_TOKEN"
-headlessauthctl account revoke CREDENTIAL_ID --account-token "$ACCOUNT_TOKEN"
-headlessauthctl account rotate-recovery-codes --account-token "$ACCOUNT_TOKEN"
-headlessauthctl account delete --account-token "$ACCOUNT_TOKEN"
+# End-user self-service — account token via HEADLESS_AUTH_ACCOUNT_TOKEN
+headlessauthctl account credentials
+headlessauthctl account revoke CREDENTIAL_ID
+headlessauthctl account rotate-recovery-codes
+headlessauthctl account delete
 
 # Roles and groups
 headlessauthctl roles list --q billing --limit 25

@@ -210,8 +210,10 @@ Without `EMAIL_AUTH_ENABLED` the email is ignored, so ask for a username.
 sign-in limit. So that this doesn't lock out the owner, password sign-in,
 sign-up and reset confirm return a `device_token`. Keep it on the device and send
 it as `device_token` with the next `/v1/inline/password/login`: that device then
-has its own limit. The SDK does this in `localStorage`. The token lasts 180 days,
-signs nobody in, and stops working when the password changes.
+has its own limit instead of the account's. The limit of 10 sign-ins per IP in 5
+minutes still applies, so people behind one address (an office, a VPN, some mobile
+networks) can still block each other. The SDK does this in `localStorage`. The token
+lasts 180 days, signs nobody in, and stops working when the password changes.
 
 ### Set or change — `POST /v1/inline/password/set`
 
@@ -396,7 +398,7 @@ curl -X POST http://localhost:3000/v1/inline/totp/verify \
 
 The id_token keeps its `acr`; `amr` becomes `["pwd","otp","mfa"]` or
 `["otp","mfa"]`. A code is accepted once. Authenticator codes are limited to 5
-attempts per user per 5 minutes and 100 per 24 hours; recovery codes have their
+attempts per user per 5 minutes and 25 per 24 hours; recovery codes have their
 own limit of 5 per 5 minutes, so they still work when the daily cap is used up.
 
 **Lost authenticator.** In order of preference:

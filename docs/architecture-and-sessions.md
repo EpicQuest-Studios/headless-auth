@@ -774,6 +774,10 @@ Delivery properties to design around:
   `headless_auth_webhook_outbox_oldest_age_seconds` describe the whole database
   (take the max across pods), and
   `headless_auth_event_webhook_submissions_total{type,result}` counts per pod.
+- **The URL is a trusted setting.** Only the operator can set it, so it may point at a
+  private address, such as a service in the same cluster. If the URL itself contains a
+  secret (`?key=…`), pass it through the environment, not the YAML file. A
+  `user:pass@` part is refused at startup. The same goes for `EMAIL_WEBHOOK_URL`.
 - **Never log the secret.** `EVENT_WEBHOOK_SECRET` is a shared symmetric
   credential — rotate it like `OPERATOR_TOKEN`, and keep it out of receiver
   logs just as headless-auth keeps it out of its own.

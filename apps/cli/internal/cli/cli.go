@@ -110,6 +110,8 @@ Environment:
   HEADLESS_AUTH_PROFILE, HEADLESS_AUTH_THEME, HEADLESS_AUTH_DEFAULT_LIMIT, HEADLESS_AUTH_CONFIG
   HEADLESS_AUTH_ACCOUNT_TOKEN, HEADLESS_AUTH_USER_PASSWORD
   Generic fallbacks: CLIENT_ID, CLIENT_SECRET, OPERATOR_TOKEN
+  Prefer these for secrets, tokens and passwords: other users of this computer can see
+  command-line options while the command runs, and your shell saves them in its history.
 
 The operator token authorizes the management surface (/v1/users, /v1/roles,
 /v1/groups, /v1/invites, /v1/jwks, /v1/email/test, /v1/audit, /v1/stats, /metrics). The RP client
