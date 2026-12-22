@@ -38,9 +38,10 @@ async function setUp(overrides = {}) {
   await send("password/register", { ...flow(), username: "alice", password: PASSWORD });
   return (await getUserByUsername(h.db, "alice"))!.pairwise_sub!;
 }
+/** Sorted by action and actor: entries that share a millisecond have no defined order. */
 const failures = () =>
   h.db.all(
-    "SELECT action, target, actor, ip, ua FROM audit_events WHERE action LIKE '%_failed' ORDER BY created_at, id",
+    "SELECT action, target, actor, ip, ua FROM audit_events WHERE action LIKE '%_failed' ORDER BY action, actor",
   );
 const row = (action: string, sub: string | null) => ({
   action,
@@ -99,10 +100,10 @@ describe("failed sign-ins in the audit log", () => {
     ).toBe(401);
 
     expect(await failures()).toEqual([
-      row("totp.verify_failed", sub),
       row("recovery_code.verify_failed", sub),
-      { ...row("totp.verify_failed", sub), actor: `user:${sub}` },
       { ...row("recovery_code.verify_failed", sub), actor: `user:${sub}` },
+      row("totp.verify_failed", sub),
+      { ...row("totp.verify_failed", sub), actor: `user:${sub}` },
     ]);
   });
 

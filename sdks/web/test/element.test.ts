@@ -31,7 +31,24 @@ let element: HeadlessAuthLogin;
 
 const root = () => element.shadowRoot!;
 const visible = <T extends HTMLElement>(selector: string) => [...root().querySelectorAll<T>(selector)];
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+// Hashing is the only work here that leaves the thread, so a busy machine can take any time over it.
+let hashes = 0;
+let hashing = 0;
+const digest = crypto.subtle.digest.bind(crypto.subtle);
+crypto.subtle.digest = async (...args: Parameters<SubtleCrypto["digest"]>) => {
+  hashes += 1;
+  hashing += 1;
+  return digest(...args).finally(() => (hashing -= 1));
+};
+/** Waits until the element has nothing left to do: a pause in which no hash ran. */
+async function settle() {
+  let before: number;
+  do {
+    before = hashes;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } while (hashing > 0 || hashes !== before);
+}
 
 function field(label: string): HTMLInputElement {
   const match = visible<HTMLLabelElement>("label").find((el) => el.textContent === label);

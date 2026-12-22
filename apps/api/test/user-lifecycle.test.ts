@@ -228,9 +228,11 @@ describe("suspending and reactivating users", () => {
     const { events } = await json<{ events: { action: string; actor: string; target: string }[] }>(
       await operator("GET", `/v1/audit?target=${sub}&order=asc`),
     );
-    expect(events.filter((event) => event.action.startsWith("user."))).toMatchObject([
-      { action: "user.suspended", actor: "operator", target: sub },
+    // Both can share a millisecond, so their order is not defined.
+    const changes = events.filter((event) => event.action.startsWith("user."));
+    expect(changes.sort((a, b) => a.action.localeCompare(b.action))).toMatchObject([
       { action: "user.reactivated", actor: "operator", target: sub },
+      { action: "user.suspended", actor: "operator", target: sub },
     ]);
     const listed = await json<{ users: { sub: string }[] }>(
       await operator("GET", "/v1/users?status=suspended"),

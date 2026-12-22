@@ -455,10 +455,10 @@ describe("security hardening regressions", () => {
 
     const auditActions = (
       await h.db.all<{ action: string }>(
-        "SELECT action FROM audit_events WHERE action IN ('jwks.rotated', 'jwks.key_retired') ORDER BY created_at",
+        "SELECT action FROM audit_events WHERE action IN ('jwks.rotated', 'jwks.key_retired') ORDER BY action",
       )
     ).map((r) => r.action);
-    expect(auditActions).toEqual(["jwks.rotated", "jwks.key_retired"]);
+    expect(auditActions).toEqual(["jwks.key_retired", "jwks.rotated"]);
     await h.db.close();
   });
 
