@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { ping } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 
-const BUILD_VERSION = process.env.BUILD_VERSION ?? "0.3.2";
+const BUILD_VERSION = process.env.BUILD_VERSION ?? "0.4.0";
 
 export function healthRoutes(deps: AppDeps) {
   const app = new Hono();
