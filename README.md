@@ -86,7 +86,7 @@ docker run -d --name headless-auth -p 3000:3000 \
   -v "$PWD/config.yaml:/etc/headless-auth/config.yaml:ro" \
   -e CONFIG_FILE=/etc/headless-auth/config.yaml \
   --env-file secrets.env \
-  ghcr.io/epicquest-studios/headless-auth:0.6.4
+  ghcr.io/epicquest-studios/headless-auth:0.7.0
 ```
 
 - **Data:** without `DATABASE_URL`, everything is in SQLite in `/data`. Keep and back up that volume. Use PostgreSQL to run more than one instance.
@@ -180,7 +180,7 @@ For React, Vue, Svelte, Next.js, Vite and similar. The SDK becomes part of your 
 Then install the same version as your server:
 
 ```bash
-npm install --save-exact @headless-auth/sdk-web@0.6.4
+npm install --save-exact @headless-auth/sdk-web@0.7.0
 ```
 
 ```ts
@@ -474,8 +474,8 @@ Shared keys: `1`-`6`/`tab` switch views, `j`/`k` or arrows move, `n`/`b` walk ke
 Every [GitHub release](https://github.com/EpicQuest-Studios/headless-auth/releases) has it for macOS, Linux and Windows, on x86-64 (`amd64`) and ARM64. For a Mac with Apple silicon:
 
 ```bash
-curl -fsSLO https://github.com/EpicQuest-Studios/headless-auth/releases/download/v0.6.4/headlessauthctl_0.6.4_darwin_arm64.tar.gz
-tar -xzf headlessauthctl_0.6.4_darwin_arm64.tar.gz headlessauthctl
+curl -fsSLO https://github.com/EpicQuest-Studios/headless-auth/releases/download/v0.7.0/headlessauthctl_0.7.0_darwin_arm64.tar.gz
+tar -xzf headlessauthctl_0.7.0_darwin_arm64.tar.gz headlessauthctl
 ./headlessauthctl --version
 ```
 
