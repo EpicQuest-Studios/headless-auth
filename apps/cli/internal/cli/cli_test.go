@@ -412,7 +412,7 @@ func TestAccountSelfServiceCommandsUseAccountToken(t *testing.T) {
 				"credentials": []map[string]any{{"credentialId": "cred-1", "deviceName": "Laptop", "createdAt": 1}},
 			})
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1/inline/account/credentials/cred-1":
-			jsonResponse(t, w, 200, map[string]any{"ok": true, "remainingCredentials": 0})
+			jsonResponse(t, w, 200, map[string]any{"ok": true, "remainingCredentials": 0, "account_token": "renewed-token", "account_token_expires_in": 600})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/inline/account/recovery-codes/rotate":
 			jsonResponse(t, w, 200, map[string]any{"recoveryCodes": []string{"pkr_one", "pkr_two"}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1/inline/account":
@@ -441,6 +441,9 @@ func TestAccountSelfServiceCommandsUseAccountToken(t *testing.T) {
 	revoke := runTestCLI(t, h, append(baseArgs(h), "account", "revoke", "cred-1", "--account-token", accountToken), nil, configPath)
 	if revoke.code != 0 || !strings.Contains(revoke.stdout, "remainingCredentials: 0") {
 		t.Fatalf("account revoke: code=%d stdout=%q stderr=%q", revoke.code, revoke.stdout, revoke.stderr)
+	}
+	if !strings.Contains(revoke.stdout, "sign in again") || strings.Contains(revoke.stdout+revoke.stderr, "renewed-token") {
+		t.Fatalf("account revoke must announce the ended token and never print its replacement: %q", revoke.stdout)
 	}
 	rotate := runTestCLI(t, h, append(baseArgs(h), "account", "rotate-recovery-codes", "--account-token", accountToken), nil, configPath)
 	if rotate.code != 0 || !strings.Contains(rotate.stdout, "pkr_one") || !strings.Contains(rotate.stdout, "pkr_two") {

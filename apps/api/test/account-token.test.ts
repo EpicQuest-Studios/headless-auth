@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLocalJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify, type JSONWebKeySet } from "jose";
-import { signAssertion, uuidv7 } from "@headless-auth/crypto";
+import { sealSecret, sha256, signAssertion, totpCode, totpStep, uuidv7 } from "@headless-auth/crypto";
+import {
+  confirmTotpCredential,
+  getAuthorizationCodeByHash,
+  getUserByPairwiseSub,
+  insertCredential,
+  upsertPendingTotpCredential,
+} from "@headless-auth/db";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import {
   createEmailHarness,
@@ -155,11 +162,17 @@ describe("account token", () => {
       bearer,
     );
     expect(set.status).toBe(200);
-    const enroll = await jsonRequest(h.app, "/v1/inline/account/totp/enroll", {}, bearer);
+    const renewed = ((await set.json()) as TokenResponse).account_token!;
+    const enroll = await jsonRequest(
+      h.app,
+      "/v1/inline/account/totp/enroll",
+      {},
+      { origin: RP_ORIGIN, headers: { authorization: `Bearer ${renewed}` } },
+    );
     expect(enroll.status).toBe(200);
 
     vi.setSystemTime((authTime + 901) * 1000);
-    expect((await inventory(account_token!)).status).toBe(401);
+    expect((await inventory(renewed)).status).toBe(401);
   });
 
   it("stops working at once when the user is suspended or erased", async () => {
@@ -192,6 +205,187 @@ describe("account token", () => {
     // One from a sign-in after the reset is fine.
     const sub = decodeJwt(id_token).sub!;
     expect((await inventory(await mintAccountToken(h, { sub }))).status).toBe(200);
+  });
+
+  describe("when a way to sign in is replaced or removed", () => {
+    const EMAIL = "alice@example.com";
+    const TOTP_SECRET = Buffer.alloc(20, 7);
+    let sub: string;
+    let userId: string;
+    /** A stolen token, and a code from a sign-in that was never exchanged. */
+    let stolen: string;
+    let unused: { code: string; verifier: string };
+
+    beforeEach(async () => {
+      sub = decodeJwt((await signUp()).id_token).sub!;
+      userId = (await getUserByPairwiseSub(h.db, sub))!.id;
+      await h.db.run("UPDATE users SET email = ?, email_verified_at = 1", EMAIL);
+      for (const id of ["cred-1", "cred-2"]) {
+        await insertCredential(h.db, {
+          id: uuidv7(),
+          userId,
+          credentialId: id,
+          publicKey: Buffer.from([1]),
+          counter: 0,
+          transports: [],
+        });
+      }
+      stolen = await mintAccountToken(h, { sub, authAgeSeconds: 300 });
+      const { verifier, challenge } = pkcePair();
+      const login = await jsonRequest(
+        h.app,
+        "/v1/inline/password/login",
+        {
+          identifier: "alice",
+          password: PASSWORD,
+          redirect_uri: REDIRECT_URI,
+          code_challenge: challenge,
+        },
+        { origin: RP_ORIGIN },
+      );
+      unused = { code: ((await login.json()) as { code: string }).code, verifier };
+      expect(await getAuthorizationCodeByHash(h.db, sha256(unused.code))).toBeTruthy();
+    });
+
+    const exchange = () =>
+      jsonRequest(h.app, "/v1/token", {
+        code: unused.code,
+        client_id: h.env.CLIENT_ID,
+        client_secret: h.env.CLIENT_SECRET,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: unused.verifier,
+      });
+
+    async function enableTotp() {
+      const secret = sealSecret(TOTP_SECRET, h.env.TOTP_ENCRYPTION_KEY, {
+        context: "totp-secret",
+        aad: userId,
+      });
+      await upsertPendingTotpCredential(h.db, { userId, secret });
+      await confirmTotpCredential(h.db, userId, secret, 1);
+    }
+
+    const byUser = async (token: string, method: string, path: string, body: unknown = {}) =>
+      jsonRequest(h.app, path, body, {
+        method,
+        origin: RP_ORIGIN,
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const byOperator = async (method: string, path: string) =>
+      h.app.request(`http://test.local${path}`, {
+        method,
+        headers: { authorization: operatorAuth(h) },
+      });
+
+    const own: [string, (token: string) => Promise<Response>][] = [
+      [
+        "the password is set",
+        (token) =>
+          byUser(token, "POST", "/v1/inline/password/set", { password: `${PASSWORD} again` }),
+      ],
+      [
+        "a passkey is removed",
+        (token) => byUser(token, "DELETE", "/v1/inline/account/credentials/cred-1"),
+      ],
+      [
+        "TOTP is turned off",
+        async (token) => {
+          await enableTotp();
+          return byUser(token, "DELETE", "/v1/inline/account/totp", {
+            code: totpCode(TOTP_SECRET, totpStep(Date.now())),
+          });
+        },
+      ],
+      [
+        "the email is replaced",
+        async (token) => {
+          const email = "new@example.com";
+          await byUser(token, "POST", "/v1/inline/email/verify/start", { email });
+          return byUser(token, "POST", "/v1/inline/email/verify/confirm", {
+            email,
+            token: h.email.sent.at(-1)!.message.code,
+          });
+        },
+      ],
+    ];
+
+    it.each(own)("ends the others and renews the caller's: %s", async (_name, change) => {
+      const mine = await mintAccountToken(h, { sub, authAgeSeconds: 60 });
+      const res = await change(mine);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as TokenResponse;
+
+      expect((await inventory(stolen)).status).toBe(401);
+      expect((await inventory(mine)).status).toBe(401);
+      expect((await exchange()).status).toBe(400);
+
+      expect((await inventory(body.account_token!)).status).toBe(200);
+      const [before, after] = [decodeJwt(mine), decodeJwt(body.account_token!)];
+      for (const claim of ["sub", "acr", "amr", "auth_time", "exp", "aud", "iss"]) {
+        expect(after[claim], claim).toEqual(before[claim]);
+      }
+      expect(body.account_token_expires_in).toBeGreaterThan(830);
+      expect(body.account_token_expires_in).toBeLessThanOrEqual(840);
+    });
+
+    it.each<[string, () => Promise<Response>]>([
+      [
+        "an operator removes a passkey",
+        () => byOperator("DELETE", `/v1/users/${sub}/credentials/cred-1`),
+      ],
+      [
+        "an operator resets TOTP",
+        async () => {
+          await enableTotp();
+          return byOperator("DELETE", `/v1/users/${sub}/totp`);
+        },
+      ],
+      [
+        "the backend sets a password",
+        async () =>
+          jsonRequest(h.app, "/v1/inline/password/set", {
+            sub,
+            password: `${PASSWORD} again`,
+            client_id: h.env.CLIENT_ID,
+            client_secret: h.env.CLIENT_SECRET,
+          }),
+      ],
+    ])("ends all of them and hands out none: %s", async (_name, change) => {
+      const res = await change();
+      expect(res.status).toBe(200);
+      expect(await res.json()).not.toHaveProperty("account_token");
+      expect((await inventory(stolen)).status).toBe(401);
+      expect((await exchange()).status).toBe(400);
+    });
+
+    it("leaves an emailed code alone, such as one sent at sign-up", async () => {
+      const email = "new@example.com";
+      const mine = await mintAccountToken(h, { sub });
+      await byUser(mine, "POST", "/v1/inline/email/verify/start", { email });
+      const token = h.email.sent.at(-1)!.message.code;
+      const set = await byUser(mine, "POST", "/v1/inline/password/set", {
+        password: `${PASSWORD} again`,
+      });
+      const renewed = ((await set.json()) as TokenResponse).account_token!;
+      const confirmed = await byUser(renewed, "POST", "/v1/inline/email/verify/confirm", {
+        email,
+        token,
+      });
+      expect(confirmed.status).toBe(200);
+    });
+
+    it("keeps them when nothing was replaced: a first email", async () => {
+      await h.db.run("UPDATE users SET email = NULL, email_verified_at = NULL");
+      const email = "first@example.com";
+      await byUser(stolen, "POST", "/v1/inline/email/verify/start", { email });
+      const confirmed = await byUser(stolen, "POST", "/v1/inline/email/verify/confirm", {
+        email,
+        token: h.email.sent.at(-1)!.message.code,
+      });
+      expect(confirmed.status).toBe(200);
+      expect(await confirmed.json()).not.toHaveProperty("account_token");
+      expect((await inventory(stolen)).status).toBe(200);
+    });
   });
 
   it("is what the test helper mints", async () => {

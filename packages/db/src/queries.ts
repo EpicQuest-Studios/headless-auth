@@ -972,20 +972,23 @@ export async function consumeAuthorizationCode(db: Db, id: string, at = now()): 
 }
 
 /**
- * End everything someone may have started or been given for this account: account
- * tokens, unused codes, half-finished sign-ins and passkey additions, emailed codes
- * and unconfirmed TOTP. `exceptRequestId` is the request that is doing this.
+ * End what earlier sign-ins gave out or began: account tokens, unused codes,
+ * half-finished sign-ins and passkey additions. For when a way to sign in is
+ * replaced or removed. Returns the new account token epoch. `exceptRequestId` is
+ * the request that is doing this.
  */
-export async function revokePendingAuthStateForUser(
+export async function endSignInsForUser(
   db: Db,
   userId: string,
   options: { exceptRequestId?: string; at?: number } = {},
-): Promise<void> {
+): Promise<number> {
   const at = options.at ?? now();
-  await db.run(
-    `UPDATE users SET account_token_epoch = account_token_epoch + 1 WHERE id = ?`,
+  const user = await db.get<{ account_token_epoch: number }>(
+    `UPDATE users SET account_token_epoch = account_token_epoch + 1 WHERE id = ?
+     RETURNING account_token_epoch`,
     userId,
   );
+  if (!user) throw new Error("user not found");
   await db.run(
     `UPDATE authorization_codes SET consumed_at = ?
      WHERE consumed_at IS NULL
@@ -1000,6 +1003,20 @@ export async function revokePendingAuthStateForUser(
     userId,
     ...(except ? [except] : []),
   );
+  return user.account_token_epoch;
+}
+
+/**
+ * {@link endSignInsForUser}, plus emailed codes and unconfirmed TOTP: nothing anyone
+ * started for this account may still work.
+ */
+export async function revokePendingAuthStateForUser(
+  db: Db,
+  userId: string,
+  options: { exceptRequestId?: string; at?: number } = {},
+): Promise<void> {
+  const at = options.at ?? now();
+  await endSignInsForUser(db, userId, { ...options, at });
   await db.run(
     `UPDATE email_verifications SET consumed_at = ?
      WHERE user_id = ? AND consumed_at IS NULL`,
@@ -1008,15 +1025,6 @@ export async function revokePendingAuthStateForUser(
   );
   await db.run(
     `DELETE FROM totp_credentials WHERE user_id = ? AND confirmed_at IS NULL`,
-    userId,
-  );
-}
-
-/** Cancel TOTP challenges opened with a password that has since changed. */
-export async function expirePendingPasswordLogins(db: Db, userId: string): Promise<void> {
-  await db.run(
-    `UPDATE auth_requests SET status = 'expired'
-     WHERE user_id = ? AND kind = 'password_login' AND status = 'pending'`,
     userId,
   );
 }

@@ -47,7 +47,15 @@ calls return `401 unauthorized` and the user signs in again. If the account has
 TOTP on, the sensitive calls also need a sign-in that used it, or they return
 `403 reauth_required`. Suspending or erasing the user, resetting the password by
 email and [recovering the account](#4-account-recovery-with-recovery-codes) stop
-the token at once, for good. Changing the password with `password/set` does not.
+the token at once, for good.
+
+**Some changes replace the token.** Setting a password, removing a passkey, turning
+TOTP off and replacing a verified email end every account token and unused code of the
+user, so nobody who got hold of one can carry on. The reply has a new `account_token`
+for the person who made the change: **use it for the next call**, or that call returns
+`401`. It stands for the same sign-in and ends at the same moment as the old one. The
+same changes made with operator or client credentials end the tokens too, and return
+none.
 
 **Its holder can add a passkey, change the password and delete the account.** So:
 
@@ -769,7 +777,8 @@ curl -H "authorization: Bearer $ACCOUNT_TOKEN" \
 # Revoke one of the user's own passkeys
 curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
   http://localhost:3000/v1/inline/account/credentials/$CREDENTIAL_ID
-# → 200 { "ok": true, "remainingCredentials": 1 }
+# → 200 { "ok": true, "remainingCredentials": 1,
+#         "account_token": "…", "account_token_expires_in": 612 }  (use it from now on)
 # → 403 reauth_required | 404 not_found | 409 last_credential
 
 # Rotate the recovery-code set — ten fresh pkr-… codes, shown once

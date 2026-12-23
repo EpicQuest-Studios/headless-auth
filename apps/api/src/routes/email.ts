@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import type { JWTPayload } from "jose";
 import {
   ACR_EMAIL,
   EmailVerificationConfirmRequestSchema,
@@ -10,6 +11,7 @@ import { normalizeEmail, sealSecret, sha256, uuidv7 } from "@headless-auth/crypt
 import {
   withTx,
   consumeEmailVerificationByTokenHash,
+  endSignInsForUser,
   getUserByEmail,
   getUserById,
   insertAuthRequest,
@@ -29,7 +31,11 @@ import {
   queueEmailChallenge,
   queueEmailVerification,
 } from "../lib/email-challenges.js";
-import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
+import {
+  authenticateAccountToken,
+  mfaReauthFailure,
+  renewAccountToken,
+} from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
@@ -47,6 +53,12 @@ import {
 const err = (code: string, message: string) => ({ error: { code, message } });
 const VERIFY_EMAIL_PURPOSE = "verify_email";
 const EMAIL_LOGIN_PURPOSE = "email_login";
+
+/** `claims` are those of the account token; a backend with client credentials has none. */
+interface VerificationCaller {
+  user: UserRow;
+  claims?: JWTPayload;
+}
 
 function normalizeVerificationBody(raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw;
@@ -101,7 +113,7 @@ export function emailRoutes(deps: AppDeps) {
       client_secret?: string | undefined;
     },
     bucket: string,
-  ): Promise<{ user: UserRow; viaToken: boolean } | { failure: Response }> {
+  ): Promise<VerificationCaller | { failure: Response }> {
     const authorization = c.req.header("authorization");
     const rpAuthenticated = bodyClientCredentialsValid(deps, body, authorization);
     // An RP backend acts for all its users from one address, so it has no per-IP cap here.
@@ -119,7 +131,7 @@ export function emailRoutes(deps: AppDeps) {
     if (bearer.status === "authenticated") {
       // The address can sign in and reset the password, so changing it is as sensitive.
       const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
-      return mfa ? { failure: mfa } : { user: bearer.user, viaToken: true };
+      return mfa ? { failure: mfa } : { user: bearer.user, claims: bearer.claims };
     }
 
     if (!rpAuthenticated) {
@@ -151,14 +163,14 @@ export function emailRoutes(deps: AppDeps) {
     if (!user || user.status !== "active") {
       return { failure: c.json(err("not_found", "user not found"), 404) };
     }
-    return { user, viaToken: false };
+    return { user };
   }
 
   /** For {@link lockActiveUser}: only an account token is tied to an epoch. */
-  const epochOf = (caller: { user: UserRow; viaToken: boolean }) =>
-    caller.viaToken ? caller.user.account_token_epoch : undefined;
-  const callerGone = (c: Context, caller: { viaToken: boolean }) =>
-    caller.viaToken
+  const epochOf = (caller: VerificationCaller) =>
+    caller.claims ? caller.user.account_token_epoch : undefined;
+  const callerGone = (c: Context, caller: VerificationCaller) =>
+    caller.claims
       ? c.json(err("unauthorized", "invalid account token"), 401)
       : c.json(err("not_found", "user not found"), 404);
 
@@ -450,7 +462,9 @@ export function emailRoutes(deps: AppDeps) {
       await audit(tx, "email.verified", sub, `user:${sub}`, reqMeta(c, deps.env));
       // The old address hears about it: whoever took the account controls the new one.
       if (user.email !== email) await queueSecurityNotice(deps, tx, "email_changed", user);
-      return { email };
+      // The old address could sign in and reset the password; a first one replaces nothing.
+      const replaced = user.email_verified_at !== null && user.email !== email;
+      return { email, epoch: replaced ? await endSignInsForUser(tx, user.id) : null };
     });
 
     if ("error" in result) {
@@ -461,7 +475,14 @@ export function emailRoutes(deps: AppDeps) {
       return c.json(err("invalid_code", "email verification code is invalid or expired"), 400);
     }
     deps.emailOutbox!.kick();
-    return c.json({ ok: true, email: result.email, email_verified: true });
+    return c.json({
+      ok: true,
+      email: result.email,
+      email_verified: true,
+      ...(caller.claims && result.epoch !== null
+        ? await renewAccountToken(deps, caller.claims, result.epoch)
+        : {}),
+    });
   });
 
   return app;

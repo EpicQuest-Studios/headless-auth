@@ -224,7 +224,8 @@ describe("TOTP set-up", () => {
       code: await codeFor(h, "ann"),
     });
     expect(removed.status).toBe(200);
-    expect(await totpEnabled(h, token)).toBe(false);
+    const { account_token } = (await removed.json()) as { account_token: string };
+    expect(await totpEnabled(h, account_token)).toBe(false);
   });
 
   it("lets an operator see and reset TOTP", async () => {

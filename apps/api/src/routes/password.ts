@@ -23,7 +23,7 @@ import {
   withTx,
   consumeEmailVerificationByTokenHash,
   consumeRegistrationInvite,
-  expirePendingPasswordLogins,
+  endSignInsForUser,
   findActiveRegistrationInviteByTokenHash,
   getPasswordCredentialByUserId,
   getUserByEmail,
@@ -51,7 +51,11 @@ import {
   queueEmailChallenge,
   queueEmailVerification,
 } from "../lib/email-challenges.js";
-import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
+import {
+  authenticateAccountToken,
+  mfaReauthFailure,
+  renewAccountToken,
+} from "../lib/account-token.js";
 import { PASSWORD_FAILURE_TEXT } from "../lib/password-policy.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -535,7 +539,7 @@ export function passwordRoutes(deps: AppDeps) {
         userId: user.id,
         passwordHash,
       });
-      await expirePendingPasswordLogins(tx, user.id);
+      const epoch = await endSignInsForUser(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
       await audit(tx, "password.set", sub, `user:${sub}`, reqMeta(c, deps.env));
       await deps.eventOutbox!.enqueue(tx, {
@@ -544,7 +548,7 @@ export function passwordRoutes(deps: AppDeps) {
         actor: viaToken ? `user:${sub}` : `rp:${deps.env.CLIENT_ID}`,
       });
       await queueSecurityNotice(deps, tx, "password_changed", user);
-      return { sub };
+      return { sub, epoch };
     });
 
     if ("error" in result) {
@@ -565,6 +569,9 @@ export function passwordRoutes(deps: AppDeps) {
       sub: result.sub,
       username: fresh?.username ?? null,
       password_set: true,
+      ...(bearer.status === "authenticated"
+        ? await renewAccountToken(deps, bearer.claims, result.epoch)
+        : {}),
     });
   });
 

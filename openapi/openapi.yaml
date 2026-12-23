@@ -304,10 +304,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ok, remainingCredentials]
+                required: [ok, remainingCredentials, account_token, account_token_expires_in]
                 properties:
                   ok: { type: boolean, enum: [true] }
                   remainingCredentials: { type: integer, minimum: 0 }
+                  account_token: { $ref: '#/components/schemas/RenewedAccountToken' }
+                  account_token_expires_in: { type: integer, description: seconds left }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ReauthRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -404,7 +406,17 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/TotpDisableRequest' }
       responses:
-        '200': { description: TOTP disabled }
+        '200':
+          description: TOTP disabled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, account_token, account_token_expires_in]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  account_token: { $ref: '#/components/schemas/RenewedAccountToken' }
+                  account_token_expires_in: { type: integer, description: seconds left }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { description: missing/invalid account token or invalid TOTP/recovery code, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1681,6 +1693,15 @@ components:
         sub: { type: string }
         username: { type: string, nullable: true }
         password_set: { type: boolean, enum: [true] }
+        account_token: { $ref: '#/components/schemas/RenewedAccountToken' }
+        account_token_expires_in: { type: integer, description: seconds left }
+    RenewedAccountToken:
+      type: string
+      description: >
+        Replaces the account token the change was made with. Setting a password, removing a
+        passkey, turning TOTP off and replacing the email end all of the user's account
+        tokens and unused codes. This one stands for the same sign-in and ends at the same
+        time. Absent when the call used client credentials.
     PasswordResetStartRequest:
       type: object
       required: [email]
@@ -1726,6 +1747,8 @@ components:
         ok: { type: boolean, enum: [true] }
         email: { type: string, format: email }
         email_verified: { type: boolean, enum: [true] }
+        account_token: { $ref: '#/components/schemas/RenewedAccountToken' }
+        account_token_expires_in: { type: integer, description: seconds left; sent only when this replaced another verified email }
     EmailLoginStartRequest:
       type: object
       required: [email, redirect_uri, code_challenge]

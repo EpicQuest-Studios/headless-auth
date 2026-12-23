@@ -11,6 +11,7 @@ import {
   upsertPendingTotpCredential,
   deleteCredentialForUser,
   deleteUser,
+  endSignInsForUser,
   getPasswordCredentialByUserId,
   insertRecoveryCodes,
   listCredentialsForUser,
@@ -29,7 +30,11 @@ import {
 } from "@headless-auth/crypto";
 import type { AppDeps } from "../app.js";
 import { audit, auditFailure, reqMeta } from "../lib/audit.js";
-import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
+import {
+  authenticateAccountToken,
+  mfaReauthFailure,
+  renewAccountToken,
+} from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
@@ -121,6 +126,7 @@ export function accountRoutes(deps: AppDeps) {
       if (!(await deleteCredentialForUser(tx, auth.user.id, credentialId))) {
         abortTx("not_found");
       }
+      const epoch = await endSignInsForUser(tx, auth.user.id);
       await audit(
         tx,
         "credential.revoked",
@@ -135,7 +141,7 @@ export function accountRoutes(deps: AppDeps) {
         data: { credentialId },
       });
       await queueSecurityNotice(deps, tx, "passkey_removed", auth.user);
-      return { remaining: credentials.length - 1 };
+      return { remaining: credentials.length - 1, epoch };
     });
 
     if ("error" in result && result.error === "unauthorized") return unauthorized(c);
@@ -152,7 +158,11 @@ export function accountRoutes(deps: AppDeps) {
       return c.json(err("not_found", "credential not found"), 404);
     }
     kickOutboxes(deps);
-    return c.json({ ok: true, remainingCredentials: result.remaining });
+    return c.json({
+      ok: true,
+      remainingCredentials: result.remaining,
+      ...(await renewAccountToken(deps, auth.claims, result.epoch)),
+    });
   });
 
   // Rotate the account's recovery-code set: all active codes are consumed and
@@ -359,6 +369,7 @@ export function accountRoutes(deps: AppDeps) {
       }
 
       if (!(await deleteTotpCredential(tx, auth.user.id))) abortTx("not_found");
+      const epoch = await endSignInsForUser(tx, auth.user.id);
       await audit(tx, "totp.disabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
       await deps.eventOutbox!.enqueue(tx, {
         type: "totp.disabled",
@@ -366,7 +377,7 @@ export function accountRoutes(deps: AppDeps) {
         actor: `user:${auth.sub}`,
       });
       await queueSecurityNotice(deps, tx, "totp_disabled", auth.user);
-      return { ok: true };
+      return { epoch };
     });
     if ("error" in result && result.error === "unauthorized") return unauthorized(c);
     if ("error" in result) {
@@ -383,7 +394,7 @@ export function accountRoutes(deps: AppDeps) {
       return c.json(err("not_found", "TOTP is not enabled"), 404);
     }
     kickOutboxes(deps);
-    return c.json({ ok: true });
+    return c.json({ ok: true, ...(await renewAccountToken(deps, auth.claims, result.epoch)) });
   });
 
   // Self-service GDPR Art. 17 erasure. The users-row delete cascades passkeys,

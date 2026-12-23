@@ -599,7 +599,8 @@ func accountCommand(ctx context.Context, api client.OperatorAPI, action string, 
 			return commandResult{}, err
 		}
 		payload := map[string]any{"ok": revoked.OK, "credentialId": args[0], "remainingCredentials": revoked.RemainingCredentials}
-		human := fmt.Sprintf("credential revoked: %s\nremainingCredentials: %d", args[0], revoked.RemainingCredentials)
+		// The reply carries a replacement token, which is a secret and stays out of the output.
+		human := fmt.Sprintf("credential revoked: %s\nremainingCredentials: %d\nthis ended the account token; sign in again to make more changes", args[0], revoked.RemainingCredentials)
 		return commandResult{payload: payload, human: human}, nil
 	case "rotate-recovery-codes":
 		if err := expectArgs(args, 0, "account rotate-recovery-codes --account-token <token>"); err != nil {

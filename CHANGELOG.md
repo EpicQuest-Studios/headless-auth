@@ -19,6 +19,23 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 
 ## 0.7.0 — unreleased
 
+### Breaking changes
+
+#### Changing how you sign in ends account tokens
+
+Setting a password, removing a passkey, turning TOTP off and replacing a verified email
+now end every account token and unused code of that user. Before, someone with a stolen
+account token could keep going for up to 15 minutes. Calls made with an account token
+return a new one, `account_token`, that is valid just as long.
+
+- **Look for:** settings pages that make more than one change with the same account
+  token.
+- **Change:** when a reply from `password/set`, `email/verify/confirm`,
+  `DELETE account/credentials/:id` or `DELETE account/totp` has an `account_token`, use
+  it from then on.
+- **If you skip it:** the change itself works, but the next call on that page returns
+  `401`, as if the sign-in had expired.
+
 ### Fixes
 
 - **SQLite: requests no longer end up in each other's transactions.** All requests share

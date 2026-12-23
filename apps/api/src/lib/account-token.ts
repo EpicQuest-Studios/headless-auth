@@ -11,7 +11,7 @@ import {
 } from "@headless-auth/crypto";
 import type { UserRow } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
-import { loadPublicJwks } from "./jwks.js";
+import { ensureSigningKey, loadPublicJwks, loadSigningKey } from "./jwks.js";
 import { userRequiresTotp } from "./totp.js";
 import { resolveUserBySub } from "./user-resolution.js";
 
@@ -46,6 +46,28 @@ export async function issueAccountToken(
     expiresAt,
   });
   return { token, expiresIn: Math.max(0, expiresAt - Math.floor(Date.now() / 1000)) };
+}
+
+/**
+ * The token to send back after a change that raised the user's epoch, so that the person
+ * who made it can carry on. It stands for the same sign-in and ends when `claims` did.
+ */
+export async function renewAccountToken(
+  deps: AppDeps,
+  claims: JWTPayload,
+  epoch: number,
+): Promise<{ account_token: string; account_token_expires_in: number }> {
+  const key =
+    (await loadSigningKey(deps.db, deps.env.JWKS_ENCRYPTION_KEY)) ??
+    (await ensureSigningKey(deps.db, deps.env.JWKS_ENCRYPTION_KEY));
+  const { token, expiresIn } = await issueAccountToken(deps.env, key, {
+    sub: claims.sub!,
+    acr: claims.acr as string,
+    amr: claims.amr as string[],
+    authTime: claims.auth_time as number,
+    epoch,
+  });
+  return { account_token: token, account_token_expires_in: expiresIn };
 }
 
 export type AccountTokenAuthentication =

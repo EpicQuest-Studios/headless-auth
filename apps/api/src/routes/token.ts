@@ -14,6 +14,7 @@ import {
   listEffectiveRolesForUser,
   listGroupsForUser,
   parseTransports,
+  endSignInsForUser,
   revokePendingAuthStateForUser,
   setAuthRequestStatus,
   updateUserStatus,
@@ -353,9 +354,7 @@ export function tokenRoutes(deps: AppDeps) {
     const result = await transact(deps.db, async (tx) => {
       // Locking the user row on PostgreSQL serializes concurrent revocations so
       // two simultaneous deletes cannot both pass the last-credential check.
-      if (tx.dialect === "postgres") {
-        await tx.get("SELECT id FROM users WHERE id = ? FOR UPDATE", user.id);
-      }
+      await lockUser(tx, user.id);
       const credentials = await listCredentialsForUser(tx, user.id);
       const target = credentials.find((row) => row.credential_id === credentialId);
       if (!target) abortTx("not_found");
@@ -370,6 +369,7 @@ export function tokenRoutes(deps: AppDeps) {
       if (!(await deleteCredentialForUser(tx, user.id, credentialId))) {
         abortTx("not_found");
       }
+      await endSignInsForUser(tx, user.id);
       await audit(
         tx,
         "credential.revoked",
@@ -413,7 +413,9 @@ export function tokenRoutes(deps: AppDeps) {
     if (!user) return c.json(err("not_found", "user not found"), 404);
 
     const reset = await withTx(deps.db, async (tx) => {
+      await lockUser(tx, user.id);
       if (!(await deleteTotpCredential(tx, user.id))) return false;
+      await endSignInsForUser(tx, user.id);
       await audit(tx, "totp.reset", sub, "operator", reqMeta(c, deps.env));
       await deps.eventOutbox!.enqueue(tx, { type: "totp.reset", sub, actor: "operator" });
       await queueSecurityNotice(deps, tx, "totp_disabled", user);

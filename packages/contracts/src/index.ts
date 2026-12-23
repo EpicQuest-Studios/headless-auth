@@ -346,10 +346,20 @@ export const EmailVerificationConfirmRequestSchema = z.object({
 });
 export type EmailVerificationConfirmRequest = z.infer<typeof EmailVerificationConfirmRequestSchema>;
 
+/**
+ * Sent when a change ended all account tokens of the user, including the one it was made
+ * with: use this one from now on. Absent for client credentials.
+ */
+const renewedAccountToken = {
+  account_token: z.string().optional(),
+  account_token_expires_in: z.number().int().optional(),
+};
+
 export const EmailVerificationConfirmResponseSchema = z.object({
   ok: z.literal(true),
   email: EmailAddressSchema,
   email_verified: z.literal(true),
+  ...renewedAccountToken,
 });
 export type EmailVerificationConfirmResponse = z.infer<typeof EmailVerificationConfirmResponseSchema>;
 
@@ -450,6 +460,7 @@ export const InlinePasswordSetResponseSchema = z.object({
   sub: z.string(),
   username: z.string().nullable(),
   password_set: z.literal(true),
+  ...renewedAccountToken,
 });
 export type InlinePasswordSetResponse = z.infer<typeof InlinePasswordSetResponseSchema>;
 

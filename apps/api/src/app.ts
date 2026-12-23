@@ -126,7 +126,9 @@ recovery-codes/rotate (ten fresh pkr-… codes shown once), and DELETE
 /v1/inline/account for GDPR self-erasure. Get an account_token by adding
 scope: "account" to the /v1/token exchange; it lasts until 15 minutes after the
 sign-in and can delete the account, so request it only for a settings page and
-keep it in memory. An id_token is never accepted as a bearer. Operator-token-authenticated
+keep it in memory. Setting a password, removing a passkey, turning TOTP off and
+replacing the email end all account tokens of the user; the reply then has a new
+account_token to use for the next call. An id_token is never accepted as a bearer. Operator-token-authenticated
 server-to-server management
 (Authorization: Bearer <OPERATOR_TOKEN>): GET /v1/users/:sub (descriptor:
 status, hasPassword, passkeyCount, createdAt), GET

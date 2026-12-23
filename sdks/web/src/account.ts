@@ -6,8 +6,19 @@ export interface AccountRequestOptions {
    * `account_token` your backend received from `POST /v1/token` with
    * `scope: "account"`. It expires 15 minutes after the sign-in (then `401
    * unauthorized`) and can delete the account: keep it in memory only.
+   * A reply with an `account_token` ends this one: use that from then on.
    */
   accountToken: string;
+}
+
+/**
+ * The change ended all of the user's account tokens, including the one it was made
+ * with. This one replaces it, and expires at the same moment.
+ */
+export interface RenewedAccountToken {
+  account_token: string;
+  /** Seconds left. */
+  account_token_expires_in: number;
 }
 
 export interface AccountCredentialDescriptor {
@@ -31,7 +42,7 @@ export interface AccountCredentialsResponse {
   credentials: AccountCredentialDescriptor[];
 }
 
-export interface RevokeCredentialResponse {
+export interface RevokeCredentialResponse extends RenewedAccountToken {
   ok: true;
   remainingCredentials: number;
 }
@@ -52,6 +63,10 @@ export interface TotpConfirmResponse {
   ok: true;
   /** Present only when the account had no unused recovery codes — shown once. */
   recoveryCodes?: string[] | undefined;
+}
+
+export interface TotpDisableResponse extends RenewedAccountToken {
+  ok: true;
 }
 
 export interface EraseAccountResponse {
@@ -166,10 +181,10 @@ export async function confirmTotp(
 /** Turn TOTP off. Requires a current TOTP or recovery code. */
 export async function disableTotp(
   opts: AccountRequestOptions & ({ code: string } | { recoveryCode: string }),
-): Promise<{ ok: true }> {
+): Promise<TotpDisableResponse> {
   const payload = "code" in opts ? { code: opts.code } : { recovery_code: opts.recoveryCode };
   const res = await accountFetch(opts, "DELETE", "/v1/inline/account/totp", payload);
-  const json = (await res.json().catch(() => ({}))) as { ok: true } & {
+  const json = (await res.json().catch(() => ({}))) as TotpDisableResponse & {
     error?: { message?: string; code?: string };
   };
   if (!res.ok || json.ok !== true) {
