@@ -623,7 +623,7 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     expect(await listCredentialsForUser(h.db, user!.id)).toHaveLength(0);
   });
 
-  it("recovery revokes prior credentials by default and honors revoke_existing=false", async () => {
+  it("recovery revokes prior credentials, and the browser cannot opt out", async () => {
     const h = await createTestHarness();
     const registration = await registerPasskey(h);
     const second = await addPasskey(h, registration.credentialId);
@@ -634,7 +634,7 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     expect(creds).toHaveLength(1);
     expect(creds[0]!.credential_id).toBe(recovery.credentialId);
 
-    // Neither old credential can sign in after default recovery.
+    // Neither old credential can sign in after the recovery.
     for (const oldCredential of [registration.credentialId, second.credentialId]) {
       const init = await jsonRequest(h.app, "/v1/inline/auth/options", {
         client_id: h.env.CLIENT_ID,
@@ -650,7 +650,7 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
       expect(dead.status).toBe(400);
     }
 
-    // Opting out keeps the account's other passkeys.
+    // An app that still sends the removed option gets no exception.
     const h2 = await createTestHarness();
     const reg2 = await registerPasskey(h2);
     const { challenge } = pkcePair();
@@ -671,13 +671,12 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     }, { origin: RP_ORIGIN });
     expect(verify.status).toBe(200);
     const [user2] = await listUsers(h2.db);
-    expect(await listCredentialsForUser(h2.db, user2!.id)).toHaveLength(2);
+    expect(
+      (await listCredentialsForUser(h2.db, user2!.id)).map((row) => row.credential_id),
+    ).toEqual([newCredentialId]);
   });
 
-  it.each([
-    ["removes the password with the old passkeys", undefined, true],
-    ["keeps the password with revoke_existing=false", false, false],
-  ])("recovery %s", async (_name, revokeExisting, removed) => {
+  it("recovery removes the password with the old passkeys", async () => {
     const h = await createTestHarness({ PASSWORD_AUTH_ENABLED: true });
     const registration = await registerPasskey(h);
     const [user] = await listUsers(h.db);
@@ -703,7 +702,6 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
       redirect_uri: REDIRECT_URI,
       code_challenge: pkcePair().challenge,
       recovery_code: registration.recoveryCodes[0]!,
-      ...(revokeExisting === undefined ? {} : { revoke_existing: revokeExisting }),
     }, { origin: RP_ORIGIN })).json() as { requestId: string; bindToken: string };
     // Abandoning recovery at this point must not cost the user their password.
     expect(await login()).toBe(200);
@@ -714,17 +712,14 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
       response: { id, rawId: id },
     }, { origin: RP_ORIGIN });
     expect(verify.status).toBe(200);
-    expect(await verify.json()).toMatchObject({ passwordRemoved: removed });
-    expect(await login()).toBe(removed ? 401 : 200);
+    expect(await verify.json()).toMatchObject({ passwordRemoved: true });
+    expect(await login()).toBe(401);
     expect(
       await h.db.all("SELECT actor FROM audit_events WHERE action = 'password.removed_on_recovery'"),
-    ).toEqual(removed ? [{ actor: `user:${user!.pairwise_sub}` }] : []);
+    ).toEqual([{ actor: `user:${user!.pairwise_sub}` }]);
   });
 
-  it.each([
-    ["ends everything in progress", undefined, false],
-    ["leaves it alone with revoke_existing=false", false, true],
-  ])("recovery %s", async (_name, revokeExisting, survives) => {
+  it("recovery ends everything in progress", async () => {
     const h = await createEmailHarness();
     const registration = await registerPasskey(h);
     const [user] = await listUsers(h.db);
@@ -749,7 +744,6 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
       redirect_uri: REDIRECT_URI,
       code_challenge: challenge,
       recovery_code: registration.recoveryCodes[0]!,
-      ...(revokeExisting === undefined ? {} : { revoke_existing: revokeExisting }),
     }, { origin: RP_ORIGIN })).json() as { requestId: string; bindToken: string };
     const recoveredId = randomBytes(16).toString("base64url");
     const recovered = await jsonRequest(h.app, "/v1/inline/recover/verify", {
@@ -762,15 +756,15 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
     const oldToken = await h.app.request("http://test.local/v1/inline/account/credentials", {
       headers: { authorization },
     });
-    expect(oldToken.status).toBe(survives ? 200 : 401);
-    expect((await exchangeCode(h, signIn)).status).toBe(survives ? 200 : 400);
+    expect(oldToken.status).toBe(401);
+    expect((await exchangeCode(h, signIn)).status).toBe(400);
     const addedId = randomBytes(16).toString("base64url");
     const added = await jsonRequest(h.app, "/v1/inline/credentials/add/verify", {
       requestId: adding.requestId,
       bindToken: adding.bindToken,
       response: { id: addedId, rawId: addedId },
     }, { origin: RP_ORIGIN });
-    expect(added.status).toBe(survives ? 200 : 400);
+    expect(added.status).toBe(400);
     const confirmed = await jsonRequest(h.app, "/v1/inline/email/verify/confirm", {
       client_id: h.env.CLIENT_ID,
       client_secret: h.env.CLIENT_SECRET,
@@ -778,7 +772,7 @@ describe("single-tenant SQLite passkey authentication e2e", () => {
       email,
       token: emailCode,
     });
-    expect(confirmed.status).toBe(survives ? 200 : 400);
+    expect(confirmed.status).toBe(400);
 
     // The recovery itself still signs in.
     await exchangeAndVerify(h, code, verifier);

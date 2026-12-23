@@ -50,6 +50,18 @@ someone who had stolen a password could lock the owner out for good.
   `error.methods` joined by spaces, then repeat the change with the new account token.
 - **If you skip it:** these users see an error where the change used to work.
 
+#### Recovery always removes the old passkeys and password
+
+`revoke_existing` on `recover/options`, and `revokeExisting` in the SDK, are gone. The
+browser could switch the clean-up off, so an intruder's passkey and account token
+survived the owner's recovery.
+
+- **Look for:** `revoke_existing` and `revokeExisting`.
+- **Change:** remove them. To add a device and keep the others, use
+  `addCredentialInline`.
+- **If you skip it:** the field is ignored without an error, and recovery removes the
+  passkeys and the password you meant to keep.
+
 ### Fixes
 
 - **SQLite: requests no longer end up in each other's transactions.** All requests share

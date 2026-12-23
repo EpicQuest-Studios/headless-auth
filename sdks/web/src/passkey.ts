@@ -124,8 +124,6 @@ export interface InlineAddCredentialOptions extends InlineBaseOptions, AccountNa
 
 export interface InlineRecoverOptions extends InlineBaseOptions, AccountNameOption {
   recoveryCode: string;
-  /** Revoke all other credentials on recovery (default true). */
-  revokeExisting?: boolean | undefined;
 }
 
 export interface AuthRequest {
@@ -255,7 +253,6 @@ export async function recoverInline(opts: InlineRecoverOptions): Promise<InlineA
     ...(opts.actionContext ? { action_context: opts.actionContext } : {}),
     ...(opts.deviceName ? { device_name: opts.deviceName } : {}),
     ...(opts.accountName ? { account_name: opts.accountName } : {}),
-    ...(opts.revokeExisting === false ? { revoke_existing: false } : {}),
   }, opts);
   const optJson = (await optRes.json().catch(() => ({}))) as {
     requestId?: string;

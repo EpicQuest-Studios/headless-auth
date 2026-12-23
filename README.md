@@ -460,7 +460,7 @@ User arguments may be a pairwise sub, username, or verified email (`users get` a
 
 ## Credential lifecycle
 
-**Recovery is destructive by default.** `/v1/inline/recover/verify` revokes every pre-existing passkey and removes the password when minting the replacement passkey and rotating the 10 recovery codes — a lost/stolen passkey cannot sign in after recovery. Pass `revoke_existing: false` at the options step to opt out (or prefer `addCredentialInline`, which never revokes and never touches recovery codes).
+**Recovery is destructive.** `/v1/inline/recover/verify` revokes every pre-existing passkey and removes the password when minting the replacement passkey and rotating the 10 recovery codes — a lost/stolen passkey cannot sign in after recovery. To add a device and keep the others, use `addCredentialInline`, which never revokes and never touches recovery codes.
 
 Server-to-server credential management is operator-authenticated (`Authorization: Bearer $OPERATOR_TOKEN`), like `DELETE /v1/users/:sub`:
 

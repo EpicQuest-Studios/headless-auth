@@ -78,7 +78,6 @@ export interface InlineCtx {
   ctxHash?: string | undefined;
   authTime?: number | undefined;
   deviceName?: string | undefined;
-  revokeExisting?: boolean | undefined;
   inviteId?: string | undefined;
   pendingUserId?: string | undefined;
   phase?: "assert" | "create" | undefined;
@@ -235,7 +234,6 @@ export function inlineRoutes(deps: AppDeps) {
     recovery_code: z.string().min(8).max(128).optional(),
     device_name: z.string().min(1).max(128).optional(),
     account_name: AccountNameSchema.optional(),
-    revoke_existing: z.boolean().optional(),
     invite_token: z.string().optional(),
     pow: z.string().max(256).optional(),
   });
@@ -590,7 +588,6 @@ export function inlineRoutes(deps: AppDeps) {
         actionContext: p.action_context,
         ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
         deviceName: p.device_name,
-        revokeExisting: p.revoke_existing,
       }),
       expiresAt: Date.now() + 5 * 60_000,
     });
@@ -729,13 +726,12 @@ export function inlineRoutes(deps: AppDeps) {
         deviceName: ctx.deviceName ?? null,
       });
 
-      // Recovery means the previous passkeys are gone or compromised: unless
-      // the RP explicitly opted out with revoke_existing=false, every prior
+      // Recovery means the previous passkeys are gone or compromised: every prior
       // credential is revoked so a lost/stolen authenticator cannot sign in.
       // The password goes too: whoever took the account may know it.
       let purgedCredentials = 0;
       let passwordRemoved = false;
-      if (req.kind === "recover" && ctx.revokeExisting !== false) {
+      if (req.kind === "recover") {
         purgedCredentials = await deleteCredentialsForUserExcept(
           tx,
           user.id,

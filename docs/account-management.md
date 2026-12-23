@@ -632,7 +632,7 @@ are stored only as HMAC digests and are the offline path back into an account
 when every authenticator is lost.
 
 **Options — `POST /v1/inline/recover/options`.** Standard `InlineInit` plus a
-required `recovery_code` and optional `revoke_existing` (default `true`):
+required `recovery_code`:
 
 ```bash
 curl -X POST http://localhost:3000/v1/inline/recover/options \
@@ -652,9 +652,8 @@ response }` with the new attestation. One transaction then:
 
 1. consumes the presented recovery code,
 2. enrolls the replacement passkey (with the optional `device_name`),
-3. **revokes every pre-existing passkey and removes the password** unless
-   `revoke_existing: false` was passed at options time — a lost or stolen passkey
-   or password can no longer sign in. Everything still in progress ends with
+3. **revokes every pre-existing passkey and removes the password** — a lost or
+   stolen one can no longer sign in. Everything still in progress ends with
    them: account tokens, unused codes, half-finished sign-ins and passkey
    additions, emailed codes and unconfirmed TOTP,
 4. consumes all remaining recovery codes and mints a fresh set of ten,
@@ -679,11 +678,9 @@ theirs. The login element does. To put it right, the user
 - turns TOTP off with one of the new recovery codes:
   `DELETE /v1/inline/account/totp` with `{ "recovery_code": "pkr-…" }`.
 
-`revoke_existing: false` exists for intentionally keeping other authenticators
-(e.g. recovery used on a new device while the old ones are still trusted). For
-simply adding a device while a passkey is still available, prefer the
-`/v1/inline/credentials/add/*` ceremony — it never revokes credentials and
-never rotates recovery codes.
+To add a device while a passkey is still at hand, use the
+`/v1/inline/credentials/add/*` ceremony instead: it never revokes credentials
+and never rotates recovery codes.
 
 ## 5. Listing, revoking, and erasing credentials
 
