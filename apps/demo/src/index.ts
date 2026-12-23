@@ -50,7 +50,7 @@ app.get("/vendor/headless-auth.js", (c) => {
 });
 
 function filePathForSdk(): string {
-  return fileURLToPath(new URL("../../../sdks/web/dist/headless-auth.mjs", import.meta.url));
+  return fileURLToPath(new URL("../../../sdks/web/dist/browser/headless-auth.js", import.meta.url));
 }
 
 app.get("/", (c) => {

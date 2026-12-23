@@ -5,11 +5,13 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
-    },
-    "./headless-auth.js": "./dist/headless-auth.mjs"
+      "types": "./dist/npm/index.d.ts",
+      "default": "./dist/npm/index.js"
+    }
   },
+  "files": [
+    "dist/npm"
+  ],
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { version } from "../package.json";
 import { buildApp } from "../src/app.js";
 import { createTestHarness, jsonRequest, pkcePair, type TestHarness } from "./helpers.js";
 
@@ -18,6 +19,7 @@ describe("GET /v1/inline/config", () => {
       registration: "open",
       password_min_length: 12,
       login_pow: false,
+      version,
     });
   });
 
@@ -34,6 +36,7 @@ describe("GET /v1/inline/config", () => {
       registration: "invite",
       password_min_length: 16,
       login_pow: true,
+      version,
     });
   });
 

@@ -1,0 +1,232 @@
+# Publishes one version: the container image, the SDK package, and a GitHub release with
+# the CLI. Started by hand: Actions > Release > Run workflow.
+#
+# If a job fails, fix the cause and use "Re-run failed jobs". A new run would stop at what
+# the first one has already published.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, the same as in apps/api/package.json
+        required: true
+        type: string
+      latest:
+        description: Also make this the "latest" version
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Third-party actions are pinned to a commit: a tag can be moved to other code.
+jobs:
+  # Runs the code of all dependencies, so it may not publish anything.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Check the branch, the version and its release notes
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Release from main, not $GITHUB_REF"; exit 1
+          fi
+          for file in apps/api apps/cli sdks/web; do
+            code_version="$(node -p "require('./$file/package.json').version")"
+            if [ "$VERSION" != "$code_version" ]; then
+              echo "::error::You asked for $VERSION but $file is $code_version"; exit 1
+            fi
+          done
+          mkdir -p "$RUNNER_TEMP/release"
+          node .github/scripts/release-notes.mjs "$VERSION" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            > "$RUNNER_TEMP/release/notes.md"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Build the CLI
+        run: .github/scripts/build-cli.sh "$VERSION" "$RUNNER_TEMP/release/cli"
+
+      - name: Build the SDK package
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm --filter @headless-auth/sdk-web build
+          pnpm --filter @headless-auth/sdk-web test
+          cd sdks/web && pnpm pack --pack-destination "$RUNNER_TEMP/release/sdk"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite a published version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:$VERSION is already published; bump the version"; exit 1
+          fi
+
+      - name: Build for testing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          platforms: linux/amd64
+          pull: true
+          load: true
+          tags: headless-auth:candidate
+
+      - name: Smoke test
+        run: infra/docker/smoke-test.sh headless-auth:candidate
+
+      - name: Scan for known vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: headless-auth:candidate
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
+      - name: Publish
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          labels: |
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ inputs.version }}
+            ${{ inputs.latest && format('{0}:latest', env.IMAGE) || '' }}
+
+  # After the image: an app must not get an SDK that has no server yet.
+  sdk:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push gh-pages
+      pages: write # rebuild the site if the push did not
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      LATEST: ${{ inputs.latest && '--latest' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - name: Add the SDK to the registry on gh-pages
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          gh auth setup-git
+          pages="$RUNNER_TEMP/pages"
+          found=0
+          git ls-remote --exit-code --heads origin gh-pages >/dev/null || found=$?
+          case $found in
+            0) git fetch --quiet origin gh-pages && git worktree add --quiet -B gh-pages "$pages" FETCH_HEAD ;;
+            2) git worktree add --quiet --orphan -b gh-pages "$pages" ;; # the first release
+            *) exit "$found" ;;
+          esac
+          site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          node .github/scripts/add-to-registry.mjs "$pages" \
+            "$RUNNER_TEMP/release/sdk/headless-auth-sdk-web-$VERSION.tgz" "$site" $LATEST
+          cd "$pages"
+          git add --all
+          if git diff --cached --quiet; then echo "Already there"; exit 0; fi
+          git commit --quiet -m "sdk: $VERSION"
+          git push origin gh-pages
+
+      - name: Publish the site
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>&1; then
+            echo "::warning::The SDK cannot be installed yet. Choose the gh-pages branch once under Settings > Pages."
+            exit 0
+          fi
+          git fetch --quiet origin gh-pages
+          for _ in $(seq 1 6); do
+            built=$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq .commit) || built=
+            [ "$built" != "$(git rev-parse FETCH_HEAD)" ] || exit 0
+            sleep 5
+          done
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
+
+  # Last, so a version with a tag is complete.
+  github-release:
+    needs: sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          LATEST: ${{ inputs.latest }}
+        run: |
+          gh release create "v$VERSION" release/cli/* --target "$GITHUB_SHA" \
+            --title "headless-auth $VERSION" --notes-file release/notes.md --latest="$LATEST"

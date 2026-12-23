@@ -278,6 +278,8 @@ export interface InlineConfig {
   passwordMinLength: number;
   /** Passkey sign-in needs a proof-of-work solution. */
   loginPow: boolean;
+  /** The server's version; compare it with `SDK_VERSION`. */
+  version: string | undefined;
 }
 
 /** The sign-in methods and registration mode this deployment has enabled. */
@@ -288,6 +290,7 @@ export async function getInlineConfig(opts: { apiUrl: string }): Promise<InlineC
     registration?: InlineConfig["registration"];
     password_min_length?: number;
     login_pow?: boolean;
+    version?: string;
   };
   if (!res.ok || !json.methods || !json.registration) {
     throw apiError(json, "Failed to load the sign-in options");
@@ -297,5 +300,6 @@ export async function getInlineConfig(opts: { apiUrl: string }): Promise<InlineC
     registration: json.registration,
     passwordMinLength: json.password_min_length ?? 1,
     loginPow: json.login_pow === true,
+    version: json.version,
   };
 }

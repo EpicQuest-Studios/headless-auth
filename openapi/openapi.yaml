@@ -1590,12 +1590,13 @@ components:
         device_token: { type: string, description: after a password sign-in only; see PasswordAuthCodeResponse }
     InlineConfig:
       type: object
-      required: [methods, registration, password_min_length, login_pow]
+      required: [methods, registration, password_min_length, login_pow, version]
       properties:
         methods: { type: array, items: { type: string, enum: [passkey, password, email] } }
         registration: { type: string, enum: [open, invite, closed], description: REGISTRATION_MODE }
         password_min_length: { type: integer }
         login_pow: { type: boolean, description: passkey sign-in needs a proof-of-work solution }
+        version: { type: string, description: "the server's version; the SDK an app bundles should have the same" }
     InlineInit:
       type: object
       required: [client_id, redirect_uri, code_challenge]

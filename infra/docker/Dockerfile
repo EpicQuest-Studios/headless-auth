@@ -47,7 +47,7 @@ COPY --from=build /prod/api /app/api
 # dist/index.mjs; the bundle looks for them at /app/api/sql/postgresql.
 COPY --from=build /prod/api/node_modules/.pnpm/@epicquest-studios+schema-reconciler-postgresql@*/node_modules/@epicquest-studios/schema-reconciler-postgresql/dist/sql /app/api/sql
 COPY --from=build /repo/openapi/openapi.yaml /app/openapi/openapi.yaml
-COPY --from=build /repo/sdks/web/dist/headless-auth.mjs /app/elements.js
+COPY --from=build /repo/sdks/web/dist/browser/headless-auth.js /app/elements.js
 COPY LICENSE /app/LICENSE
 # No PORT here: an environment variable would override server.port in CONFIG_FILE.
 ENV NODE_ENV=production \

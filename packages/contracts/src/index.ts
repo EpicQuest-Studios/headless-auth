@@ -310,6 +310,8 @@ export const InlineConfigResponseSchema = z.object({
   password_min_length: z.number().int(),
   /** Passkey sign-in needs a proof-of-work solution. */
   login_pow: z.boolean(),
+  /** The server's version, so an app can notice that its SDK has another one. */
+  version: z.string(),
 });
 export type InlineConfigResponse = z.infer<typeof InlineConfigResponseSchema>;
 

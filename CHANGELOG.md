@@ -70,6 +70,20 @@ survived the owner's recovery.
 - "Show" now sits above the password field instead of inside it, so a longer word can't
   cover what was typed.
 
+### SDK, CLI and releases
+
+- **The browser SDK can be installed**: `@headless-auth/sdk-web`, with types and no
+  dependencies, for apps with a build step. Pages without one keep using
+  `/v1/elements.js`. See
+  [Integrating your frontend](README.md#integrating-your-frontend).
+- The SDK can be imported on a server, for example by Next.js, without crashing.
+- `/v1/inline/config` returns the server's `version`, and the SDK exports `SDK_VERSION`.
+  The login element warns in the browser console when they differ.
+- **The CLI can be downloaded** for macOS, Linux and Windows from the GitHub release. See
+  [Installing the CLI](README.md#installing-the-cli).
+- Every version now has a tag and a GitHub release.
+- [SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
+
 ### Fixes
 
 - **SQLite: requests no longer end up in each other's transactions.** All requests share

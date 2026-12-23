@@ -27,4 +27,5 @@ export { verifyTotpInline } from "./totp.js";
 export type { InlineSignInResult, TotpChallenge } from "./totp.js";
 export * from "./account.js";
 export { HeadlessAuthLogin } from "./element.js";
+export { SDK_VERSION } from "./version.js";
 export type { LoginTextKey, LoginTexts } from "./texts.js";

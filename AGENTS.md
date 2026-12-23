@@ -12,7 +12,7 @@ Product overview: **README.md**. Public API truth: **openapi/openapi.yaml**. SQL
 - `pnpm -F @headless-auth/cli build` — build `apps/cli/dist/headlessauthctl`
 - Docker single-node quickstart: `docker compose -f infra/docker/docker-compose.yml up --build`
 - Docker multi-pod PostgreSQL example: `docker compose -f infra/docker/docker-compose.multipod.yml up --build`
-- Container image check: `infra/docker/smoke-test.sh <image>` after any change to the image. The runtime image has no shell, and it must not set an environment variable for a setting that has a `CONFIG_FILE` key, because the variable would override the file. Images are published by hand with the `Release image` workflow.
+- Container image check: `infra/docker/smoke-test.sh <image>` after any change to the image. The runtime image has no shell, and it must not set an environment variable for a setting that has a `CONFIG_FILE` key, because the variable would override the file. Releases (image, SDK package, CLI, tag) are published by hand with the `Release` workflow, `.github/workflows/release.yml`; its scripts and their tests are in `.github/scripts`.
 
 Tests run on `:memory:` SQLite by default and must not require external services. PostgreSQL integration tests may be opt-in via `TEST_POSTGRES_URL`; do not add Redis, workers, or other service-dependent required tests. GitHub Actions CI lives in `.github/workflows/ci.yml` (Node.js 26 + Go 1.26).
 

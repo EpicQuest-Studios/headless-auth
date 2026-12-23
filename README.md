@@ -42,6 +42,7 @@ After token verification your backend owns the session entirely: headless-auth s
 - [Audit retention and account erasure](#audit-retention-and-account-erasure)
 - [Email delivery and verification](#email-delivery-and-verification)
 - [Security notes](#security-notes)
+- [Reporting a vulnerability](SECURITY.md)
 
 - License: [Apache-2.0](LICENSE)
 - Runtime: Node.js 26+
@@ -96,7 +97,15 @@ docker run -d --name headless-auth -p 3000:3000 \
 
 ### Releasing a new version
 
-Bump the version, push `main`, then run **Actions → Release image → Run workflow** on GitHub with that version. It builds the image, runs [smoke-test.sh](infra/docker/smoke-test.sh) and a vulnerability scan, and publishes only if both pass. A published version is never overwritten. The first release creates a private package: set it to public in the package settings so others can pull it.
+Bump the version, give its section in [CHANGELOG.md](CHANGELOG.md) a date, push `main`, then run **Actions → Release → Run workflow** on GitHub with that version. It publishes, in this order:
+
+1. the container image, only if [smoke-test.sh](infra/docker/smoke-test.sh) and a vulnerability scan pass,
+2. the SDK package, on the `gh-pages` branch,
+3. the tag `v<version>` and a GitHub release with the release notes and the CLI.
+
+A published version is never overwritten. If a job fails, fix the cause and choose **Re-run failed jobs**, not a new run.
+
+After the first release, make two settings once: set the container package to public in its package settings, and choose the `gh-pages` branch under **Settings → Pages**.
 
 ## Five-minute Docker Compose quickstart (SQLite, single node)
 
@@ -158,7 +167,34 @@ API tests run entirely against in-memory SQLite by default. Set `TEST_POSTGRES_U
 
 ## Integrating your frontend
 
-Serve the element bundle from the authentication service and place the component on your site:
+There is one SDK: the login element `<headless-auth-login>` plus functions for your own forms. Get it in one of two ways.
+
+### With a build step: install the package
+
+For React, Vue, Svelte, Next.js, Vite and similar. The SDK becomes part of your own app, with types and autocomplete, and has no dependencies. Tell npm once per project where to find it, in a file named `.npmrc` next to `package.json`:
+
+```ini
+@headless-auth:registry=https://epicquest-studios.github.io/headless-auth/npm
+```
+
+Then install the same version as your server:
+
+```bash
+npm install --save-exact @headless-auth/sdk-web@0.6.4
+```
+
+```ts
+import "@headless-auth/sdk-web"; // registers <headless-auth-login>
+import { signInInline } from "@headless-auth/sdk-web"; // or use the functions
+```
+
+**Commit `.npmrc`.** Without that line npm looks on npmjs.com, where this package does not exist: the install fails, or gets something a stranger has published under that name.
+
+Upgrade the package together with the server. If the versions differ, the login element says so in the browser console.
+
+### Without a build step: use the server's script
+
+For plain HTML pages. Your authentication service hands out the same SDK as one small file:
 
 ```html
 <script type="module" src="http://localhost:3000/v1/elements.js"></script>
@@ -168,6 +204,46 @@ Serve the element bundle from the authentication service and place the component
   redirect-uri="http://localhost:4000/callback">
 </headless-auth-login>
 ```
+
+It always has the version of the server, and nothing comes from a third party. To load it from your own domain, let your web server pass on that one address and use `src="/headless-auth/elements.js"`:
+
+```nginx
+# nginx
+location = /headless-auth/elements.js {
+  proxy_pass https://auth.example.com/v1/elements.js;
+  proxy_ssl_server_name on;
+}
+```
+
+```caddyfile
+# Caddy
+handle /headless-auth/elements.js {
+  rewrite * /v1/elements.js
+  reverse_proxy https://auth.example.com {
+    header_up Host {upstream_hostport}
+  }
+}
+```
+
+```js
+// next.config.mjs
+export default {
+  rewrites: async () => [
+    { source: "/headless-auth/elements.js", destination: "https://auth.example.com/v1/elements.js" },
+  ],
+};
+```
+
+### Content-Security-Policy
+
+| You use | Your page needs |
+| --- | --- |
+| The package, or the script through your own domain | `script-src 'self'; connect-src https://auth.example.com` |
+| The script straight from the service | `script-src https://auth.example.com; connect-src https://auth.example.com` |
+
+The element needs no `'unsafe-inline'` or `'unsafe-eval'`.
+
+### The login element
 
 Everything runs inline on your relying-party origin; WebAuthn uses `rpId = redirect_uri` hostname. There is no hosted `/authorize` page and no broker session cookie.
 
@@ -203,7 +279,9 @@ By default the element is unbranded. To display the optional attribution badge, 
 <headless-auth-login show-badge ...></headless-auth-login>
 ```
 
-Headless exports are available from the same module:
+### Your own forms
+
+The same module has a function for each step:
 
 ```ts
 import {
@@ -233,7 +311,7 @@ import {
   confirmTotp,
   disableTotp,
   deleteAccount,
-} from "http://localhost:3000/v1/elements.js";
+} from "@headless-auth/sdk-web"; // or "http://localhost:3000/v1/elements.js"
 ```
 
 Password and email sign-in return either the usual result or, for accounts with TOTP, a challenge to finish:
@@ -376,7 +454,7 @@ Management inventory endpoints use deterministic keyset pagination rather than o
 
 ### Interactive operator TUI + scriptable CLI
 
-`headlessauthctl` in `apps/cli` is a Go 1.26 binary built with Bubble Tea v2 and Lip Gloss v2. It talks only to the HTTP API — it works the same against single-node SQLite and multi-pod PostgreSQL without direct database access. Build it with `pnpm -F @headless-auth/cli build` (writes `apps/cli/dist/headlessauthctl`) or `go install ./apps/cli/cmd/headlessauthctl`. Running `headlessauthctl` with no arguments in a terminal opens the full-screen TUI; `headlessauthctl tui` is the explicit alias. In a pipe or other non-TTY, no-argument invocation prints help for automation.
+`headlessauthctl` in `apps/cli` is a Go 1.26 binary built with Bubble Tea v2 and Lip Gloss v2. It talks only to the HTTP API — it works the same against single-node SQLite and multi-pod PostgreSQL without direct database access. Running `headlessauthctl` with no arguments in a terminal opens the full-screen TUI; `headlessauthctl tui` is the explicit alias. In a pipe or other non-TTY, no-argument invocation prints help for automation.
 
 TUI views:
 
@@ -390,6 +468,22 @@ TUI views:
 Shared keys: `1`-`6`/`tab` switch views, `j`/`k` or arrows move, `n`/`b` walk keyset pages, `r` refresh, `p` switch profile, `?` help, and `q`/`ctrl+c` quit. Destructive actions always use a confirmation modal.
 
 ### Profiles and configuration
+
+#### Installing the CLI
+
+Every [GitHub release](https://github.com/EpicQuest-Studios/headless-auth/releases) has it for macOS, Linux and Windows, on x86-64 (`amd64`) and ARM64. For a Mac with Apple silicon:
+
+```bash
+curl -fsSLO https://github.com/EpicQuest-Studios/headless-auth/releases/download/v0.6.4/headlessauthctl_0.6.4_darwin_arm64.tar.gz
+tar -xzf headlessauthctl_0.6.4_darwin_arm64.tar.gz headlessauthctl
+./headlessauthctl --version
+```
+
+Compare the file with `SHA256SUMS` from the same release if you want to be sure it arrived intact.
+
+The Mac version is not signed by Apple. If you download it with a browser, macOS says it cannot check it for malicious software and refuses to start it. Download it with `curl` as above, or allow that one file: `xattr -d com.apple.quarantine headlessauthctl`.
+
+To build it yourself, run `pnpm -F @headless-auth/cli build`; the result is `apps/cli/dist/headlessauthctl`.
 
 Profiles live at `$XDG_CONFIG_HOME/headlessauthctl/config.json` (fallback `~/.config/headlessauthctl/config.json`) and are written atomically with `0600` permissions. A profile contains `url`, `clientId`, normally `clientSecretEnv` rather than plaintext secret material, optional explicit local-development `clientSecret`, the same `operatorTokenEnv`/`operatorToken` pair for the operator bearer token, `theme`, and `defaultLimit`:
 
@@ -639,6 +733,8 @@ The janitor (`pruneExpired`) runs at boot and every 60 seconds — a single-winn
 With `EMAIL_AUTH_ENABLED=true`, verification, reset, and passwordless-login challenges are one-time, hashed at rest, purpose-scoped (`verify_email`, `password_reset`, `email_login`), and emailed with the code in the message. Mail is written to a database queue (`email_outbox`) in the same transaction as the code and sent by a timer inside the API (no separate worker service), so a provider outage never fails a request and a restart loses nothing; delivery is at-least-once and safe with several replicas on PostgreSQL. Providers: `smtp` (any SMTP service, including Cloudflare Email Service), a signed `webhook` to your own sender, and `console` (metadata only, for wiring checks). The emails are branded and editable (name, colour, logo, font, footer, button, per-email wording) and can link to a page in your own app. `headlessauthctl email test --to <address>` sends one sample through the configured provider. See [Email delivery](docs/account-management.md#email-delivery) and [packages/email](packages/email/README.md). Owners with a verified address also get [security notices](docs/account-management.md#security-notices) when their email, password, passkeys or TOTP change; an email change is reported to the old address. Unverified email is never used for identity linking, password login, or email OTP login. Sign-up and verification never reveal that an address belongs to someone else: the answer is the same, and the owner is told by mail.
 
 ## Security notes
+
+Found a vulnerability? [Report it privately](SECURITY.md).
 
 - Change `CLIENT_SECRET`, `OPERATOR_TOKEN`, `APP_SUB_PEPPER`, and `JWKS_ENCRYPTION_KEY` before production. Startup validation rejects development defaults in production.
 - The RP `CLIENT_ID`/`CLIENT_SECRET` pair and `OPERATOR_TOKEN` are deliberately separate credentials: the RP pair authorizes `POST /v1/token` and the `/v1/inline/*` on-behalf-of endpoints, while the operator surface (`/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, `/metrics`) only accepts `Authorization: Bearer $OPERATOR_TOKEN`.

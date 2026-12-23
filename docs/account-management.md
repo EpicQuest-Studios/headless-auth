@@ -195,7 +195,7 @@ alternative is proving a passkey inline.
 ### SDK
 
 ```ts
-import { addCredentialInline } from "http://localhost:3000/v1/elements.js";
+import { addCredentialInline } from "@headless-auth/sdk-web"; // or "http://localhost:3000/v1/elements.js"
 
 await addCredentialInline({
   apiUrl: "http://localhost:3000",
@@ -844,7 +844,7 @@ import {
   revokeAccountCredential,
   rotateRecoveryCodes,
   deleteAccount,
-} from "http://localhost:3000/v1/elements.js";
+} from "@headless-auth/sdk-web"; // or "http://localhost:3000/v1/elements.js"
 
 const account = await getAccountCredentials({ apiUrl: API, accountToken });
 await revokeAccountCredential({ apiUrl: API, accountToken, credentialId });

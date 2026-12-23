@@ -40,6 +40,7 @@ import {
   userIdBytes,
   uuidv7,
 } from "@headless-auth/crypto";
+import { VERSION } from "../version.js";
 import type { AppDeps } from "../app.js";
 import {
   ACR_PASSKEY,
@@ -267,6 +268,7 @@ export function inlineRoutes(deps: AppDeps) {
       registration: deps.env.REGISTRATION_MODE,
       password_min_length: deps.env.PASSWORD_MIN_LENGTH,
       login_pow: powProtectsGroup(deps.env, "login"),
+      version: VERSION,
     };
     return c.json(config);
   });

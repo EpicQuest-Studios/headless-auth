@@ -18,7 +18,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "oxlint .",
-    "test": "turbo run test"
+    "test": "node --test .github/scripts/release.test.mjs && turbo run test"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

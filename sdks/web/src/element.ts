@@ -16,6 +16,7 @@ import {
   startPasswordResetInline,
 } from "./password.js";
 import { DEFAULT_TEXTS, fillText, type LoginTexts, type Text } from "./texts.js";
+import { SDK_VERSION } from "./version.js";
 import { verifyTotpInline, type InlineSignInResult, type TotpChallenge } from "./totp.js";
 
 // Shield mark used only when integrators opt into the show-badge attribution.
@@ -199,7 +200,10 @@ function h<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export class HeadlessAuthLogin extends HTMLElement {
+// Server rendering imports this file too, and there is no HTMLElement there.
+const Base = typeof HTMLElement === "undefined" ? (class {} as typeof HTMLElement) : HTMLElement;
+
+export class HeadlessAuthLogin extends Base {
   static get observedAttributes() {
     return [
       "api-url",
@@ -428,6 +432,11 @@ export class HeadlessAuthLogin extends HTMLElement {
       const config = await getInlineConfig({ apiUrl });
       if (id !== this.#loadId) return;
       this.#config = config;
+      if (config.version && config.version !== SDK_VERSION) {
+        console.warn(
+          `headless-auth: this page uses SDK ${SDK_VERSION} but the server is ${config.version}. Use the same version of both.`,
+        );
+      }
       this.#showFirst();
     } catch (error) {
       if (id !== this.#loadId) return;
@@ -1091,4 +1100,14 @@ export class HeadlessAuthLogin extends HTMLElement {
 
 if (typeof customElements !== "undefined" && !customElements.get("headless-auth-login")) {
   customElements.define("headless-auth-login", HeadlessAuthLogin);
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "headless-auth-login": HeadlessAuthLogin;
+  }
+  interface HTMLElementEventMap {
+    "headless-auth-success": CustomEvent<InlineAuthResult>;
+    "headless-auth-error": CustomEvent<{ message: string; code?: string }>;
+  }
 }

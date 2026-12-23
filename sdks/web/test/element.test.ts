@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"happyDOM":{"url":"https://rp.test/"}}
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HeadlessAuthLogin } from "../src/index.js";
-import "../src/index.js";
+import { SDK_VERSION, type HeadlessAuthLogin } from "../src/index.js";
 
 type Reply = [status: number, body: unknown];
 
@@ -141,6 +140,20 @@ describe("what it offers", () => {
   it("offers no sign-up when registration is closed", async () => {
     await mount([200, { ...everything, registration: "closed" }]);
     expect(buttons()).not.toContain("Create an account");
+  });
+
+  it("tells the developer when the SDK and the server have different versions", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await mount([200, { ...everything, version: SDK_VERSION }]);
+    element.remove();
+    await mount([200, everything]);
+    expect(warn).not.toHaveBeenCalled();
+    element.remove();
+    await mount([200, { ...everything, version: "99.0.0" }]);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![0]).toMatch(`${SDK_VERSION} but the server is 99.0.0`);
+    expect(alertText()).toBe("");
+    warn.mockRestore();
   });
 
   it("explains a failed load and lets the user retry", async () => {

@@ -79,6 +79,13 @@ https://github.com/EpicQuest-Studios/headless-auth/blob/main/CHANGELOG.md
 - Prometheus Metrics: /metrics
 
 ## Frontend integration (inline-first)
+Apps with a build step install the SDK. .npmrc, committed:
+\`\`\`
+@headless-auth:registry=https://epicquest-studios.github.io/headless-auth/npm
+\`\`\`
+Then npm install --save-exact @headless-auth/sdk-web@<version of this server> and
+import "@headless-auth/sdk-web". Without the .npmrc line npm asks npmjs.com, where the
+name is not ours. Pages without a build step load the same SDK from this server:
 \`\`\`html
 <script type="module" src="http://localhost:3000/v1/elements.js"></script>
 <headless-auth-login
@@ -499,7 +506,7 @@ export function buildApp(
     if (elementsCache) return elementsCache;
     const candidates = [
       process.env.HEADLESS_AUTH_ELEMENTS_PATH,
-      fileURLToPath(new URL("../../../sdks/web/dist/headless-auth.mjs", import.meta.url)),
+      fileURLToPath(new URL("../../../sdks/web/dist/browser/headless-auth.js", import.meta.url)),
       "/app/elements.js",
     ].filter((candidate): candidate is string => Boolean(candidate));
     for (const candidate of candidates) {
