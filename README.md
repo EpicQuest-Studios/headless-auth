@@ -182,6 +182,15 @@ The element shows **every sign-in method the server has enabled**: passkeys alwa
 | `hide-links` | Hides the sign-up and recovery links, for pages with their own |
 | `disabled` | Disables the form |
 
+The texts are in English. For another language or your own wording, set the `texts` property; what you leave out stays English. [All texts and their keys](docs/login-element-texts.md):
+
+```js
+document.querySelector("headless-auth-login").texts = {
+  "signin.title": "Anmelden",
+  "field.password": "Passwort",
+};
+```
+
 When the page has a username or email field, that field's autofill also offers the user's passkeys in browsers that support it. This stays off when `POW_PROTECT` covers `login`, so page loads never cost the visitor's CPU.
 
 Style it with `::part(button)`, `::part(input)` and the `--headless-auth-*` custom properties, such as `--headless-auth-bg`, `--headless-auth-fg` and `--headless-auth-radius`.

@@ -97,6 +97,10 @@ the cancelable \`headless-auth-success\`
 event to receive \`{ code, codeVerifier, state, nonce, recoveryCodes }\` in-page,
 or allow the default navigation to \`redirect_uri?code=…&state=…\`.
 
+The element's texts are English. For another language set its texts property, for
+example element.texts = { "signin.title": "Anmelden" }; missing keys stay English. The
+keys are listed in docs/login-element-texts.md.
+
 The element shows every sign-in method the server has enabled (GET
 /v1/inline/config): passkey, password (with sign-up and reset), emailed code and
 the TOTP step. Narrow it with methods="passkey email". After a password sign-up

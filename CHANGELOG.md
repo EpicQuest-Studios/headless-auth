@@ -62,6 +62,14 @@ survived the owner's recovery.
 - **If you skip it:** the field is ignored without an error, and recovery removes the
   passkeys and the password you meant to keep.
 
+### Login element
+
+- **Every text can be replaced**, for another language or your own wording:
+  `element.texts = { "signin.title": "Anmelden" }`. What you leave out stays English. See
+  [all texts and their keys](docs/login-element-texts.md).
+- "Show" now sits above the password field instead of inside it, so a longer word can't
+  cover what was typed.
+
 ### Fixes
 
 - **SQLite: requests no longer end up in each other's transactions.** All requests share

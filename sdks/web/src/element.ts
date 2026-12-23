@@ -15,6 +15,7 @@ import {
   signInWithPasswordInline,
   startPasswordResetInline,
 } from "./password.js";
+import { DEFAULT_TEXTS, fillText, type LoginTexts, type Text } from "./texts.js";
 import { verifyTotpInline, type InlineSignInResult, type TotpChallenge } from "./totp.js";
 
 // Shield mark used only when integrators opt into the show-badge attribution.
@@ -46,7 +47,10 @@ fieldset:disabled { opacity: 0.55; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 label { font-size: 13px; font-weight: 500; }
 .hint { font-size: 12px; color: var(--_muted); overflow-wrap: anywhere; }
-.control { display: flex; position: relative; }
+.field.reveal { display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 12px; }
+.field.reveal > :not(label, button) { grid-column: 1 / -1; }
+/* The padding is for fingers; it must not push the row down. */
+.field.reveal button { grid-area: 1 / 2; margin-block: -4px; }
 input:not([type="checkbox"]) {
   width: 100%;
   min-height: 44px;
@@ -59,7 +63,6 @@ input:not([type="checkbox"]) {
   /* Smaller text makes iOS zoom the page when the field gets focus. */
   font-size: 16px;
 }
-.control.reveal input { padding-inline-end: 64px; }
 input[readonly] { color: var(--_muted); }
 input[aria-invalid="true"] { border-color: #ef4444; }
 button { font: inherit; cursor: pointer; }
@@ -83,7 +86,7 @@ button.secondary:hover:not(:disabled) { background: color-mix(in srgb, currentCo
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 [data-busy] button { cursor: progress; }
 [data-busy] button.primary { opacity: 0.7; }
-button.link, .control button {
+button.link, .field button {
   background: transparent;
   border: 0;
   padding: 4px 0;
@@ -92,13 +95,7 @@ button.link, .control button {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-button.link:hover, .control button:hover { color: inherit; }
-.control button {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  padding: 0 12px;
-}
+button.link:hover, .field button:hover { color: inherit; }
 .links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .links:empty { display: none; }
 [role="status"], [role="alert"] { font-size: 13px; line-height: 1.45; }
@@ -160,11 +157,11 @@ type Screen =
 
 interface Field {
   name: string;
-  label: string;
+  label: Text;
   autocomplete: string;
   type?: "text" | "email" | "password";
   value?: string;
-  hint?: string;
+  hint?: Text;
   optional?: boolean;
   readOnly?: boolean;
   minLength?: number;
@@ -173,9 +170,9 @@ interface Field {
 }
 
 interface Form {
-  title: string;
+  title: Text;
   fields: Field[];
-  submit: string;
+  submit: Text;
   onSubmit: (values: Record<string, string>) => Promise<void>;
 }
 
@@ -188,21 +185,6 @@ const ERROR_FIELD: Record<string, string> = {
   invalid_code: "code",
   invite_required: "invite",
   invalid_invite: "invite",
-};
-
-/** Server messages are written for developers; these are for the person signing in. */
-const ERROR_TEXT: Record<string, string> = {
-  invalid_credentials: "That username or password isn’t right.",
-  invalid_code: "That code isn’t right, or it has expired.",
-  invalid_totp_token: "That took too long. Sign in again.",
-  password_too_common: "That password is easy to guess. Try a few unrelated words.",
-  username_taken: "That username is taken. Try another one.",
-  invite_required: "Enter your invite token.",
-  invalid_invite: "That invite token is invalid, expired or already used.",
-  registration_closed: "New accounts can’t be created right now.",
-  unknown_credential: "That passkey isn’t registered here. Try another one.",
-  credential_exists: "This device already has a passkey for the account.",
-  rate_limited: "Too many attempts. Wait a few minutes, then try again.",
 };
 
 const METHODS: readonly SignInMethod[] = ["passkey", "password", "email"];
@@ -245,6 +227,11 @@ export class HeadlessAuthLogin extends HTMLElement {
   #busy = false;
   #loadId = 0;
   #autofill: AbortController | null = null;
+  #texts: LoginTexts = {};
+  /** Set the texts on screen again after they were replaced. */
+  #relabel: (() => void)[] = [];
+  #statusText: Text | null = null;
+  #alertText: (() => string) | null = null;
 
   constructor() {
     super();
@@ -265,10 +252,52 @@ export class HeadlessAuthLogin extends HTMLElement {
       href: "https://github.com/EpicQuest-Studios/headless-auth",
       target: "_blank",
       rel: "noopener noreferrer",
-      innerHTML: `${BRAND_MARK}<span>Passkeys by headless-auth</span>`,
+      innerHTML: `${BRAND_MARK}<span></span>`,
       hidden: true,
     });
     root.append(h("div", { className: "stack" }, this.#alert, this.#status, this.#body, this.#brand));
+    this.#refresh();
+  }
+
+  // ── Texts ────────────────────────────────────────────────────────────────
+
+  /** Your texts by key, for other languages or wording. Whatever is left out stays English. */
+  get texts(): LoginTexts {
+    return { ...this.#texts };
+  }
+  set texts(texts: LoginTexts | null | undefined) {
+    this.#texts = { ...texts };
+    this.#refresh();
+  }
+
+  #t(text: Text): string {
+    const [key, values] = typeof text === "string" ? [text, {}] : text;
+    return fillText(this.#texts[key] ?? DEFAULT_TEXTS[key], values);
+  }
+
+  /** Runs `set` now, and again whenever the texts change while this screen is up. */
+  #live(set: () => void) {
+    set();
+    this.#relabel.push(set);
+  }
+
+  #label<T extends HTMLElement>(node: T, text: Text): T {
+    this.#live(() => (node.textContent = this.#t(text)));
+    return node;
+  }
+
+  #refresh() {
+    for (const set of this.#relabel) set();
+    this.#brand.querySelector("span")!.textContent = this.#t("badge");
+    this.#announce();
+  }
+
+  /** Touches only what changed: screen readers read a live region again after every change. */
+  #announce() {
+    const status = this.#statusText ? this.#t(this.#statusText) : "";
+    const alert = this.#alertText?.() ?? "";
+    if (this.#status.textContent !== status) this.#status.textContent = status;
+    if (this.#alert.textContent !== alert) this.#alert.textContent = alert;
   }
 
   // ── Attributes ───────────────────────────────────────────────────────────
@@ -306,9 +335,9 @@ export class HeadlessAuthLogin extends HTMLElement {
     this.#attr("invite-token", v);
   }
 
-  /** Text of the passkey sign-in button. */
+  /** Text of the passkey sign-in button; goes before `texts`. */
   get label(): string {
-    return this.getAttribute("label") ?? "Sign in with a passkey";
+    return this.getAttribute("label") ?? this.#t("action.passkey");
   }
   set label(v: string) {
     this.#attr("label", v);
@@ -349,6 +378,12 @@ export class HeadlessAuthLogin extends HTMLElement {
   }
 
   connectedCallback() {
+    // Set before this script had loaded, `texts` is a plain property that hides the setter.
+    if (Object.hasOwn(this, "texts")) {
+      const { texts } = this;
+      delete (this as Partial<this>).texts;
+      this.texts = texts;
+    }
     void this.#load();
   }
 
@@ -364,7 +399,8 @@ export class HeadlessAuthLogin extends HTMLElement {
     if (!this.isConnected) return;
     if (name === "api-url" || name === "client-id") void this.#load();
     else if (name === "mode") this.#showFirst();
-    else if (name === "methods" || name === "label" || name === "hide-links") this.#show(this.#screen);
+    else if (name === "methods" || name === "hide-links") this.#show(this.#screen);
+    else if (name === "label") this.#refresh();
     else if (name === "invite-token") {
       const invite = this.#input("invite");
       if (invite) invite.value = newValue ?? "";
@@ -382,11 +418,12 @@ export class HeadlessAuthLogin extends HTMLElement {
     if (id !== this.#loadId) return;
     const apiUrl = this.apiUrl.trim();
     if (!apiUrl || !this.clientId.trim()) {
-      this.#fail(new Error("api-url and client-id attributes are required"));
+      this.#misuse("api-url and client-id attributes are required");
       return;
     }
+    this.#relabel = [];
     this.#body.replaceChildren();
-    this.#say("Loading sign-in options…");
+    this.#say("status.loading");
     try {
       const config = await getInlineConfig({ apiUrl });
       if (id !== this.#loadId) return;
@@ -394,7 +431,7 @@ export class HeadlessAuthLogin extends HTMLElement {
       this.#showFirst();
     } catch (error) {
       if (id !== this.#loadId) return;
-      this.#body.replaceChildren(this.#button("Try again", "secondary", () => void this.#load()));
+      this.#body.replaceChildren(this.#button("action.retry", "secondary", () => void this.#load()));
       this.#fail(error);
     }
   }
@@ -417,12 +454,12 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   // ── Screens ──────────────────────────────────────────────────────────────
 
-  #show(wanted: Screen, opts: { focus?: boolean; message?: string } = {}) {
+  #show(wanted: Screen, opts: { focus?: boolean; message?: Text } = {}) {
     if (!this.#config) return;
     const offered = this.#offered;
     if (!offered.length) {
       this.#body.replaceChildren();
-      this.#fail(new Error("None of the requested sign-in methods is enabled on the server"));
+      this.#misuse("None of the requested sign-in methods is enabled on the server");
       return;
     }
     const passkey = offered.includes("passkey");
@@ -434,10 +471,11 @@ export class HeadlessAuthLogin extends HTMLElement {
     if ((screen === "register" || screen === "register-password") && !canRegister) screen = "signin";
     if (screen === "recover" && !passkey) screen = "signin";
     this.#screen = screen;
+    this.#relabel = [];
 
-    const go = (text: string, to: Screen) =>
+    const go = (text: Text, to: Screen) =>
       this.#button(text, "link", () => this.#show(to, { focus: true }));
-    const back = go("Back to sign in", "signin");
+    const back = go("action.back", "signin");
     // hide-links is for pages with their own sign-up and recovery navigation.
     const nav = (...links: Node[]) =>
       h("div", { className: "links" }, ...(this.hasAttribute("hide-links") ? [] : links));
@@ -449,10 +487,10 @@ export class HeadlessAuthLogin extends HTMLElement {
         const email = offered.includes("email");
         if (password) {
           content.push(this.#form(this.#passwordForm()));
-          if (this.#emailEnabled) content.push(links(go("Forgot password?", "forgot")));
+          if (this.#emailEnabled) content.push(links(go("action.forgotPassword", "forgot")));
           if (email) {
             content.push(
-              this.#button("Email me a code", "secondary", () => {
+              this.#button("action.emailCode", "secondary", () => {
                 const typed = this.#input("identifier")?.value.trim() ?? "";
                 if (typed.includes("@")) this.#email = typed;
                 this.#show("email", { focus: true });
@@ -463,31 +501,34 @@ export class HeadlessAuthLogin extends HTMLElement {
           content.push(this.#form(this.#emailForm()));
         }
         if (passkey) {
-          content.push(
-            this.#button(this.label, offered.length === 1 ? "primary" : "secondary", () =>
-              void this.#run("Waiting for your passkey…", async () => {
+          const button = this.#button(
+            "action.passkey",
+            offered.length === 1 ? "primary" : "secondary",
+            () =>
+              void this.#run("status.passkey", async () => {
                 this.#finish(await signInInline(this.#options()));
               }),
-            ),
           );
+          this.#live(() => (button.textContent = this.label));
+          content.push(button);
         }
         content.push(
           nav(
-            ...(canRegister ? [go("Create an account", "register")] : []),
-            ...(passkey ? [go("Lost your passkey?", "recover")] : []),
+            ...(canRegister ? [go("action.createAccount", "register")] : []),
+            ...(passkey ? [go("action.lostPasskey", "recover")] : []),
           ),
         );
         break;
       }
       case "register":
         content.push(this.#form(this.#passkeyRegisterForm()));
-        if (password) content.push(links(go("Use a password instead", "register-password")));
-        content.push(nav(go("Have an account? Sign in", "signin")));
+        if (password) content.push(links(go("action.usePassword", "register-password")));
+        content.push(nav(go("action.haveAccount", "signin")));
         break;
       case "register-password":
         content.push(this.#form(this.#passwordRegisterForm()));
-        if (passkey) content.push(links(go("Use a passkey instead", "register")));
-        content.push(nav(go("Have an account? Sign in", "signin")));
+        if (passkey) content.push(links(go("action.usePasskey", "register")));
+        content.push(nav(go("action.haveAccount", "signin")));
         break;
       case "recover":
         content.push(this.#form(this.#recoverForm()), nav(back));
@@ -496,7 +537,7 @@ export class HeadlessAuthLogin extends HTMLElement {
         content.push(this.#form(this.#forgotForm()), links(back));
         break;
       case "reset":
-        content.push(this.#form(this.#resetForm()), links(back, go("Send a new code", "forgot")));
+        content.push(this.#form(this.#resetForm()), links(back, go("action.newCode", "forgot")));
         break;
       case "email":
         content.push(this.#form(this.#emailForm()), links(back));
@@ -504,24 +545,24 @@ export class HeadlessAuthLogin extends HTMLElement {
       case "email-code":
         content.push(
           this.#form(this.#emailCodeForm()),
-          links(back, go("Send a new code", "email")),
+          links(back, go("action.newCode", "email")),
         );
         break;
       case "totp":
         content.push(
           this.#form(this.#totpForm()),
-          links(back, go("Use a recovery code", "totp-recovery")),
+          links(back, go("action.useRecoveryCode", "totp-recovery")),
         );
         break;
       case "totp-recovery":
         content.push(
           this.#form(this.#totpRecoveryForm()),
-          links(back, go("Use an authenticator code", "totp")),
+          links(back, go("action.useAuthenticator", "totp")),
         );
         break;
     }
     this.#body.replaceChildren(...content);
-    this.#say(opts.message ?? "");
+    this.#say(opts.message ?? null);
     if (opts.focus) this.focus();
     this.#stopAutofill();
     this.#startAutofill();
@@ -533,16 +574,16 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #passwordForm(): Form {
     return {
-      title: "Sign in",
+      title: "signin.title",
       fields: [
         {
           name: "identifier",
-          label: this.#emailEnabled ? "Username or email" : "Username",
+          label: this.#emailEnabled ? "field.identifier" : "field.username",
           autocomplete: this.#autofillToken,
         },
-        { name: "password", label: "Password", type: "password", autocomplete: "current-password" },
+        { name: "password", label: "field.password", type: "password", autocomplete: "current-password" },
       ],
-      submit: "Sign in",
+      submit: "signin.submit",
       onSubmit: async ({ identifier = "", password = "" }) =>
         this.#continue(await signInWithPasswordInline({ ...this.#options(), identifier, password })),
     };
@@ -550,11 +591,11 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #emailForm(): Form {
     return {
-      title: "Sign in with an emailed code",
+      title: "email.title",
       fields: [
-        { name: "email", label: "Email", type: "email", autocomplete: this.#autofillToken, value: this.#email },
+        { name: "email", label: "field.email", type: "email", autocomplete: this.#autofillToken, value: this.#email },
       ],
-      submit: "Email me a code",
+      submit: "email.submit",
       onSubmit: async ({ email = "" }) => {
         await startEmailSignInInline({ ...this.#options(), email });
         this.#email = email;
@@ -565,9 +606,9 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #emailCodeForm(): Form {
     return {
-      title: "Enter the code from the email",
-      fields: [{ name: "code", label: "Code from the email", autocomplete: "one-time-code" }],
-      submit: "Sign in",
+      title: "emailCode.title",
+      fields: [{ name: "code", label: "field.emailedCode", autocomplete: "one-time-code" }],
+      submit: "emailCode.submit",
       onSubmit: async ({ code = "" }) =>
         this.#continue(await confirmEmailSignInInline({ ...this.#options(), token: code })),
     };
@@ -575,11 +616,11 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #forgotForm(): Form {
     return {
-      title: "Reset your password",
+      title: "forgot.title",
       fields: [
-        { name: "email", label: "Email", type: "email", autocomplete: "username", value: this.#email },
+        { name: "email", label: "field.email", type: "email", autocomplete: "username", value: this.#email },
       ],
-      submit: "Send reset code",
+      submit: "forgot.submit",
       onSubmit: async ({ email = "" }) => {
         await startPasswordResetInline({ ...this.#options(), email });
         this.#email = email;
@@ -590,21 +631,21 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #resetForm(): Form {
     return {
-      title: "Choose a new password",
+      title: "reset.title",
       fields: [
         // Shown so password managers save the new password under the right account.
         {
           name: "email",
-          label: "Email",
+          label: "field.email",
           type: "email",
           autocomplete: "username",
           value: this.#email,
           readOnly: true,
         },
-        { name: "code", label: "Code from the email", autocomplete: "one-time-code" },
-        this.#newPassword("New password"),
+        { name: "code", label: "field.emailedCode", autocomplete: "one-time-code" },
+        this.#newPassword("field.newPassword"),
       ],
-      submit: "Set new password",
+      submit: "reset.submit",
       onSubmit: async ({ code = "", password = "" }) => {
         await confirmPasswordResetInline({
           ...this.#options(),
@@ -614,7 +655,7 @@ export class HeadlessAuthLogin extends HTMLElement {
         });
         this.#show("signin", {
           focus: true,
-          message: "Password changed. Sign in with your new password.",
+          message: "status.passwordChanged",
         });
       },
     };
@@ -622,9 +663,9 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #passkeyRegisterForm(): Form {
     return {
-      title: "Create an account",
+      title: "register.title",
       fields: [this.#accountName(), ...this.#invite()],
-      submit: "Create passkey",
+      submit: "register.submit",
       onSubmit: async ({ account = "", invite = "" }) =>
         this.#finish(
           await registerInline({
@@ -638,31 +679,31 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #passwordRegisterForm(): Form {
     return {
-      title: "Create an account",
+      title: "registerPassword.title",
       fields: [
         {
           name: "username",
-          label: "Username",
+          label: "field.username",
           autocomplete: "username",
           pattern: "[A-Za-z0-9_.\\-]{3,32}",
-          hint: "3–32 letters, digits, dots, hyphens or underscores.",
+          hint: "hint.username",
         },
         ...(this.#emailEnabled
           ? [
               {
                 name: "email",
-                label: "Email (optional)",
+                label: "field.emailOptional",
                 type: "email",
                 autocomplete: "email",
                 optional: true,
-                hint: "Lets you reset your password once it is verified.",
+                hint: "hint.email",
               } satisfies Field,
             ]
           : []),
-        this.#newPassword("Password"),
+        this.#newPassword("field.password"),
         ...this.#invite(),
       ],
-      submit: "Create account",
+      submit: "registerPassword.submit",
       onSubmit: async ({ username = "", email = "", password = "", invite = "" }) =>
         this.#finish(
           await registerWithPasswordInline({
@@ -678,9 +719,9 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #recoverForm(): Form {
     return {
-      title: "Recover your account",
+      title: "recover.title",
       fields: [this.#recoveryCode(), this.#accountName()],
-      submit: "Create a new passkey",
+      submit: "recover.submit",
       onSubmit: async ({ code = "", account = "" }) =>
         this.#finish(
           await recoverInline({
@@ -694,25 +735,25 @@ export class HeadlessAuthLogin extends HTMLElement {
 
   #totpForm(): Form {
     return {
-      title: "Enter your authenticator code",
+      title: "totp.title",
       fields: [
-        { name: "code", label: "Authenticator code", autocomplete: "one-time-code", numeric: true },
+        { name: "code", label: "field.authenticatorCode", autocomplete: "one-time-code", numeric: true },
       ],
-      submit: "Verify",
+      submit: "totp.submit",
       onSubmit: ({ code = "" }) => this.#verifyTotp({ code }),
     };
   }
 
   #totpRecoveryForm(): Form {
     return {
-      title: "Enter a recovery code",
+      title: "totpRecovery.title",
       fields: [this.#recoveryCode()],
-      submit: "Verify",
+      submit: "totpRecovery.submit",
       onSubmit: ({ code = "" }) => this.#verifyTotp({ recoveryCode: code }),
     };
   }
 
-  #newPassword(label: string): Field {
+  #newPassword(label: Text): Field {
     const minLength = this.#config?.passwordMinLength ?? 1;
     return {
       name: "password",
@@ -720,38 +761,38 @@ export class HeadlessAuthLogin extends HTMLElement {
       type: "password",
       autocomplete: "new-password",
       minLength,
-      hint: `At least ${minLength} characters.`,
+      hint: ["hint.password", { min: minLength }],
     };
   }
 
   #recoveryCode(): Field {
     return {
       name: "code",
-      label: "Recovery code",
+      label: "field.recoveryCode",
       autocomplete: "off",
-      hint: "One of the codes you saved, starting with pkr-.",
+      hint: "hint.recoveryCode",
     };
   }
 
   #accountName(): Field {
     return {
       name: "account",
-      label: "Account name (optional)",
+      label: "field.accountName",
       autocomplete: "nickname",
       optional: true,
-      hint: "Shown next to the passkey on your device. We don’t store it.",
+      hint: "hint.accountName",
     };
   }
 
   #invite(): Field[] {
     if (this.#config?.registration !== "invite") return [];
     return [
-      { name: "invite", label: "Invite token", autocomplete: "off", value: this.inviteToken.trim() },
+      { name: "invite", label: "field.inviteToken", autocomplete: "off", value: this.inviteToken.trim() },
     ];
   }
 
-  #codeSent(): string {
-    return `If ${this.#email} has an account, a code is on its way. It can take a minute.`;
+  #codeSent(): Text {
+    return ["status.codeSent", { email: this.#email }];
   }
 
   // ── Building blocks ──────────────────────────────────────────────────────
@@ -760,8 +801,8 @@ export class HeadlessAuthLogin extends HTMLElement {
     return this.#body.querySelector<HTMLInputElement>(`input[name="${name}"]`);
   }
 
-  #button(text: string, className: string, onClick: () => void): HTMLButtonElement {
-    const button = h("button", { type: "button", className, textContent: text });
+  #button(text: Text, className: string, onClick: () => void): HTMLButtonElement {
+    const button = this.#label(h("button", { type: "button", className }), text);
     if (className !== "link") button.setAttribute("part", "button");
     button.addEventListener("click", () => {
       if (!this.#busy) onClick();
@@ -770,8 +811,8 @@ export class HeadlessAuthLogin extends HTMLElement {
   }
 
   #form(spec: Form): HTMLFormElement {
-    const title = h("div", { className: "title", id: "title", textContent: spec.title });
-    const submit = h("button", { type: "submit", className: "primary", textContent: spec.submit });
+    const title = this.#label(h("div", { className: "title", id: "title" }), spec.title);
+    const submit = this.#label(h("button", { type: "submit", className: "primary" }), spec.submit);
     submit.setAttribute("part", "button");
     const form = h("form", {}, title, ...spec.fields.map((field) => this.#field(field)), submit);
     form.setAttribute("aria-labelledby", "title");
@@ -782,7 +823,7 @@ export class HeadlessAuthLogin extends HTMLElement {
         const value = this.#input(name)?.value ?? "";
         values[name] = type === "password" ? value : value.trim();
       }
-      void this.#run("", () => spec.onSubmit(values));
+      void this.#run(null, () => spec.onSubmit(values));
     });
     return form;
   }
@@ -808,34 +849,37 @@ export class HeadlessAuthLogin extends HTMLElement {
     if (spec.minLength) input.minLength = spec.minLength;
     if (spec.numeric) input.inputMode = "numeric";
     if (spec.name === "account") input.maxLength = 64;
+    const { hint } = spec;
     if (spec.pattern) {
       input.pattern = spec.pattern;
-      input.title = spec.hint ?? "";
-    }
-
-    const control = h("div", { className: "control" }, input);
-    if (spec.type === "password") {
-      control.classList.add("reveal");
-      const toggle = h("button", { type: "button", textContent: "Show" });
-      const reveal = (on: boolean) => {
-        input.type = on ? "text" : "password";
-        toggle.textContent = on ? "Hide" : "Show";
-        toggle.setAttribute("aria-label", on ? "Hide password" : "Show password");
-      };
-      reveal(false);
-      toggle.addEventListener("click", () => reveal(input.type === "password"));
-      input.addEventListener("headless-auth-conceal", () => reveal(false));
-      control.append(toggle);
+      if (hint) this.#live(() => (input.title = this.#t(hint)));
     }
 
     const field = h(
       "div",
       { className: "field" },
-      h("label", { htmlFor: id, textContent: spec.label }),
-      control,
+      this.#label(h("label", { htmlFor: id }), spec.label),
+      input,
     );
-    if (spec.hint) {
-      field.append(h("div", { className: "hint", id: `${id}-hint`, textContent: spec.hint }));
+    if (spec.type === "password") {
+      field.classList.add("reveal");
+      const toggle = h("button", { type: "button" });
+      const name = () => {
+        const shown = input.type === "text";
+        toggle.textContent = this.#t(shown ? "action.hide" : "action.show");
+        toggle.setAttribute("aria-label", this.#t(shown ? "action.hidePassword" : "action.showPassword"));
+      };
+      const reveal = (on: boolean) => {
+        input.type = on ? "text" : "password";
+        name();
+      };
+      this.#live(name);
+      toggle.addEventListener("click", () => reveal(input.type === "password"));
+      input.addEventListener("headless-auth-conceal", () => reveal(false));
+      field.append(toggle);
+    }
+    if (hint) {
+      field.append(this.#label(h("div", { className: "hint", id: `${id}-hint` }), hint));
       input.setAttribute("aria-describedby", `${id}-hint`);
     }
     return field;
@@ -887,11 +931,11 @@ export class HeadlessAuthLogin extends HTMLElement {
       apiUrl: this.apiUrl.trim(),
       clientId: this.clientId.trim(),
       redirectUri: this.redirectUri.trim() || undefined,
-      onPowProgress: () => this.#say("Verifying your browser…"),
+      onPowProgress: () => this.#say("status.browserCheck"),
     };
   }
 
-  async #run(message: string, work: () => Promise<void>) {
+  async #run(message: Text | null, work: () => Promise<void>) {
     if (this.#busy || this.disabled) return;
     this.#busy = true;
     // Two sign-ins at once could both finish.
@@ -930,25 +974,41 @@ export class HeadlessAuthLogin extends HTMLElement {
     this.#finish(await verifyTotpInline({ ...this.#options(), challenge, ...factor }));
   }
 
-  #say(message: string) {
-    this.#alert.textContent = "";
-    if (this.#status.textContent !== message) this.#status.textContent = message;
+  #say(message: Text | null) {
+    this.#alertText = null;
+    this.#statusText = message;
+    this.#announce();
+  }
+
+  /** A mistake in the page: for its developer, so never translated. */
+  #misuse(message: string) {
+    this.#report(() => message);
+  }
+
+  #errorText(error: unknown, code: string | undefined): string {
+    if (error instanceof DOMException && error.name === "NotAllowedError") {
+      return this.#t("error.passkey_dismissed");
+    }
+    const texts: Record<string, string | undefined> = { ...DEFAULT_TEXTS, ...this.#texts };
+    // The rest is in English and written for developers, but it is all there is to say
+    // unless the page has a text for it.
+    const other = this.#texts["error.unknown"] ?? (error instanceof Error ? error.message : "");
+    return (code && texts[`error.${code}`]) || other || this.#t("error.unknown");
   }
 
   #fail(error: unknown) {
     const code = error instanceof HeadlessAuthError ? error.code : undefined;
-    const message =
-      error instanceof DOMException && error.name === "NotAllowedError"
-        ? "The passkey prompt was closed or timed out. Try again."
-        : error instanceof Error
-          ? (ERROR_TEXT[code ?? ""] ?? error.message)
-          : "Something went wrong. Try again.";
     if (code === "invalid_totp_token") {
       this.#challenge = null;
       this.#show("signin", { focus: true });
     }
-    this.#status.textContent = "";
-    this.#alert.textContent = message;
+    this.#report(() => this.#errorText(error, code), code);
+  }
+
+  #report(text: () => string, code?: string) {
+    this.#statusText = null;
+    this.#alertText = text;
+    this.#announce();
     const input = code ? this.#input(ERROR_FIELD[code] ?? "") : null;
     if (input) {
       this.#markInvalid(input, true);
@@ -957,7 +1017,7 @@ export class HeadlessAuthLogin extends HTMLElement {
     }
     this.dispatchEvent(
       new CustomEvent("headless-auth-error", {
-        detail: { message, ...(code ? { code } : {}) },
+        detail: { message: text(), ...(code ? { code } : {}) },
         bubbles: true,
         composed: true,
       }),
@@ -973,7 +1033,7 @@ export class HeadlessAuthLogin extends HTMLElement {
     // The page moved on while the prompt was open: don't pull the user back.
     if (!this.isConnected) return;
     this.#stopAutofill();
-    this.#say("Signing you in…");
+    this.#say("status.signingIn");
     const proceed = this.dispatchEvent(
       new CustomEvent("headless-auth-success", {
         detail: result,
@@ -986,51 +1046,45 @@ export class HeadlessAuthLogin extends HTMLElement {
   }
 
   #showRecoveryCodes(result: InlineAuthResult, codes: string[]) {
+    this.#relabel = [];
     const text = codes.join("\n");
-    const title = h("div", {
-      className: "title",
-      tabIndex: -1,
-      textContent: "Save your recovery codes",
-    });
-    const copy = this.#button("Copy codes", "secondary", () => {
+    const title = this.#label(h("div", { className: "title", tabIndex: -1 }), "codes.title");
+    const copy = this.#button("codes.copy", "secondary", () => {
       navigator.clipboard.writeText(text).then(
-        () => this.#say("Codes copied."),
-        () => this.#say("Copying is blocked here. Select the codes above."),
+        () => this.#say("codes.copied"),
+        () => this.#say("codes.copyBlocked"),
       );
     });
-    const download = this.#button("Download", "secondary", () => {
+    const download = this.#button("codes.download", "secondary", () => {
       const url = URL.createObjectURL(new Blob([`${text}\n`], { type: "text/plain;charset=utf-8" }));
-      h("a", { href: url, download: "recovery-codes.txt" }).click();
+      h("a", { href: url, download: this.#t("codes.fileName") }).click();
       URL.revokeObjectURL(url);
     });
     const saved = h("input", { type: "checkbox" });
-    const proceed = this.#button("Continue", "primary", () => this.#complete(result));
+    const proceed = this.#button("codes.continue", "primary", () => this.#complete(result));
     proceed.disabled = true;
     saved.addEventListener("change", () => {
       proceed.disabled = !saved.checked;
     });
-    const hints = [
-      result.passwordRemoved &&
-        "Your old password no longer works. You can set a new one in your account settings.",
-      result.email &&
-        `This account uses the email ${result.email}. If it isn’t yours, change it in your account settings now.`,
-      result.totpEnabled &&
-        "This account uses an authenticator app. If you didn’t set it up, turn it off in your account settings with one of these codes.",
-      "Each one gets you back in once if you lose your passkey. They are shown only now.",
-    ].filter((text): text is string => Boolean(text));
+    const hints: Text[] = [
+      ...(result.passwordRemoved ? (["codes.passwordRemoved"] as const) : []),
+      ...(result.email ? ([["codes.email", { email: result.email }]] as const) : []),
+      ...(result.totpEnabled ? (["codes.totp"] as const) : []),
+      "codes.hint",
+    ];
     this.#body.replaceChildren(
       title,
-      ...hints.map((textContent) => h("div", { className: "hint", textContent })),
+      ...hints.map((hint) => this.#label(h("div", { className: "hint" }), hint)),
       h(
         "div",
         { className: "codes-grid" },
         ...codes.map((code) => h("code", { textContent: code })),
       ),
       h("div", { className: "codes-actions" }, copy, download),
-      h("label", { className: "confirm-row" }, saved, "I have saved these codes"),
+      h("label", { className: "confirm-row" }, saved, this.#label(h("span"), "codes.saved")),
       proceed,
     );
-    this.#say("");
+    this.#say(null);
     title.focus();
   }
 }
