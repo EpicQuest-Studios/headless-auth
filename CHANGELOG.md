@@ -20,6 +20,11 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 
 A published container image that is smaller and locked down.
 
+### Dependencies
+
+- Hono, the web framework, is now 4.13.28. It fixes a low-severity issue in its AWS
+  Lambda adapters, which this service does not use.
+
 ### Container image
 
 - Releases are published to `ghcr.io/epicquest-studios/headless-auth`, for x86-64 and
