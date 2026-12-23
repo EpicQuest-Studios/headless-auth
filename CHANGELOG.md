@@ -7,12 +7,22 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [0.6.3](#063--2026-12-23)
 - [0.6.2](#062--2026-12-22)
 - [0.6.1](#061--2026-12-22)
 - [0.6.0](#060--2026-12-22)
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## 0.6.3 — 2026-12-23
+
+A dependency upgrade. There are no breaking changes and nothing to change in your app.
+
+### Database
+
+- schema-reconciler, which updates the database schema at startup, is now 0.14.0. The
+  schema itself is the same as in 0.6.2.
 
 ## 0.6.2 — 2026-12-22
 

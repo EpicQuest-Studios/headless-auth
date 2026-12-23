@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: headless-auth authentication API
-  version: 0.6.2
+  version: 0.6.3
   description: >
     Open-source out-of-the-box single-tenant passkey authentication service.
     headless-auth implements its own inline authorization-code/PKCE protocol that
