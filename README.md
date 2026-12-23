@@ -27,6 +27,7 @@ After token verification your backend owns the session entirely: headless-auth s
 - [Multi-pod PostgreSQL example](#multi-pod-postgresql-example)
 - [Kubernetes example](#kubernetes-example)
 - [Local development](#local-development)
+- [Run the published image](#run-the-published-image)
 - [Integrating your frontend](#integrating-your-frontend)
 - [Backend token exchange](#backend-token-exchange)
 - [Optional username, email, password, and email OTP accounts](#optional-username-email-password-and-email-otp-accounts)
@@ -47,6 +48,55 @@ After token verification your backend owns the session entirely: headless-auth s
 - Database: embedded SQLite file by default (`:memory:` supported for tests); shared PostgreSQL 18 for multi-pod deployments
 - Browser integration: inline-only `<headless-auth-login>` Web Component
 - Backend integration: one-time authorization code + PKCE S256 -> ES256 `id_token`
+
+## Run the published image
+
+Each release is published for x86-64 and ARM64 to `ghcr.io/epicquest-studios/headless-auth`, under its version number and as `latest`. Pin a version in production, so an upgrade happens only when you choose it.
+
+**1. Write `config.yaml`** with your settings. [config.example.yaml](infra/kubernetes/config.example.yaml) lists every key.
+
+```yaml
+auth:
+  rpId: example.com            # the domain passkeys belong to
+  rpIdMode: configured
+  rpName: Acme
+  apiOrigin: https://auth.example.com
+  allowedOrigins:
+    - https://app.example.com
+```
+
+**2. Write `secrets.env`.** Secrets are only read from environment variables; startup refuses them in `config.yaml`. Keep this file out of git, and generate each value with `openssl rand -hex 32`.
+
+```bash
+CLIENT_SECRET=
+OPERATOR_TOKEN=
+APP_SUB_PEPPER=
+JWKS_ENCRYPTION_KEY=
+```
+
+Some features need more: `DATABASE_URL` (PostgreSQL), `TOTP_ENCRYPTION_KEY` (TOTP), `EMAIL_QUEUE_ENCRYPTION_KEY` (email), `EMAIL_SMTP_PASSWORD`, `EMAIL_WEBHOOK_SECRET` and `EVENT_WEBHOOK_SECRET`. Read [secret rotation](docs/secret-rotation.md) before you change `APP_SUB_PEPPER` or `JWKS_ENCRYPTION_KEY`.
+
+**3. Run it**, behind a proxy that serves HTTPS:
+
+```bash
+docker run -d --name headless-auth -p 3000:3000 \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  -v headless-auth-data:/data \
+  -v "$PWD/config.yaml:/etc/headless-auth/config.yaml:ro" \
+  -e CONFIG_FILE=/etc/headless-auth/config.yaml \
+  --env-file secrets.env \
+  ghcr.io/epicquest-studios/headless-auth:0.6.4
+```
+
+- **Data:** without `DATABASE_URL`, everything is in SQLite in `/data`. Keep and back up that volume. Use PostgreSQL to run more than one instance.
+- **Port:** 3000, or `server.port` from your file.
+- **Health:** the image checks itself. On Kubernetes, use `/healthz` and `/readyz`.
+- **Upgrading:** read the [release notes](CHANGELOG.md), then start the new version with the same settings and data. The database schema is updated at startup.
+- **Locked down:** it runs as user `10001` and contains only the server and the libraries it needs, with no shell or package manager, so `docker exec ... sh` does not work. Use `docker logs`.
+
+### Releasing a new version
+
+Bump the version, push `main`, then run **Actions → Release image → Run workflow** on GitHub with that version. It builds the image, runs [smoke-test.sh](infra/docker/smoke-test.sh) and a vulnerability scan, and publishes only if both pass. A published version is never overwritten. The first release creates a private package: set it to public in the package settings so others can pull it.
 
 ## Five-minute Docker Compose quickstart (SQLite, single node)
 
@@ -448,6 +498,8 @@ curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
 The token can delete the account, so request it only for your settings page and keep it in memory. Revocation honors the same `409 last_credential` guard. The SDK helpers `getAccountCredentials`, `revokeAccountCredential`, `rotateRecoveryCodes`, and `deleteAccount` wrap these calls with `{ apiUrl, accountToken }`; [docs/account-management.md](docs/account-management.md) covers the full self-service surface.
 
 ## Configuration
+
+Settings come from environment variables, from a YAML file, or both. To use a file, mount it and set `CONFIG_FILE` to its path; [config.example.yaml](infra/kubernetes/config.example.yaml) lists every key. An environment variable overrides the same setting in the file, and secrets are accepted only as environment variables. The container image sets `NODE_ENV=production`, so `env` in a file has no effect there.
 
 See [.env.example](.env.example). Important values:
 

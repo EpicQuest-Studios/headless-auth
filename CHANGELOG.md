@@ -7,6 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [0.6.4](#064--2026-12-23)
 - [0.6.3](#063--2026-12-23)
 - [0.6.2](#062--2026-12-22)
 - [0.6.1](#061--2026-12-22)
@@ -14,6 +15,22 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## 0.6.4 — 2026-12-23
+
+A published container image that is smaller and locked down.
+
+### Container image
+
+- Releases are published to `ghcr.io/epicquest-studios/headless-auth`, for x86-64 and
+  ARM64. See [Run the published image](README.md#run-the-published-image).
+- The image is about 145 MB instead of 213 MB.
+- **Breaking:** the image has no shell, `wget` or package manager. Look for a
+  `healthcheck` that runs `wget` or `curl`, and for scripts that `docker exec` a shell.
+  Remove the health check, because the image now has its own.
+- **Breaking:** `server.port` in `CONFIG_FILE` now takes effect. It was silently
+  ignored, so if your file names another port than 3000, the server moves to it. Check
+  your port mappings and probes, or remove the line.
 
 ## 0.6.3 — 2026-12-23
 

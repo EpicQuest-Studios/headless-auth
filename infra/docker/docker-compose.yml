@@ -30,11 +30,6 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - headless_auth_data:/data
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
 
 volumes:
   headless_auth_data:

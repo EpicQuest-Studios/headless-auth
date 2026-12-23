@@ -11,7 +11,8 @@
 #   JWKS_ENCRYPTION_KEY, TOTP_ENCRYPTION_KEY, EMAIL_QUEUE_ENCRYPTION_KEY,
 #   EMAIL_SMTP_PASSWORD, EMAIL_WEBHOOK_SECRET, EVENT_WEBHOOK_SECRET.
 #
-# Environment variables always take precedence over values in this file.
+# Environment variables always take precedence over values in this file. The
+# container image sets NODE_ENV=production, so `env` below has no effect there.
 
 env: production
 
