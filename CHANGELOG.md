@@ -7,6 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [0.7.0](#070--unreleased)
 - [0.6.4](#064--2026-12-23)
 - [0.6.3](#063--2026-12-23)
 - [0.6.2](#062--2026-12-22)
@@ -15,6 +16,16 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## 0.7.0 — unreleased
+
+### Fixes
+
+- **SQLite: requests no longer end up in each other's transactions.** All requests share
+  one connection, so a write made while another request's transaction was open was undone
+  when that one failed. A failed sign-in could go unrecorded, a passkey prompt could fail
+  with `invalid_request`, and a used proof-of-work could be used again. PostgreSQL was
+  not affected.
 
 ## 0.6.4 — 2026-12-23
 

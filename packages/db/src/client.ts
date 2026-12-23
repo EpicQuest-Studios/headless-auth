@@ -44,8 +44,15 @@ export const POSTGRES_ADVISORY_LOCKS = {
 interface SqliteDbState extends Db {
   readonly dialect: "sqlite";
   readonly connection: DatabaseSync;
+  /** The last queued transaction or lone statement; the next one starts after it. */
   txChain: Promise<void>;
-  readonly txContext: AsyncLocalStorage<{ depth: number }>;
+  readonly txContext: AsyncLocalStorage<SqliteTxContext>;
+}
+
+interface SqliteTxContext {
+  depth: number;
+  /** False once it has ended: work it started may still carry this context. */
+  open: boolean;
 }
 
 interface PostgresDbState extends Db {
@@ -320,19 +327,21 @@ async function createSqliteDb(databaseUrl: string): Promise<Db> {
     databasePath: sqlitePath,
     inMemory,
     txChain: Promise.resolve(),
-    txContext: new AsyncLocalStorage<{ depth: number }>(),
-    async exec(sql) {
-      connection.exec(sql);
+    txContext: new AsyncLocalStorage<SqliteTxContext>(),
+    exec(sql) {
+      return sqliteStatement(db, () => connection.exec(sql));
     },
-    async run(sql, ...params) {
-      const result = connection.prepare(sql).run(...params);
-      return { changes: Number(result.changes) };
+    run(sql, ...params) {
+      return sqliteStatement(db, () => {
+        const result = connection.prepare(sql).run(...params);
+        return { changes: Number(result.changes) };
+      });
     },
-    async get<T>(sql: string, ...params: SqlValue[]): Promise<T | undefined> {
-      return connection.prepare(sql).get(...params) as T | undefined;
+    get<T>(sql: string, ...params: SqlValue[]): Promise<T | undefined> {
+      return sqliteStatement(db, () => connection.prepare(sql).get(...params) as T | undefined);
     },
-    async all<T>(sql: string, ...params: SqlValue[]): Promise<T[]> {
-      return connection.prepare(sql).all(...params) as T[];
+    all<T>(sql: string, ...params: SqlValue[]): Promise<T[]> {
+      return sqliteStatement(db, () => connection.prepare(sql).all(...params) as T[]);
     },
     async close() {
       if (connection.isOpen) connection.close();
@@ -425,7 +434,23 @@ export async function createDb(
   return createSqliteDb(databaseUrl);
 }
 
-function enqueueSqliteTransaction<T>(db: SqliteDbState, task: () => Promise<T>): Promise<T> {
+/** The transaction the caller is running in, if it has not ended. */
+function openSqliteTx(db: SqliteDbState): SqliteTxContext | undefined {
+  const context = db.txContext.getStore();
+  return context?.open ? context : undefined;
+}
+
+/**
+ * All requests share one connection, so a statement run while somebody else's
+ * transaction is open would join it: roll back with it, and see its uncommitted
+ * rows. Outside a transaction, wait for the open one to end.
+ */
+async function sqliteStatement<T>(db: SqliteDbState, statement: () => T): Promise<T> {
+  if (openSqliteTx(db)) return statement();
+  return enqueueSqlite(db, async () => statement());
+}
+
+function enqueueSqlite<T>(db: SqliteDbState, task: () => Promise<T>): Promise<T> {
   const result = db.txChain.then(task, task);
   db.txChain = result.then(
     () => {},
@@ -435,7 +460,7 @@ function enqueueSqliteTransaction<T>(db: SqliteDbState, task: () => Promise<T>):
 }
 
 async function withSqliteTx<T>(db: SqliteDbState, fn: (tx: Db) => T | Promise<T>): Promise<T> {
-  const existing = db.txContext.getStore();
+  const existing = openSqliteTx(db);
   if (existing) {
     const savepoint = `headless_auth_tx_${existing.depth}`;
     await db.exec(`SAVEPOINT ${savepoint}`);
@@ -455,16 +480,18 @@ async function withSqliteTx<T>(db: SqliteDbState, fn: (tx: Db) => T | Promise<T>
     }
   }
 
-  return enqueueSqliteTransaction(db, async () => {
-    await db.exec("BEGIN IMMEDIATE");
-    const context = { depth: 1 };
+  return enqueueSqlite(db, async () => {
+    db.connection.exec("BEGIN IMMEDIATE");
+    const context: SqliteTxContext = { depth: 1, open: true };
     try {
       const result = await db.txContext.run(context, () => fn(db));
-      await db.exec("COMMIT");
+      context.open = false;
+      db.connection.exec("COMMIT");
       return result;
     } catch (error) {
+      context.open = false;
       try {
-        await db.exec("ROLLBACK");
+        db.connection.exec("ROLLBACK");
       } catch {}
       throw error;
     }
