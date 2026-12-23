@@ -57,6 +57,29 @@ for the person who made the change: **use it for the next call**, or that call r
 same changes made with operator or client credentials end the tokens too, and return
 none.
 
+**Some changes need more than a password sign-in.** Someone who has only stolen the
+password could otherwise lock the owner out for good, for example by turning on their own
+TOTP. If the account has a passkey, or a verified email with `EMAIL_AUTH_ENABLED`, these
+calls refuse a token from a password-only sign-in:
+
+- turning on TOTP (`totp/enroll` and `totp/confirm`),
+- verifying another email,
+- adding or removing a passkey,
+- making new recovery codes.
+
+They return `403 reauth_required`, and `methods` says which sign-ins would do. Let the
+user sign in once more with one of them, for example with
+`<headless-auth-login methods="passkey email">`, and repeat the change:
+
+```json
+{ "error": { "code": "reauth_required", "methods": ["passkey", "email"], "message": "…" } }
+```
+
+A sign-in with password and TOTP is fine too. An account that has only a password is not
+affected. Someone who lost both their mailbox and their passkey can't make these changes
+alone: your backend can verify a new email with its client credentials and `sub`, and an
+operator can remove the lost passkey.
+
 **Its holder can add a passkey, change the password and delete the account.** So:
 
 - ask for `scope=account` only when the user opens their settings, not on every
@@ -799,8 +822,9 @@ curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
 #   user.erased event after the account is gone.
 ```
 
-`403 reauth_required` means the account has TOTP on and this sign-in did not use
-it: sign in again with the second factor.
+`403 reauth_required` means this sign-in was too weak for the change: the account has
+TOTP on and the sign-in did not use it, or it was a password sign-in and the account has
+something stronger. See [the account token](#the-account-token).
 
 Revocation is scoped to the token's own `sub` — a `credentialId` belonging to
 another user returns `404 not_found`. The last-credential guard is identical

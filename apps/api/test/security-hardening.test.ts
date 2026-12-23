@@ -754,7 +754,9 @@ describe("security hardening regressions", () => {
       EVENT_WEBHOOK_URL: "https://ops.example.com/events",
       EVENT_WEBHOOK_SECRET: "event-webhook-secret-0123456789",
     });
-    const { token, sub } = await registerVerifiedPasswordUser(h, "reset2fa", "reset2fa@example.com");
+    const { sub } = await registerVerifiedPasswordUser(h, "reset2fa", "reset2fa@example.com");
+    // With a verified email, turning TOTP on takes more than a password sign-in.
+    const token = await mintAccountToken(h, { sub, acr: "urn:headless-auth:acr:email", amr: ["otp"] });
 
     // Pending (unconfirmed) TOTP is cleared by password reset.
     expect(
@@ -866,13 +868,10 @@ describe("security hardening regressions", () => {
 
   it("L10: enforces factor re-entry to disable TOTP and blocks pre-MFA tokens on sensitive endpoints", async () => {
     const h = await createHarness();
-    const { token: preMfaToken } = await registerVerifiedPasswordUser(
-      h,
-      "mfauser",
-      "mfauser@example.com",
-    );
+    const { sub } = await registerVerifiedPasswordUser(h, "mfauser", "mfauser@example.com");
+    const preMfaToken = await mintAccountToken(h, { sub, acr: "urn:headless-auth:acr:email", amr: ["otp"] });
 
-    // Enroll and confirm TOTP using the pre-MFA password session.
+    // Enroll and confirm TOTP after a sign-in with an emailed code, before there is any TOTP.
     expect(
       (
         await h.app.request("http://test.local/v1/inline/account/totp/enroll", {
@@ -889,7 +888,7 @@ describe("security hardening regressions", () => {
     expect(confirm.status).toBe(200);
     const { recoveryCodes } = (await confirm.json()) as { recoveryCodes: string[] };
 
-    // The earlier pre-MFA token (amr: ["pwd"]) is now blocked on sensitive account/credential actions.
+    // The earlier pre-MFA token (amr: ["otp"]) is now blocked on sensitive account/credential actions.
     for (const req of [
       h.app.request("http://test.local/v1/inline/account/recovery-codes/rotate", {
         method: "POST",

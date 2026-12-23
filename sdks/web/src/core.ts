@@ -112,11 +112,14 @@ export function consumePending(expectedState?: string): PendingLogin | null {
 
 export class HeadlessAuthError extends Error {
   readonly code?: string | undefined;
+  /** With `reauth_required`: the sign-ins that would do, for the element's `methods`. */
+  readonly methods?: SignInMethod[] | undefined;
 
-  constructor(message: string, code?: string | undefined) {
+  constructor(message: string, code?: string | undefined, methods?: SignInMethod[] | undefined) {
     super(message);
     this.name = "HeadlessAuthError";
     this.code = code;
+    this.methods = methods;
   }
 }
 
@@ -124,7 +127,11 @@ export function apiError(
   json: ApiErrorBody,
   fallback: string,
 ): HeadlessAuthError {
-  return new HeadlessAuthError(json.error?.message || fallback, json.error?.code);
+  return new HeadlessAuthError(
+    json.error?.message || fallback,
+    json.error?.code,
+    json.error?.methods,
+  );
 }
 
 interface PowErrorEnvelope {
@@ -232,7 +239,13 @@ export function initBody(opts: InlineBaseOptions, session: PkceSession): Record<
 }
 
 export interface ApiErrorBody {
-  error?: { message?: string | undefined; code?: string | undefined } | undefined;
+  error?:
+    | {
+        message?: string | undefined;
+        code?: string | undefined;
+        methods?: SignInMethod[] | undefined;
+      }
+    | undefined;
 }
 
 export interface CompletedResponse extends ApiErrorBody {

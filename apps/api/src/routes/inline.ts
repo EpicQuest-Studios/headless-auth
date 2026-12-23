@@ -51,7 +51,13 @@ import {
 import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { pairwiseSubForUser } from "../lib/user-resolution.js";
 import { abortTx, lockActiveUser, lockUser, transact } from "../lib/tx.js";
-import { authenticateAccountToken, mfaReauthFailure } from "../lib/account-token.js";
+import {
+  authenticateAccountToken,
+  mfaReauthFailure,
+  requireStrongSignIn,
+  strongSignInFailure,
+  strongSignInRequired,
+} from "../lib/account-token.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
@@ -888,8 +894,10 @@ export function inlineRoutes(deps: AppDeps) {
     if (powFailure) return powFailure;
 
     if (bearer.status === "authenticated") {
-      const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
-      if (mfa) return mfa;
+      const failure =
+        (await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims)) ??
+        (await strongSignInFailure(deps, c, bearer.user, bearer.claims));
+      if (failure) return failure;
       const user = bearer.user;
       const existingCredentials = (await listCredentialsForUser(deps.db, user.id)).map(
         (credential) => ({ id: credential.credential_id, transports: parseTransports(credential) }),
@@ -908,7 +916,8 @@ export function inlineRoutes(deps: AppDeps) {
       const bind = newBindToken();
       const requestId = uuidv7();
       const begun = await transact(deps.db, async (tx) => {
-        await lockActiveUser(tx, user.id, user.account_token_epoch);
+        const current = await lockActiveUser(tx, user.id, user.account_token_epoch);
+        await requireStrongSignIn(tx, deps.env, current, bearer.claims);
         await insertAuthRequest(tx, {
           id: requestId,
           userId: user.id,
@@ -930,6 +939,7 @@ export function inlineRoutes(deps: AppDeps) {
         });
         return { ok: true };
       });
+      if ("error" in begun && begun.error === "reauth_required") return strongSignInRequired(c);
       if ("error" in begun) return c.json(err("unauthorized", "invalid account token"), 401);
       return c.json({ requestId, bindToken: bind.token, options, stage: "create" }, 201);
     }

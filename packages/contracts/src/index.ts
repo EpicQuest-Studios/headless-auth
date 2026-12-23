@@ -300,9 +300,12 @@ export const AccountNameSchema = z
   .max(64)
   .regex(/^[^\p{Cc}\u202a-\u202e\u2066-\u2069]+$/u, "account_name contains unsupported characters");
 
+export const SignInMethodSchema = z.enum(["passkey", "password", "email"]);
+export type SignInMethod = z.infer<typeof SignInMethodSchema>;
+
 /** What a login form for this deployment should offer. Public; holds no secrets. */
 export const InlineConfigResponseSchema = z.object({
-  methods: z.array(z.enum(["passkey", "password", "email"])),
+  methods: z.array(SignInMethodSchema),
   registration: z.enum(["open", "invite", "closed"]),
   password_min_length: z.number().int(),
   /** Passkey sign-in needs a proof-of-work solution. */

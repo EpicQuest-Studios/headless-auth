@@ -5,6 +5,7 @@ import { openSecret, totpCode, totpStep } from "@headless-auth/crypto";
 import {
   createEmailHarness,
   jsonRequest,
+  mintAccountToken,
   operatorAuth,
   pkcePair,
   type EmailHarness,
@@ -217,8 +218,9 @@ describe("suspending and reactivating users", () => {
   });
 
   it("voids a sign-in that was waiting for its TOTP code", async () => {
-    const { sub, accountToken } = await createAlice();
-    const bearer = { authorization: `Bearer ${accountToken}` };
+    const { sub } = await createAlice();
+    const emailed = { sub, acr: "urn:headless-auth:acr:email", amr: ["otp"] };
+    const bearer = { authorization: `Bearer ${await mintAccountToken(h, emailed)}` };
     expect((await post("/v1/inline/account/totp/enroll", {}, bearer)).status).toBe(200);
     const user = (await getUserByUsername(h.db, "alice"))!;
     const secret = openSecret(

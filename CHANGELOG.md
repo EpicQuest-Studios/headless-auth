@@ -36,6 +36,20 @@ return a new one, `account_token`, that is valid just as long.
 - **If you skip it:** the change itself works, but the next call on that page returns
   `401`, as if the sign-in had expired.
 
+#### Some account changes need more than a password sign-in
+
+If an account has a passkey, or a verified email while `EMAIL_AUTH_ENABLED` is on, an
+account token from a password-only sign-in can no longer turn on TOTP, verify another
+email, add or remove a passkey, or make new recovery codes. The answer is
+`403 reauth_required`, with the sign-ins that would do in `error.methods`. Before,
+someone who had stolen a password could lock the owner out for good.
+
+- **Look for:** settings pages used after a password sign-in, above all "add a passkey"
+  right after signing in with a password.
+- **Change:** on `reauth_required`, show the login element with `methods` set to
+  `error.methods` joined by spaces, then repeat the change with the new account token.
+- **If you skip it:** these users see an error where the change used to work.
+
 ### Fixes
 
 - **SQLite: requests no longer end up in each other's transactions.** All requests share

@@ -195,7 +195,7 @@ paths:
         '201': { $ref: '#/components/responses/InlineOptions' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/InvalidClient' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { description: 'invalid_origin or another refused request, or reauth_required when the account token comes from too weak a sign-in (see ReauthRequired)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/credentials/add/verify:
     post:
@@ -355,6 +355,7 @@ paths:
                   secret: { type: string, description: base32 secret for manual entry }
                   otpauth_uri: { type: string, description: render as a QR code }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ReauthRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: TOTP already enabled }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -390,6 +391,7 @@ paths:
                     maxItems: 10
                     items: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ReauthRequired' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: TOTP already enabled }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -660,7 +662,7 @@ paths:
         '202': { description: verification request accepted, content: { application/json: { schema: { $ref: '#/components/schemas/OkResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'feature_disabled when email authentication is disabled, or reauth_required when the account has TOTP on and the account token comes from a sign-in without it', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'feature_disabled when email authentication is disabled, or reauth_required when the account token comes from too weak a sign-in (see ReauthRequired)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/email/verify/confirm:
@@ -685,7 +687,7 @@ paths:
         '200': { description: email verified, content: { application/json: { schema: { $ref: '#/components/schemas/EmailVerifyConfirmResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { description: missing or invalid account token (unauthorized), or wrong relying-party credentials (invalid_client), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'feature_disabled when email authentication is disabled, or reauth_required when the account has TOTP on and the account token comes from a sign-in without it', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'feature_disabled when email authentication is disabled, or reauth_required when the account token comes from too weak a sign-in (see ReauthRequired)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: sub is unknown or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'conflict: the address was verified on another account after this code was sent', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -2126,6 +2128,10 @@ components:
             code: { type: string }
             message: { type: string }
             requestId: { type: string }
+            methods:
+              type: array
+              items: { type: string, enum: [passkey, email] }
+              description: with 403 reauth_required after a password sign-in, the sign-ins that would do for this account
             pow:
               $ref: '#/components/schemas/PowChallenge'
               description: freshly-issued single-use challenge embedded in 403 pow_required/pow_invalid responses so clients can solve and retry without an extra roundtrip
@@ -2261,7 +2267,11 @@ components:
       description: resource not found
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     ReauthRequired:
-      description: the account has TOTP enabled and the account token comes from a sign-in without it; sign in again with the second factor
+      description: >
+        reauth_required — sign in again, because the account token comes from too weak a sign-in.
+        Either the account has TOTP on and the sign-in did not use it, or it was a password
+        sign-in on an account that also has a passkey or a verified email; then methods lists
+        what would do.
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     LastCredential:
       description: refusing to revoke the last remaining sign-in credential

@@ -34,6 +34,9 @@ import {
   authenticateAccountToken,
   mfaReauthFailure,
   renewAccountToken,
+  requireStrongSignIn,
+  strongSignInFailure,
+  strongSignInRequired,
 } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
@@ -46,6 +49,14 @@ const err = (code: string, message: string) => ({ error: { code, message } });
 
 const unauthorized = (c: Context) =>
   c.json(err("unauthorized", "a valid account token is required; sign in again"), 401);
+
+/** The answer when a change was refused inside its transaction, for a reason of the caller's. */
+const callerRefused = (c: Context, error: string) =>
+  error === "unauthorized"
+    ? unauthorized(c)
+    : error === "reauth_required"
+      ? strongSignInRequired(c)
+      : null;
 
 async function requireAccountUser(deps: AppDeps, c: Context) {
   const bearer = await authenticateAccountToken(deps, c.req.header("authorization"));
@@ -106,12 +117,15 @@ export function accountRoutes(deps: AppDeps) {
     if ("failure" in auth) return auth.failure;
     const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
     if (mfa) return mfa;
+    const weak = await strongSignInFailure(deps, c, auth.user, auth.claims);
+    if (weak) return weak;
 
     const credentialId = c.req.param("credentialId");
     const result = await transact(deps.db, async (tx) => {
       // The lock also serializes concurrent revocations, so two simultaneous
       // deletes cannot both pass the last-credential check.
-      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      await requireStrongSignIn(tx, deps.env, user, auth.claims);
       const credentials = await listCredentialsForUser(tx, auth.user.id);
       const target = credentials.find((row) => row.credential_id === credentialId);
       if (!target) abortTx("not_found");
@@ -119,8 +133,8 @@ export function accountRoutes(deps: AppDeps) {
         const password = await getPasswordCredentialByUserId(tx, auth.user.id);
         const emailOtpSignIn =
           deps.env.EMAIL_AUTH_ENABLED &&
-          auth.user.email !== null &&
-          auth.user.email_verified_at !== null;
+          user.email !== null &&
+          user.email_verified_at !== null;
         if (!password && !emailOtpSignIn) abortTx("last_credential");
       }
       if (!(await deleteCredentialForUser(tx, auth.user.id, credentialId))) {
@@ -144,7 +158,8 @@ export function accountRoutes(deps: AppDeps) {
       return { remaining: credentials.length - 1, epoch };
     });
 
-    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
+    const refused = "error" in result ? callerRefused(c, result.error) : null;
+    if (refused) return refused;
     if ("error" in result) {
       if (result.error === "last_credential") {
         return c.json(
@@ -172,9 +187,12 @@ export function accountRoutes(deps: AppDeps) {
     if ("failure" in auth) return auth.failure;
     const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
     if (mfa) return mfa;
+    const weak = await strongSignInFailure(deps, c, auth.user, auth.claims);
+    if (weak) return weak;
 
     const result = await transact(deps.db, async (tx) => {
       const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      await requireStrongSignIn(tx, deps.env, user, auth.claims);
       await consumeActiveRecoveryCodesForUser(tx, user.id);
       const recoveryCodes = Array.from({ length: 10 }, () => newRecoveryCode());
       await insertRecoveryCodes(
@@ -196,7 +214,7 @@ export function accountRoutes(deps: AppDeps) {
       return { recoveryCodes };
     });
 
-    if ("error" in result) return unauthorized(c);
+    if ("error" in result) return callerRefused(c, result.error) ?? unauthorized(c);
     kickOutboxes(deps);
     return c.json({ recoveryCodes: result.recoveryCodes });
   });
@@ -208,10 +226,13 @@ export function accountRoutes(deps: AppDeps) {
     if (!deps.env.TOTP_ENABLED) {
       return c.json(err("feature_disabled", "TOTP set-up is disabled"), 404);
     }
+    const weak = await strongSignInFailure(deps, c, auth.user, auth.claims);
+    if (weak) return weak;
 
     const secret = newTotpSecret();
     const result = await transact(deps.db, async (tx) => {
-      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      await requireStrongSignIn(tx, deps.env, user, auth.claims);
       const stored = await upsertPendingTotpCredential(tx, {
         userId: auth.user.id,
         secret: sealSecret(secret, deps.env.TOTP_ENCRYPTION_KEY, {
@@ -222,7 +243,8 @@ export function accountRoutes(deps: AppDeps) {
       if (!stored) abortTx("totp_already_enabled");
       return { ok: true };
     });
-    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
+    const refused = "error" in result ? callerRefused(c, result.error) : null;
+    if (refused) return refused;
     if ("error" in result) {
       return c.json(err("totp_already_enabled", "TOTP is already enabled"), 409);
     }
@@ -244,6 +266,8 @@ export function accountRoutes(deps: AppDeps) {
     if (!deps.env.TOTP_ENABLED) {
       return c.json(err("feature_disabled", "TOTP set-up is disabled"), 404);
     }
+    const weak = await strongSignInFailure(deps, c, auth.user, auth.claims);
+    if (weak) return weak;
     const body = TotpConfirmRequestSchema.parse(await c.req.json());
     if (
       await rateLimitExceeded(deps, c, [
@@ -275,6 +299,7 @@ export function accountRoutes(deps: AppDeps) {
     const result = await transact(deps.db, async (tx) => {
       // Serializes with rotate and recovery, which also write this user's codes.
       const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      await requireStrongSignIn(tx, deps.env, user, auth.claims);
       if (!(await confirmTotpCredential(tx, auth.user.id, pending.secret, step))) {
         abortTx("invalid_code");
       }
@@ -295,7 +320,8 @@ export function accountRoutes(deps: AppDeps) {
       return { recoveryCodes };
     });
 
-    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
+    const refused = "error" in result ? callerRefused(c, result.error) : null;
+    if (refused) return refused;
     if ("error" in result) return c.json(err("invalid_code", "code is invalid"), 401);
     kickOutboxes(deps);
     return c.json({

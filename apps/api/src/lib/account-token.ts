@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { createLocalJWKSet, jwtVerify, type JWTPayload } from "jose";
 import type { Env } from "@headless-auth/config";
-import { ACR_PASSKEY } from "@headless-auth/contracts";
+import { ACR_PASSKEY, ACR_PASSWORD, type SignInMethod } from "@headless-auth/contracts";
 import {
   ACCOUNT_TOKEN_TYP,
   PASSKEY_AMR,
@@ -9,10 +9,11 @@ import {
   uuidv7,
   type SigningKey,
 } from "@headless-auth/crypto";
-import type { UserRow } from "@headless-auth/db";
+import { listCredentialsForUser, type Db, type UserRow } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { ensureSigningKey, loadPublicJwks, loadSigningKey } from "./jwks.js";
 import { userRequiresTotp } from "./totp.js";
+import { abortTx } from "./tx.js";
 import { resolveUserBySub } from "./user-resolution.js";
 
 /** Counted from the sign-in, so asking for the token later does not extend it. */
@@ -120,4 +121,60 @@ export async function mfaReauthFailure(
     },
     403,
   );
+}
+
+/**
+ * The sign-ins that would do when this one is too weak; empty when it is fine. Whoever
+ * has only stolen the password could otherwise lock the owner out for good, by turning
+ * on their own TOTP or taking over the email. Adding a passkey and making recovery codes
+ * count too, because those lead to a stronger sign-in.
+ */
+async function strongerSignIns(
+  db: Db,
+  env: Pick<Env, "EMAIL_AUTH_ENABLED">,
+  user: UserRow,
+  claims: JWTPayload,
+): Promise<SignInMethod[]> {
+  const usedTotp = Array.isArray(claims.amr) && claims.amr.includes("mfa");
+  if (claims.acr !== ACR_PASSWORD || usedTotp) return [];
+  const methods: SignInMethod[] = [];
+  if ((await listCredentialsForUser(db, user.id)).length > 0) methods.push("passkey");
+  if (env.EMAIL_AUTH_ENABLED && user.email !== null && user.email_verified_at !== null) {
+    methods.push("email");
+  }
+  return methods;
+}
+
+export const strongSignInRequired = (c: Context, methods: SignInMethod[] = []) =>
+  c.json(
+    {
+      error: {
+        code: "reauth_required",
+        message:
+          "a password sign-in is not enough for this change; sign in again with a passkey or an emailed code",
+        ...(methods.length ? { methods } : {}),
+      },
+    },
+    403,
+  );
+
+/** For changes that could lock the owner out: refuse a password sign-in if the account has better. */
+export async function strongSignInFailure(
+  deps: AppDeps,
+  c: Context,
+  user: UserRow,
+  claims: JWTPayload,
+): Promise<Response | null> {
+  const methods = await strongerSignIns(deps.db, deps.env, user, claims);
+  return methods.length ? strongSignInRequired(c, methods) : null;
+}
+
+/** The same check inside the change's transaction, on the user as they are now. */
+export async function requireStrongSignIn(
+  tx: Db,
+  env: Pick<Env, "EMAIL_AUTH_ENABLED">,
+  user: UserRow,
+  claims: JWTPayload,
+): Promise<void> {
+  if ((await strongerSignIns(tx, env, user, claims)).length) abortTx("reauth_required");
 }

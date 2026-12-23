@@ -35,6 +35,9 @@ import {
   authenticateAccountToken,
   mfaReauthFailure,
   renewAccountToken,
+  requireStrongSignIn,
+  strongSignInFailure,
+  strongSignInRequired,
 } from "../lib/account-token.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -130,8 +133,10 @@ export function emailRoutes(deps: AppDeps) {
     }
     if (bearer.status === "authenticated") {
       // The address can sign in and reset the password, so changing it is as sensitive.
-      const mfa = await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims);
-      return mfa ? { failure: mfa } : { user: bearer.user, claims: bearer.claims };
+      const failure =
+        (await mfaReauthFailure(deps, c, bearer.user.id, bearer.claims)) ??
+        (await strongSignInFailure(deps, c, bearer.user, bearer.claims));
+      return failure ? { failure } : { user: bearer.user, claims: bearer.claims };
     }
 
     if (!rpAuthenticated) {
@@ -169,10 +174,12 @@ export function emailRoutes(deps: AppDeps) {
   /** For {@link lockActiveUser}: only an account token is tied to an epoch. */
   const epochOf = (caller: VerificationCaller) =>
     caller.claims ? caller.user.account_token_epoch : undefined;
-  const callerGone = (c: Context, caller: VerificationCaller) =>
-    caller.claims
+  const callerRefused = (c: Context, caller: VerificationCaller, error: string) => {
+    if (error === "reauth_required") return strongSignInRequired(c);
+    return caller.claims
       ? c.json(err("unauthorized", "invalid account token"), 401)
       : c.json(err("not_found", "user not found"), 404);
+  };
 
   app.use("/v1/inline/email/*", async (c, next) => {
     const requestOrigin = c.req.header("origin");
@@ -395,7 +402,8 @@ export function emailRoutes(deps: AppDeps) {
     const notifyOwner = await mayNotifyAddressOwner(deps, c, email);
     const challenge = newEmailChallenge("evt", deps.env.EMAIL_VERIFICATION_TTL_SECONDS);
     const started = await transact(deps.db, async (tx) => {
-      await lockActiveUser(tx, target.id, epochOf(caller));
+      const user = await lockActiveUser(tx, target.id, epochOf(caller));
+      if (caller.claims) await requireStrongSignIn(tx, deps.env, user, caller.claims);
       await invalidateActiveEmailVerificationsForUserAndPurpose(
         tx,
         target.id,
@@ -404,7 +412,7 @@ export function emailRoutes(deps: AppDeps) {
       await queueEmailVerification(deps, tx, { userId: target.id, email, challenge, notifyOwner });
       return { ok: true };
     });
-    if ("error" in started) return callerGone(c, caller);
+    if ("error" in started) return callerRefused(c, caller, started.error);
     deps.emailOutbox!.kick();
     const sub = pairwiseSubForUser(deps, target.id);
     await audit(
@@ -441,6 +449,7 @@ export function emailRoutes(deps: AppDeps) {
     const email = normalizeEmail(body.email);
     const result = await transact(deps.db, async (tx) => {
       const user = await lockActiveUser(tx, caller.user.id, epochOf(caller));
+      if (caller.claims) await requireStrongSignIn(tx, deps.env, user, caller.claims);
       const verification = await consumeEmailVerificationByTokenHash(
         tx,
         sha256(body.token),
@@ -468,7 +477,9 @@ export function emailRoutes(deps: AppDeps) {
     });
 
     if ("error" in result) {
-      if (result.error === "unauthorized") return callerGone(c, caller);
+      if (result.error === "unauthorized" || result.error === "reauth_required") {
+        return callerRefused(c, caller, result.error);
+      }
       if (result.error === "conflict" || result.error === "email_taken") {
         return c.json(err("conflict", "email is already verified on another user"), 409);
       }

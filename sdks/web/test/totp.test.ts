@@ -67,6 +67,16 @@ describe("TOTP account helpers", () => {
     ]);
   });
 
+  it("says which sign-ins would do when this one was too weak", async () => {
+    reply(403, {
+      error: { code: "reauth_required", message: "sign in again", methods: ["passkey", "email"] },
+    });
+    await expect(sdk.enrollTotp(opts)).rejects.toMatchObject({
+      code: "reauth_required",
+      methods: ["passkey", "email"],
+    });
+  });
+
   it("surfaces the API error code", async () => {
     reply(401, { error: { code: "invalid_code", message: "code is invalid" } });
     await expect(sdk.confirmTotp({ ...opts, code: "000000" })).rejects.toMatchObject({
