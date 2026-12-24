@@ -155,6 +155,8 @@ export interface AuditEventRow {
   ua: string | null;
   created_at: number;
   integrity_mac: string | null;
+  /** Which key signed it. Null for entries from before this was recorded. */
+  integrity_key_id: string | null;
 }
 
 export interface TableCounts {

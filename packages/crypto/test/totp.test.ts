@@ -2,6 +2,7 @@ import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   base32Encode,
+  auditMacKeyId,
   computeAuditEventMac,
   decryptPrivateJwk,
   encryptPrivateJwk,
@@ -150,5 +151,13 @@ describe("totp", () => {
     expect(verifyAuditEventMac("audit-mac-secret", { ...event, action: "role.deleted" }, mac)).toBe(false);
     expect(verifyAuditEventMac("wrong-secret", event, mac)).toBe(false);
     expect(verifyAuditEventMac("audit-mac-secret", event, "not-hex")).toBe(false);
+  });
+
+  it("names the audit key without giving away the key or a signature", () => {
+    const id = auditMacKeyId("audit-mac-secret");
+    expect(id).toMatch(/^[0-9a-f]{16}$/);
+    expect(auditMacKeyId("audit-mac-secret")).toBe(id);
+    expect(auditMacKeyId("another-secret")).not.toBe(id);
+    expect(createHash("sha256").update("audit-mac-secret").digest("hex")).not.toContain(id);
   });
 });

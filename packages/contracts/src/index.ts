@@ -255,7 +255,7 @@ export const AuditEventDescriptorSchema = z.object({
   ip: z.string().nullable(),
   ua: z.string().nullable(),
   createdAt: z.number().int(),
-  integrity: z.enum(["valid", "invalid", "unauthenticated"]).optional(),
+  integrity: z.enum(["valid", "invalid", "other_key", "unauthenticated"]).optional(),
 });
 export type AuditEventDescriptor = z.infer<typeof AuditEventDescriptorSchema>;
 

@@ -172,10 +172,10 @@ describe("SQLite schema reconciliation", () => {
         "SELECT username, email_verified_at, account_token_epoch FROM users WHERE id = 'u1'",
       );
       expect(user).toEqual({ username: "alice", email_verified_at: null, account_token_epoch: 0 });
-      const audit = await db.get<{ action: string }>(
-        "SELECT action FROM audit_events WHERE id = 'e1'",
+      const audit = await db.get(
+        "SELECT action, integrity_mac, integrity_key_id FROM audit_events WHERE id = 'e1'",
       );
-      expect(audit?.action).toBe("boot");
+      expect(audit).toEqual({ action: "boot", integrity_mac: null, integrity_key_id: null });
     } finally {
       await db.close();
     }

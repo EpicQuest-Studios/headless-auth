@@ -1800,7 +1800,7 @@ export async function queryAuditEvents(
   if (keyset.conditionSql) conditions.push(keyset.conditionSql);
 
   const rows = await db.all<AuditQuerySqlRow>(
-    `SELECT ae.id, ae.actor, ae.action, ae.target, ae.ip, ae.ua, ae.created_at, ae.integrity_mac${keyset.selectSql}
+    `SELECT ae.id, ae.actor, ae.action, ae.target, ae.ip, ae.ua, ae.created_at, ae.integrity_mac, ae.integrity_key_id${keyset.selectSql}
      FROM audit_events ae
      ${whereClause(conditions)}
      ORDER BY ${keyset.orderBySql}
@@ -1820,6 +1820,7 @@ export async function queryAuditEvents(
       ua: row.ua,
       created_at: row.created_at,
       integrity_mac: row.integrity_mac,
+      integrity_key_id: row.integrity_key_id,
     })),
     nextCursor: page.nextCursor,
   };
@@ -1838,11 +1839,12 @@ export async function insertAuditEvent(
     ua?: string | null;
     createdAt?: number;
     integrityMac?: string | null;
+    integrityKeyId?: string | null;
   },
 ): Promise<void> {
   await db.run(
-    `INSERT INTO audit_events (id, actor, action, target, ip, ua, created_at, integrity_mac)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit_events (id, actor, action, target, ip, ua, created_at, integrity_mac, integrity_key_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.id,
     input.actor,
     input.action,
@@ -1851,6 +1853,7 @@ export async function insertAuditEvent(
     input.ua ?? null,
     input.createdAt ?? now(),
     input.integrityMac ?? null,
+    input.integrityKeyId ?? null,
   );
 }
 

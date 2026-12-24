@@ -11,6 +11,7 @@ import {
   type Db,
 } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
+import { audit } from "../src/lib/audit.js";
 import { ensureSigningKey } from "../src/lib/jwks.js";
 import {
   captureEmail,
@@ -1036,6 +1037,33 @@ describe("security hardening regressions", () => {
       })
     ).json()) as { events: { id: string; action: string; integrity?: string }[] };
     expect(auditAfter.events.find((e) => e.id === roleEvent!.id)?.integrity).toBe("invalid");
+    await h.db.close();
+  });
+
+  it("tells audit entries signed with an earlier key from changed ones", async () => {
+    const h = await createHarness();
+    const integrity = async () => {
+      const res = await h.app.request("http://test.local/v1/audit", {
+        headers: { authorization: operatorAuth(h) },
+      });
+      const { events } = (await res.json()) as { events: { action: string; integrity: string }[] };
+      return Object.fromEntries(events.map((event) => [event.action, event.integrity]));
+    };
+    const sign = (action: string, _macKey: string) =>
+      audit(h.db, action, "role:admin", "operator", { _macKey });
+    await sign("before.rotation", "the-key-before-the-last-rotation");
+    await sign("after.rotation", h.env.JWKS_ENCRYPTION_KEY);
+    await sign("changed.later", h.env.JWKS_ENCRYPTION_KEY);
+    // Entries written before the key was recorded are checked with the current one.
+    await sign("before.upgrade", h.env.JWKS_ENCRYPTION_KEY);
+    await h.db.run("UPDATE audit_events SET integrity_key_id = NULL WHERE action = 'before.upgrade'");
+    await h.db.run("UPDATE audit_events SET target = 'role:other' WHERE action = 'changed.later'");
+    expect(await integrity()).toEqual({
+      "before.rotation": "other_key",
+      "after.rotation": "valid",
+      "changed.later": "invalid",
+      "before.upgrade": "valid",
+    });
     await h.db.close();
   });
 });

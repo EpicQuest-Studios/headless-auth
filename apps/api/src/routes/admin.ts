@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { derivePairwiseSub, userIdBytes, verifyAuditEventMac } from "@headless-auth/crypto";
+import {
+  auditMacKeyId,
+  derivePairwiseSub,
+  userIdBytes,
+  verifyAuditEventMac,
+} from "@headless-auth/crypto";
 import {
   queryAuditEvents,
   queryUsers,
@@ -58,25 +63,24 @@ function userDescriptor(deps: AppDeps, row: UserQueryRow) {
   };
 }
 
-function auditDescriptor(row: AuditEventRow, macKey: string) {
-  const integrity =
-    row.integrity_mac === null
-      ? ("unauthenticated" as const)
-      : verifyAuditEventMac(
-            macKey,
-            {
-              id: row.id,
-              actor: row.actor,
-              action: row.action,
-              target: row.target,
-              ip: row.ip,
-              ua: row.ua,
-              createdAt: row.created_at,
-            },
-            row.integrity_mac,
-          )
-        ? ("valid" as const)
-        : ("invalid" as const);
+function auditIntegrity(row: AuditEventRow, macKey: string, keyId: string) {
+  if (row.integrity_mac === null) return "unauthenticated" as const;
+  if (row.integrity_key_id !== null && row.integrity_key_id !== keyId) return "other_key" as const;
+  const event = {
+    id: row.id,
+    actor: row.actor,
+    action: row.action,
+    target: row.target,
+    ip: row.ip,
+    ua: row.ua,
+    createdAt: row.created_at,
+  };
+  return verifyAuditEventMac(macKey, event, row.integrity_mac)
+    ? ("valid" as const)
+    : ("invalid" as const);
+}
+
+function auditDescriptor(row: AuditEventRow, macKey: string, keyId: string) {
   return {
     id: row.id,
     actor: row.actor,
@@ -85,7 +89,7 @@ function auditDescriptor(row: AuditEventRow, macKey: string) {
     ip: row.ip,
     ua: row.ua,
     createdAt: row.created_at,
-    integrity,
+    integrity: auditIntegrity(row, macKey, keyId),
   };
 }
 
@@ -126,8 +130,10 @@ export function adminRoutes(deps: AppDeps) {
       to: c.req.query("to"),
     });
     const page = await queryAuditEvents(deps.db, query);
+    const macKey = deps.env.JWKS_ENCRYPTION_KEY;
+    const keyId = auditMacKeyId(macKey);
     return c.json({
-      events: page.rows.map((row) => auditDescriptor(row, deps.env.JWKS_ENCRYPTION_KEY)),
+      events: page.rows.map((row) => auditDescriptor(row, macKey, keyId)),
       nextCursor: page.nextCursor,
     });
   });

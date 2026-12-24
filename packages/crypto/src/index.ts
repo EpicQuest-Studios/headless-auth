@@ -115,6 +115,11 @@ export function computeAuditEventMac(secret: string, event: AuditEventMacInput):
   return createHmac("sha256", key).update(payload).digest("hex");
 }
 
+/** A short name for the key behind an audit MAC. It says nothing about the key itself. */
+export function auditMacKeyId(secret: string): string {
+  return hmacSha256(deriveAuditMacKey(secret), "key-id").toString("hex").slice(0, 16);
+}
+
 /** Constant-time verification of an audit event row's integrity MAC. */
 export function verifyAuditEventMac(
   secret: string,

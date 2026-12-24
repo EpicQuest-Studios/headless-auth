@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import type { Env } from "@headless-auth/config";
-import { computeAuditEventMac, uuidv7 } from "@headless-auth/crypto";
+import { auditMacKeyId, computeAuditEventMac, uuidv7 } from "@headless-auth/crypto";
 import { insertAuditEvent, type Db } from "@headless-auth/db";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
@@ -78,6 +78,7 @@ export async function audit(
     ua,
     createdAt,
     integrityMac,
+    integrityKeyId: meta?._macKey ? auditMacKeyId(meta._macKey) : null,
   });
 }
 
