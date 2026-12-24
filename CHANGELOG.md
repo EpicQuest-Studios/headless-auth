@@ -69,6 +69,8 @@ requesting made-up addresses.
   [the event list](docs/architecture-and-sessions.md#signed-security-event-webhooks).
 - The CLI no longer follows a redirect from `https` to `http`, which would have sent the
   operator token unencrypted.
+- schema-reconciler, which updates the database schema at startup, is now 0.14.1. The
+  schema itself is the same as in 0.7.1.
 
 ## 0.7.1 — 2026-12-24
 

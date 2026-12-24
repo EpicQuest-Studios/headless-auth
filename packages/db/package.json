@@ -25,9 +25,9 @@
     "vitest": "^5.1.0"
   },
   "dependencies": {
-    "@epicquest-studios/schema-reconciler-core": "0.14.0",
-    "@epicquest-studios/schema-reconciler-postgresql": "0.14.0",
-    "@epicquest-studios/schema-reconciler-sqlite": "0.14.0",
+    "@epicquest-studios/schema-reconciler-core": "0.14.1",
+    "@epicquest-studios/schema-reconciler-postgresql": "0.14.1",
+    "@epicquest-studios/schema-reconciler-sqlite": "0.14.1",
     "postgres": "4.1.1"
   }
 }
