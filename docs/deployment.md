@@ -4,7 +4,7 @@ How to run headless-auth with Docker, on one server or several.
 
 ## Run the published image
 
-Each release is published for x86-64 and ARM64 to `ghcr.io/epicquest-studios/headless-auth`, under its version number and as `latest`. Pin a version in production, so an upgrade happens only when you choose it.
+Each release is published for x86-64 and ARM64 to `ghcr.io/epicquest-studios/headless-auth`, under its version number and as `latest`. Pin a version in production, so an upgrade happens only when you choose it. Images are signed; see [how to check one](security.md#checking-where-a-download-came-from).
 
 **1. Write `config.yaml`** with your settings. [config.example.yaml](../infra/kubernetes/config.example.yaml) lists every key.
 

@@ -13,6 +13,34 @@ Found a vulnerability? [Report it privately](../SECURITY.md).
 - Inline ceremony completion requires the opaque `bindToken` returned by the options call.
 - Rotate `APP_SUB_PEPPER` only with a migration plan: it changes pairwise subjects. Changing `JWKS_ENCRYPTION_KEY` makes the stored private JWKS key undecryptable; rotating it requires regenerating the signing keypair. [docs/secret-rotation.md](secret-rotation.md) has the step-by-step procedures.
 - The service is single-tenant by design. Use one deployment per relying-party application: SQLite for a single pod, PostgreSQL when scaling horizontally across multiple pods.
+
+## Checking where a download came from
+
+GitHub signs everything a release publishes: the container image, the SDK package, and the CLI with its install script. The signature proves that a file was built by this repository's release workflow and not changed since. Releases older than the signing are not signed; the [release notes](../CHANGELOG.md) say when it began.
+
+To check, install the [GitHub CLI](https://cli.github.com) and sign in with `gh auth login`. Replace `<version>`, and expect "Verification succeeded".
+
+The container image:
+
+```bash
+gh attestation verify oci://ghcr.io/epicquest-studios/headless-auth:<version> \
+  --repo EpicQuest-Studios/headless-auth \
+  --signer-workflow EpicQuest-Studios/headless-auth/.github/workflows/release.yml
+```
+
+The SDK package, in your app's folder, where `.npmrc` is:
+
+```bash
+npm pack @headless-auth/sdk-web@<version>
+gh attestation verify headless-auth-sdk-web-<version>.tgz \
+  --repo EpicQuest-Studios/headless-auth \
+  --signer-workflow EpicQuest-Studios/headless-auth/.github/workflows/release.yml
+```
+
+A file from the [releases page](https://github.com/EpicQuest-Studios/headless-auth/releases), such as `install.sh`, a CLI archive or `SHA256SUMS`: use the second command with that file's name.
+
+The install script and `headlessauthctl upgrade` compare checksums, which finds a damaged download. They do not check the signature. Apple and Microsoft have not signed the CLI either.
+
 ## Proof-of-work abuse protection
 
 `POW_ENABLED=true` optionally gates unauthenticated initiation endpoints behind Hashcash-style proof-of-work: clients must find a decimal `nonce` for which `SHA-256("<challenge>.<nonce>")` has at least `POW_DIFFICULTY` leading zero bits, then submit `<challengeId>.<nonce>` in the `pow` field of the request. Verification costs the server a single SHA-256 while solving costs the client roughly `2^difficulty` hashes, which protects password-hash verification, outbound email quota, and database rows from free abuse.

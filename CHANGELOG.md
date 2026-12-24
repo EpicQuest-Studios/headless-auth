@@ -7,6 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [0.7.2](#072--unreleased)
 - [0.7.1](#071--2026-12-24)
 - [0.7.0](#070--2026-12-24)
 - [0.6.4](#064--2026-12-23)
@@ -17,6 +18,57 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## 0.7.2 — unreleased
+
+Releases are signed, the CLI no longer sends the operator token over an unencrypted
+connection, and misspelled settings no longer go unnoticed.
+
+### Breaking changes
+
+#### A misspelled setting stops the start
+
+- **Look for:** environment variables of the service that are almost the name of a setting,
+  such as `REGISTRATON_MODE` or `EMAIL_AUTH_ENABLE`.
+- **Change:** correct the name. The error message names both. If the variable belongs to
+  another program, set the suggested setting as well.
+- **If you skip it:** the service does not start. Until now it ran with the default, for
+  example with open registration although you had meant to close it.
+
+The log message `unknown_settings_ignored` lists variables that look like settings but
+are not. See [Configuration](docs/configuration.md).
+
+#### `headlessauthctl connect` refuses `http://`
+
+- **Look for:** `headlessauthctl connect http://…` with an address other than `localhost`.
+- **Change:** use `https://`, or add `--allow-http` if you trust the network.
+- **If you skip it:** the command fails before it sends anything. Before, it warned only
+  after the operator token had been sent. **If you connected over `http://` with 0.7.1,
+  replace `OPERATOR_TOKEN`** unless you trust that network; see
+  [secret rotation](docs/secret-rotation.md).
+
+#### Requests to unknown addresses share one metrics label
+
+- **Look for:** dashboards or alerts that use the `route` label of
+  `headless_auth_http_requests_total` and the duration metrics, or `http.route` over OTLP.
+- **Change:** requests that match no route now have the value `unmatched`, not their
+  address or `/*`. Requests refused early, for example by a rate limit, now have the
+  pattern of their route. Unusual HTTP methods are counted as `OTHER`.
+- **If you skip it:** a panel that filters by an old value stays empty.
+
+Before, anyone could fill the memory of the service and of your metrics system by
+requesting made-up addresses.
+
+### Also new
+
+- **The image, the SDK package and the CLI are signed** by GitHub for the release workflow.
+  See [Checking where a download came from](docs/security.md#checking-where-a-download-came-from).
+- **Webhooks report deleted roles and groups**, as `role.deleted` and `group.deleted`. Both
+  can take roles away from many users at once, and only the audit log showed it. If you
+  cache roles, refresh them all on these events. See
+  [the event list](docs/architecture-and-sessions.md#signed-security-event-webhooks).
+- The CLI no longer follows a redirect from `https` to `http`, which would have sent the
+  operator token unencrypted.
 
 ## 0.7.1 — 2026-12-24
 

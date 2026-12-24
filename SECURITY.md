@@ -15,6 +15,11 @@ people's data.
 Only the latest release gets security fixes. They are listed in the
 [release notes](CHANGELOG.md).
 
+## Checking a download
+
+Releases are signed. [Checking where a download came from](docs/security.md#checking-where-a-download-came-from)
+shows how to verify the image, the SDK package and the CLI.
+
 ## What counts
 
 In scope is what this repository publishes: the server and its container image, the

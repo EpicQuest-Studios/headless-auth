@@ -25,6 +25,8 @@ import { signInInline } from "@headless-auth/sdk-web"; // or use the functions
 
 **Commit `.npmrc`.** Without that line npm looks on npmjs.com, where this package does not exist: the install fails, or gets something a stranger has published under that name.
 
+The package is signed; see [how to check it](security.md#checking-where-a-download-came-from).
+
 Upgrade the package together with the server. If the versions differ, the login element says so in the browser console.
 
 ## Without a build step: use the server's script

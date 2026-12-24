@@ -36,6 +36,8 @@ macOS refuses to start a copy downloaded with a browser until you run
 `xattr -d com.apple.quarantine headlessauthctl`. The install script does not have this
 problem.
 
+The files are signed; see [how to check one](security.md#checking-where-a-download-came-from).
+
 **From source:** `pnpm -F @headless-auth/cli build` writes `apps/cli/dist/headlessauthctl`.
 
 To uninstall, delete `~/.local/bin/headlessauthctl`.
@@ -67,6 +69,10 @@ headlessauthctl connect https://auth.example.com
 
 It asks for the operator token without showing it, checks that the service accepts it, and
 remembers both. Every later command uses this service.
+
+The address has to start with `https`, except on your own computer (`localhost`). Over plain
+`http`, others on the network could read the token, so `connect` stops before it asks for
+it. If you trust the network, for example inside a VPN, add `--allow-http`.
 
 **Where the token is kept:** in `~/.config/headlessauthctl/config.json`, which only you can
 read. It is not encrypted and gives full control over all accounts. To keep it out of that

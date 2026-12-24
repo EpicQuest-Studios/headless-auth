@@ -37,6 +37,8 @@ Bump the version, give its section in [CHANGELOG.md](CHANGELOG.md) a date, push 
 2. the SDK package, on the `gh-pages` branch,
 3. the tag `v<version>` and a GitHub release with the release notes and the CLI.
 
+Each of the three is [signed](docs/security.md#checking-where-a-download-came-from) for this workflow, without a key anyone has to keep.
+
 A published version is never overwritten. If a job fails, fix the cause and choose **Re-run failed jobs**, not a new run.
 
 After the first release, make two settings once: set the container package to public in its package settings, and choose the `gh-pages` branch under **Settings → Pages**.
