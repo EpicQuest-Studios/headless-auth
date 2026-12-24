@@ -82,9 +82,10 @@ type lastCheck struct {
 }
 
 // startUpdateCheck looks for a newer version while the command runs, at most once a day.
-// The returned function prints the notice. Only a person at a terminal gets one.
-func startUpdateCheck(ctx context.Context, runtime *Runtime, parsed parsedArgs) func() {
-	nothing := func() {}
+// The returned function ends the check and prints the notice, if wanted. Only a person at
+// a terminal gets one.
+func startUpdateCheck(ctx context.Context, runtime *Runtime, parsed parsedArgs) func(show bool) {
+	nothing := func(bool) {}
 	getenv := envOrDefault(runtime)
 	source, ok := releases(runtime)
 	if !ok || parsed.bools["json"] || getenv("HEADLESS_AUTH_NO_UPDATE_CHECK") != "" || getenv("CI") != "" || !isTTY(runtime) {
@@ -102,7 +103,11 @@ func startUpdateCheck(ctx context.Context, runtime *Runtime, parsed parsedArgs) 
 		_ = json.Unmarshal(data, &last) // a damaged file only means checking again
 	}
 	if age := time.Since(last.CheckedAt); age >= 0 && age < checkEvery {
-		return func() { printNotice(runtime, source, last.Latest) }
+		return func(show bool) {
+			if show {
+				printNotice(runtime, source, last.Latest)
+			}
+		}
 	}
 
 	// Saved before asking, so that without a connection only one command a day waits.
@@ -121,11 +126,13 @@ func startUpdateCheck(ctx context.Context, runtime *Runtime, parsed parsedArgs) 
 		}
 		found <- latest
 	}()
-	return func() {
+	return func(show bool) {
 		defer cancel()
 		select {
 		case latest := <-found:
-			printNotice(runtime, source, latest)
+			if show {
+				printNotice(runtime, source, latest)
+			}
 		case <-time.After(checkPatience):
 		}
 	}
@@ -133,7 +140,7 @@ func startUpdateCheck(ctx context.Context, runtime *Runtime, parsed parsedArgs) 
 
 func printNotice(runtime *Runtime, source upgrade.Source, latest string) {
 	if upgrade.Newer(latest, version) {
-		fmt.Fprintf(stderr(runtime), "\nheadlessauthctl %s is available, you have %s. To upgrade: headlessauthctl upgrade\nRelease notes: %s\n",
+		fmt.Fprintf(stderr(runtime), "\nheadlessauthctl %s is available, you have %s. Upgrade your service first, then run: headlessauthctl upgrade\nRelease notes: %s\n",
 			latest, version, source.NotesURL(latest))
 	}
 }

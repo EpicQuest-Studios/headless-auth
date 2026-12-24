@@ -172,6 +172,7 @@ type Model struct {
 	dark          bool
 	st            styles
 	quitNotice    string
+	toolVersion   string
 	lastRefresh   time.Time
 }
 
@@ -257,6 +258,12 @@ func New(api client.OperatorAPI, cfg config.Resolved, file *config.File, path st
 // QuitNotice is printed by the CLI after the alternate screen exits when a
 // fatal startup error occurred.
 func (m Model) QuitNotice() string { return m.quitNotice }
+
+// WithVersion tells the overview the version of this tool, to compare with the service's.
+func (m Model) WithVersion(version string) Model {
+	m.toolVersion = version
+	return m
+}
 
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, m.loadOverviewCmd())

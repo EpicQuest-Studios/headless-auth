@@ -20,7 +20,7 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 
 ## 0.7.1 — 2026-12-24
 
-The CLI is easier to install and keep up to date. Nothing changes in the service or the
+The CLI is easier to install, connect and keep up to date. Nothing changes in the service or the
 SDK, and apps need no changes.
 
 - **The CLI installs with one command** on macOS and Linux. It checks the download and
@@ -28,6 +28,11 @@ SDK, and apps need no changes.
 - **`headlessauthctl upgrade`** replaces the CLI with the latest release, or with the
   version you name. The CLI of 0.7.0 does not have this command yet: run the install
   command once instead.
+- **`headlessauthctl connect https://auth.example.com`** asks for the operator token, checks
+  it and remembers your service, so later commands need no settings. See
+  [Connect it to your service](docs/cli.md#connect-it-to-your-service).
+- **The CLI warns you when its version is not the one of your service**, and says which
+  command brings them together.
 - The CLI tells you, at most once a day, when there is a newer version. To find out, it
   asks github.com; `HEADLESS_AUTH_NO_UPDATE_CHECK=1` turns this off.
 - The README is now a short introduction. The details moved to [docs](docs), one page per

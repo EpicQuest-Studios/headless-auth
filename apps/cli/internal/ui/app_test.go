@@ -631,3 +631,13 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestOverviewShowsWhenTheServiceHasAnotherVersion(t *testing.T) {
+	for service, want := range map[string]bool{"0.7.1": false, "0.8.0": true, "": false} {
+		m := newTestModel(&fakeAPI{}).WithVersion("0.7.1")
+		m, _ = update(t, m, overviewLoadedMsg{health: client.Health{Status: "ok", Service: "headless-auth-api", Version: service}})
+		if got := strings.Contains(m.render(), "this tool is 0.7.1"); got != want {
+			t.Errorf("service %q: shown=%v", service, got)
+		}
+	}
+}

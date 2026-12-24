@@ -49,9 +49,10 @@ headlessauthctl upgrade
 This downloads the latest release, checks its checksum and replaces the program. If anything
 is wrong with the download, the old version stays.
 
-**Keep it at the version of your service.** Versions before 1.0 can change the API, so
-upgrade the service first, or name the version you need, newer or older:
-`headlessauthctl upgrade 0.7.1`. `headlessauthctl status` shows the version of the service.
+**Keep it at the version of your service.** Versions before 1.0 can change the API. When the
+two differ, the tool warns you after each command and in the full-screen interface, and says
+what to run. Upgrade the service first, or name the version you need, newer or older:
+`headlessauthctl upgrade 0.7.1`. In scripts only `headlessauthctl status` warns.
 
 At most once a day, the tool looks on github.com for a newer version and tells you about it
 after your command's output. It sends nothing about you or your service. It does not look in
@@ -59,6 +60,35 @@ scripts, in CI or with `--json`; to turn it off everywhere, set
 `HEADLESS_AUTH_NO_UPDATE_CHECK=1`.
 
 ## Connect it to your service
+
+```bash
+headlessauthctl connect https://auth.example.com
+```
+
+It asks for the operator token without showing it, checks that the service accepts it, and
+remembers both. Every later command uses this service.
+
+**Where the token is kept:** in `~/.config/headlessauthctl/config.json`, which only you can
+read. It is not encrypted and gives full control over all accounts. To keep it out of that
+file, for example because a password manager fills it in, set it in an environment variable
+before you connect: `HEADLESS_AUTH_OPERATOR_TOKEN`, or any other with
+`--operator-token-env NAME`. Then only the name of the variable is saved, and it has to be
+set whenever you use the tool.
+
+**Several services:** connect to each once; the last one is active. Each is saved under its
+address, or under the name you give:
+
+```bash
+headlessauthctl connect https://auth.staging.example.com --name staging
+headlessauthctl config list                # the active one is marked with *
+headlessauthctl config use staging         # switch
+headlessauthctl --profile staging status   # or for a single command
+```
+
+**In CI**, skip `connect` and set `HEADLESS_AUTH_URL` and `HEADLESS_AUTH_OPERATOR_TOKEN`.
+They go before what is saved.
+
+### All settings
 
 Profiles live at `$XDG_CONFIG_HOME/headlessauthctl/config.json` (fallback `~/.config/headlessauthctl/config.json`) and are written atomically with `0600` permissions. A profile contains `url`, `clientId`, normally `clientSecretEnv` rather than plaintext secret material, optional explicit local-development `clientSecret`, the same `operatorTokenEnv`/`operatorToken` pair for the operator bearer token, `theme`, and `defaultLimit`:
 

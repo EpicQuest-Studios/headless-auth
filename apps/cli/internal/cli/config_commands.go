@@ -157,7 +157,7 @@ func runConfigCommand(_ context.Context, runtime *Runtime, parsed parsedArgs) er
 			return writeJSON(stdout(runtime), map[string]any{"profiles": rows})
 		}
 		if len(names) == 0 {
-			fmt.Fprintln(stdout(runtime), "no profiles; run: headlessauthctl config init")
+			fmt.Fprintln(stdout(runtime), "no profiles; run: headlessauthctl connect <url of your service>")
 			return nil
 		}
 		for _, name := range names {
@@ -280,11 +280,13 @@ func setConfigValue(file *config.File, key, value string) error {
 	profileName := file.ActiveProfile
 	field := key
 	if strings.HasPrefix(key, "profile.") {
-		parts := strings.Split(key, ".")
-		if len(parts) != 3 {
+		// The name may be an address, with dots in it.
+		rest := strings.TrimPrefix(key, "profile.")
+		dot := strings.LastIndexByte(rest, '.')
+		if dot < 1 {
 			return fmt.Errorf("invalid profile key; expected profile.<name>.<field>")
 		}
-		profileName, field = parts[1], parts[2]
+		profileName, field = rest[:dot], rest[dot+1:]
 	}
 	if profileName == "" {
 		return fmt.Errorf("no active profile; use profile.<name>.%s or config use first", field)

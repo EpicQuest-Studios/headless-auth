@@ -96,6 +96,8 @@ Configuration:
   headlessauthctl config show
 
 This tool:
+  headlessauthctl connect <url> [--name name]
+                                          check and remember your service and operator token for later commands
   headlessauthctl upgrade [version]       replace this binary with the latest release, or the one you name
 
 Global options:
@@ -143,6 +145,8 @@ type Runtime struct {
 	// ReleasesURL, a Runtime never looks.
 	ReleasesURL string
 	CacheDir    string
+	// ReadSecret reads a line from the terminal without showing it.
+	ReadSecret func() (string, error)
 }
 
 type usageError struct{ message string }
@@ -315,7 +319,7 @@ func defaultLaunchTUI(ctx context.Context, runtime *Runtime) func(context.Contex
 		if err != nil {
 			return err
 		}
-		model := ui.New(api, resolved, file, path, factory, getenv)
+		model := ui.New(api, resolved, file, path, factory, getenv).WithVersion(version)
 		program := tea.NewProgram(model)
 		final, err := program.Run()
 		if err != nil {
@@ -450,8 +454,14 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	if len(parsed.positionals) > 0 && parsed.positionals[0] == "upgrade" {
 		return exitCode(runtime, runUpgrade(ctx, runtime, parsed))
 	}
-	printNotice := startUpdateCheck(ctx, runtime, parsed)
-	defer printNotice()
+	if len(parsed.positionals) > 0 && parsed.positionals[0] == "connect" {
+		return exitCode(runtime, runConnect(ctx, runtime, parsed))
+	}
+	// Getting the newest version and matching the service can contradict each other, so
+	// a warning about the service's version replaces the notice.
+	warned := false
+	finishUpdateCheck := startUpdateCheck(ctx, runtime, parsed)
+	defer func() { finishUpdateCheck(!warned) }()
 
 	if len(parsed.positionals) == 0 {
 		if isTTY(runtime) {
@@ -503,7 +513,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	// validated inside accountCommand to keep the missing-token error a usage error.
 	selfService := resource == "account"
 	if !publicResource && !needsRpClient && !selfService && resolved.OperatorToken == "" {
-		fmt.Fprintln(stderr(runtime), "error: missing operator token; configure a profile or use --operator-token / HEADLESS_AUTH_OPERATOR_TOKEN")
+		fmt.Fprintln(stderr(runtime), "error: missing operator token; run: headlessauthctl connect <url of your service>, or set HEADLESS_AUTH_OPERATOR_TOKEN")
 		return 2
 	}
 	if needsRpClient && (resolved.ClientID == "" || resolved.ClientSecret == "") {
@@ -514,6 +524,8 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 		parsed.values["limit"] = strconv.Itoa(resolved.DefaultLimit)
 	}
 	secretValues := []string{resolved.ClientSecret, resolved.OperatorToken, parsed.values["account-token"], envOrDefault(runtime)("HEADLESS_AUTH_ACCOUNT_TOKEN")}
+	finishVersionCheck := startVersionCheck(ctx, runtime, api, parsed)
+	defer func() { warned = finishVersionCheck() }()
 	result, err := execute(ctx, api, parsed, envOrDefault(runtime))
 	if err != nil {
 		var usageErr *usageError

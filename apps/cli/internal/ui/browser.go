@@ -520,11 +520,15 @@ func (m Model) overviewLines(height int) []string {
 	if o.readiness.Status != "ok" {
 		readyStyle = m.st.warn
 	}
+	service := safe(o.health.Service) + " " + safe(o.health.Version)
+	if m.toolVersion != "" && o.health.Version != "" && o.health.Version != m.toolVersion {
+		service += "  " + m.st.warn.Render("this tool is "+m.toolVersion+", use the same version")
+	}
 	lines = append(lines,
 		"  "+m.st.modalTitle.Render("Tenant health"),
 		fmt.Sprintf("  %-12s %s", "health", healthStyle.Render(valueOrDash(o.health.Status))),
 		fmt.Sprintf("  %-12s %s", "readiness", readyStyle.Render(valueOrDash(o.readiness.Status)+" db:"+valueOrDash(o.readiness.DB))),
-		fmt.Sprintf("  %-12s %s", "service", safe(o.health.Service)+" "+safe(o.health.Version)),
+		fmt.Sprintf("  %-12s %s", "service", service),
 		"",
 		"  "+m.st.modalTitle.Render("Inventory"),
 		fmt.Sprintf("  users:%d  credentials:%d  audit:%d  active_jwks:%d", o.stats.Counts.Users, o.stats.Counts.Credentials, o.stats.Counts.AuditEvents, o.stats.Counts.ActiveJWKSKeys),

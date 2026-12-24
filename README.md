@@ -85,11 +85,11 @@ Install the CLI on your own computer, on macOS or Linux
 curl -fsSL https://github.com/EpicQuest-Studios/headless-auth/releases/latest/download/install.sh | sh
 ```
 
-Tell it where your service is, with the operator token from `secrets.env`:
+Connect it to your service, once. It asks for the operator token from `secrets.env` and
+remembers both:
 
 ```bash
-export HEADLESS_AUTH_URL=https://auth.example.com
-export HEADLESS_AUTH_OPERATOR_TOKEN=...
+headlessauthctl connect https://auth.example.com
 ```
 
 ```bash
@@ -97,11 +97,12 @@ headlessauthctl                            # full-screen interface
 headlessauthctl users list                 # or single commands, also for scripts
 headlessauthctl users suspend alice
 headlessauthctl invites create
-headlessauthctl upgrade                    # it also tells you when there is a newer version
+headlessauthctl upgrade                    # it tells you when you need to
 ```
 
 The operator token gives full control over all accounts, so only administrators should have
-it. [The command-line tool](docs/cli.md) explains profiles and lists every command.
+it. [The command-line tool](docs/cli.md) lists every command and explains how to use it with
+several services.
 
 ## Documentation
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	apiclient "github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
@@ -34,6 +35,7 @@ type cliRecordedRequest struct {
 
 type cliHarness struct {
 	server   *httptest.Server
+	mu       sync.Mutex // commands also ask for the service's version, at the same time
 	requests []cliRecordedRequest
 }
 
@@ -42,6 +44,7 @@ func newCLIHarness(t *testing.T, handler http.HandlerFunc) *cliHarness {
 	h := &cliHarness{}
 	h.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		h.mu.Lock()
 		h.requests = append(h.requests, cliRecordedRequest{
 			method: r.Method,
 			path:   r.URL.Path,
@@ -49,6 +52,7 @@ func newCLIHarness(t *testing.T, handler http.HandlerFunc) *cliHarness {
 			body:   string(body),
 			auth:   r.Header.Get("authorization"),
 		})
+		h.mu.Unlock()
 		handler(w, r)
 	}))
 	t.Cleanup(h.server.Close)
