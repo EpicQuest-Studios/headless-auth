@@ -1,7 +1,7 @@
 {
   "name": "@headless-auth/sdk-web",
   "dist-tags": {
-    "latest": "0.7.0"
+    "latest": "0.7.1"
   },
   "versions": {
     "0.7.0": {
@@ -29,11 +29,38 @@
         "integrity": "sha512-utII1WTXTdJ1EqAZHEel23Yf3yINNzfg944gMcM+qOSFl0j6mkeKEUvnlM0/LA706YJaGt5BbkIyN6B16vsi2A==",
         "shasum": "0af90d508672a762fb631c71cbf1280248e3749e"
       }
+    },
+    "0.7.1": {
+      "name": "@headless-auth/sdk-web",
+      "version": "0.7.1",
+      "type": "module",
+      "exports": {
+        ".": {
+          "types": "./dist/npm/index.d.ts",
+          "default": "./dist/npm/index.js"
+        }
+      },
+      "files": [
+        "dist/npm"
+      ],
+      "license": "Apache-2.0",
+      "description": "headless-auth browser SDK and login element",
+      "repository": {
+        "type": "git",
+        "url": "git+https://github.com/EpicQuest-Studios/headless-auth.git",
+        "directory": "sdks/web"
+      },
+      "dist": {
+        "tarball": "https://epicquest-studios.github.io/headless-auth/npm/tarballs/sdk-web-0.7.1.tgz",
+        "integrity": "sha512-8nyGRLBxevfCM++0qwXxJSpDpayVGANnmSHbL0eyqWQ3z3acZzs+CTTvVe+1bUOsEXfUA3Ec9H5D8reT3SpDVg==",
+        "shasum": "75e3a137c59b87647cc3aaa3305a8a21b69b9fc7"
+      }
     }
   },
   "time": {
     "created": "2026-12-24T05:44:01.325Z",
-    "modified": "2026-12-24T05:44:01.325Z",
-    "0.7.0": "2026-12-24T05:44:01.325Z"
+    "modified": "2026-12-24T06:12:14.686Z",
+    "0.7.0": "2026-12-24T05:44:01.325Z",
+    "0.7.1": "2026-12-24T06:12:14.686Z"
   }
 }
