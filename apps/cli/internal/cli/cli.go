@@ -114,6 +114,7 @@ Global options:
   --client-secret key     relying-party client secret (never printed)
   --operator-token token  operator bearer token for the management API (never printed)
   --account-token token   end-user account token for account self-service commands (never printed)
+  --yes                   do not ask before deleting something for good; scripts need it
   --json                  print machine-readable JSON
   -h, --help              print this help
   --version               print version
@@ -205,6 +206,7 @@ var boolFlags = map[string]bool{
 	"email-verified": true,
 	"allow-http":     true,
 	"all":            true,
+	"yes":            true,
 }
 
 func parse(argv []string) (parsedArgs, error) {
@@ -536,8 +538,14 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	secretValues := []string{resolved.ClientSecret, resolved.OperatorToken, parsed.values["account-token"], envOrDefault(runtime)("HEADLESS_AUTH_ACCOUNT_TOKEN")}
 	finishVersionCheck := startVersionCheck(ctx, runtime, api, parsed)
 	defer func() { warned = finishVersionCheck() }()
-	result, err := execute(ctx, api, parsed, envOrDefault(runtime))
+	confirm := newConfirm(ctx, runtime, parsed.bools["yes"], config.DisplayURL(resolved.URL))
+	result, err := execute(ctx, api, confirm, parsed, envOrDefault(runtime))
 	if err != nil {
+		var notConfirmed *notConfirmedError
+		if errors.As(err, &notConfirmed) {
+			fmt.Fprintln(stderr(runtime), "error:", notConfirmed)
+			return notConfirmed.code
+		}
 		var usageErr *usageError
 		if errors.As(err, &usageErr) {
 			fmt.Fprint(stderr(runtime), usage)

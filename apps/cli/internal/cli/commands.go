@@ -282,7 +282,7 @@ func discoveryCommand(ctx context.Context, api client.OperatorAPI) (commandResul
 	return commandResult{payload: discovery, human: human}, nil
 }
 
-func jwksCommand(ctx context.Context, api client.OperatorAPI, action string, args []string) (commandResult, error) {
+func jwksCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string) (commandResult, error) {
 	switch action {
 	case "":
 		jwks, err := api.JWKS(ctx)
@@ -336,6 +336,9 @@ func jwksCommand(ctx context.Context, api client.OperatorAPI, action string, arg
 			return commandResult{}, err
 		}
 		kid := args[0]
+		if err := confirm("Retire signing key " + kid); err != nil {
+			return commandResult{}, err
+		}
 		if err := api.RetireJWKSKey(ctx, kid); err != nil {
 			return commandResult{}, err
 		}
@@ -381,7 +384,7 @@ func resolveUser(ctx context.Context, api client.OperatorAPI, identifier string)
 	return api.ResolveUser(ctx, identifier)
 }
 
-func usersCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, bools map[string]bool, getenv func(string) string) (commandResult, error) {
+func usersCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string, values map[string]string, bools map[string]bool, getenv func(string) string) (commandResult, error) {
 	switch action {
 	case "list":
 		if err := expectArgs(args, 0, "users list"); err != nil {
@@ -452,6 +455,9 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		if err != nil {
 			return commandResult{}, err
 		}
+		if err := confirm("Remove passkey " + args[1] + " of " + userLabel(user)); err != nil {
+			return commandResult{}, err
+		}
 		revoked, err := api.RevokeCredential(ctx, user.Sub, args[1])
 		if err != nil {
 			return commandResult{}, err
@@ -515,6 +521,9 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		if err != nil {
 			return commandResult{}, err
 		}
+		if err := confirm("Remove the authenticator app of " + userLabel(user)); err != nil {
+			return commandResult{}, err
+		}
 		if err := api.ResetTotp(ctx, user.Sub); err != nil {
 			return commandResult{}, err
 		}
@@ -570,6 +579,9 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		if err != nil {
 			return commandResult{}, err
 		}
+		if err := confirm("Erase " + userLabel(user)); err != nil {
+			return commandResult{}, err
+		}
 		if err := api.EraseUser(ctx, user.Sub); err != nil {
 			return commandResult{}, err
 		}
@@ -581,7 +593,7 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 // accountCommand covers the end-user self-service surface. Every action
 // authenticates with the account token (--account-token flag or
 // HEADLESS_AUTH_ACCOUNT_TOKEN) sent as the bearer credential — never the operator token.
-func accountCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, getenv func(string) string) (commandResult, error) {
+func accountCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string, values map[string]string, getenv func(string) string) (commandResult, error) {
 	accountToken := values["account-token"]
 	if accountToken == "" {
 		accountToken = getenv("HEADLESS_AUTH_ACCOUNT_TOKEN")
@@ -611,6 +623,9 @@ func accountCommand(ctx context.Context, api client.OperatorAPI, action string, 
 		if err := expectArgs(args, 1, "account revoke <credentialId> --account-token <token>"); err != nil {
 			return commandResult{}, err
 		}
+		if err := confirm("Remove passkey " + args[0] + " of the account this account token belongs to"); err != nil {
+			return commandResult{}, err
+		}
 		revoked, err := api.RevokeOwnCredential(ctx, accountToken, args[0])
 		if err != nil {
 			return commandResult{}, err
@@ -633,6 +648,9 @@ func accountCommand(ctx context.Context, api client.OperatorAPI, action string, 
 		if err := expectArgs(args, 0, "account delete --account-token <token>"); err != nil {
 			return commandResult{}, err
 		}
+		if err := confirm("Erase the account this account token belongs to"); err != nil {
+			return commandResult{}, err
+		}
 		if err := api.DeleteOwnAccount(ctx, accountToken); err != nil {
 			return commandResult{}, err
 		}
@@ -641,7 +659,7 @@ func accountCommand(ctx context.Context, api client.OperatorAPI, action string, 
 	return commandResult{}, &usageError{"unknown account action; expected credentials, revoke, rotate-recovery-codes, or delete"}
 }
 
-func rolesCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
+func rolesCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string, values map[string]string) (commandResult, error) {
 	switch action {
 	case "list":
 		if err := expectArgs(args, 0, "roles list"); err != nil {
@@ -667,6 +685,9 @@ func rolesCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		return commandResult{payload: role, human: "role created: " + role.Name}, nil
 	case "delete":
 		if err := expectArgs(args, 1, "roles delete <role>"); err != nil {
+			return commandResult{}, err
+		}
+		if err := confirm("Delete role " + args[0] + " and take it from everyone who has it"); err != nil {
 			return commandResult{}, err
 		}
 		if err := api.DeleteRole(ctx, args[0]); err != nil {
@@ -715,7 +736,7 @@ func rolesCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 	return commandResult{}, &usageError{"unknown roles action; expected list, create, delete, assign, revoke, or user"}
 }
 
-func groupsCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
+func groupsCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string, values map[string]string) (commandResult, error) {
 	switch action {
 	case "list":
 		if err := expectArgs(args, 0, "groups list"); err != nil {
@@ -741,6 +762,9 @@ func groupsCommand(ctx context.Context, api client.OperatorAPI, action string, a
 		return commandResult{payload: group, human: "group created: " + group.Name}, nil
 	case "delete":
 		if err := expectArgs(args, 1, "groups delete <group>"); err != nil {
+			return commandResult{}, err
+		}
+		if err := confirm("Delete group " + args[0] + " with its memberships and roles"); err != nil {
 			return commandResult{}, err
 		}
 		if err := api.DeleteGroup(ctx, args[0]); err != nil {
@@ -812,7 +836,7 @@ func groupsCommand(ctx context.Context, api client.OperatorAPI, action string, a
 	return commandResult{}, &usageError{"unknown groups action; expected list, create, delete, roles, add-role, remove-role, add-user, remove-user, or user"}
 }
 
-func invitesCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
+func invitesCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string, values map[string]string) (commandResult, error) {
 	switch action {
 	case "list":
 		if err := expectArgs(args, 0, "invites list"); err != nil {
@@ -847,6 +871,9 @@ func invitesCommand(ctx context.Context, api client.OperatorAPI, action string, 
 		return commandResult{payload: invite, human: human}, nil
 	case "revoke":
 		if err := expectArgs(args, 1, "invites revoke <inviteId>"); err != nil {
+			return commandResult{}, err
+		}
+		if err := confirm("Revoke invite " + args[0]); err != nil {
 			return commandResult{}, err
 		}
 		if err := api.RevokeInvite(ctx, args[0]); err != nil {
@@ -936,7 +963,7 @@ func auditCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 	return commandResult{payload: audit, human: appendNextCursor(auditHuman(audit.Events), nextCursorValue(audit.NextCursor))}, nil
 }
 
-func execute(ctx context.Context, api client.OperatorAPI, parsed parsedArgs, getenv func(string) string) (commandResult, error) {
+func execute(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, parsed parsedArgs, getenv func(string) string) (commandResult, error) {
 	positionals := parsed.positionals
 	resource := positionals[0]
 	action := ""
@@ -959,7 +986,7 @@ func execute(ctx context.Context, api client.OperatorAPI, parsed parsedArgs, get
 		}
 		return discoveryCommand(ctx, api)
 	case "jwks":
-		return jwksCommand(ctx, api, action, args)
+		return jwksCommand(ctx, api, confirm, action, args)
 	case "metrics":
 		if len(positionals) != 1 {
 			return commandResult{}, &usageError{"invalid arguments; expected: metrics"}
@@ -971,15 +998,15 @@ func execute(ctx context.Context, api client.OperatorAPI, parsed parsedArgs, get
 		}
 		return statsCommand(ctx, api)
 	case "users":
-		return usersCommand(ctx, api, action, args, parsed.values, parsed.bools, getenv)
+		return usersCommand(ctx, api, confirm, action, args, parsed.values, parsed.bools, getenv)
 	case "account":
-		return accountCommand(ctx, api, action, args, parsed.values, getenv)
+		return accountCommand(ctx, api, confirm, action, args, parsed.values, getenv)
 	case "roles":
-		return rolesCommand(ctx, api, action, args, parsed.values)
+		return rolesCommand(ctx, api, confirm, action, args, parsed.values)
 	case "groups":
-		return groupsCommand(ctx, api, action, args, parsed.values)
+		return groupsCommand(ctx, api, confirm, action, args, parsed.values)
 	case "invites":
-		return invitesCommand(ctx, api, action, args, parsed.values)
+		return invitesCommand(ctx, api, confirm, action, args, parsed.values)
 	case "email":
 		return emailCommand(ctx, api, action, args, parsed.values)
 	case "webhooks":

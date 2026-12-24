@@ -159,7 +159,7 @@ func TestUsersCredentialPasswordAndEraseCommands(t *testing.T) {
 	if creds.code != 0 || !strings.Contains(creds.stdout, "cred-1") || !strings.Contains(creds.stdout, "Laptop") {
 		t.Fatalf("credentials output: code=%d stdout=%q stderr=%q", creds.code, creds.stdout, creds.stderr)
 	}
-	revoked := runTestCLI(t, h, append(baseArgs(h), "users", "revoke-credential", "alice", "cred-1", "--json"), nil, configPath)
+	revoked := runTestCLI(t, h, append(baseArgs(h), "users", "revoke-credential", "alice", "cred-1", "--json", "--yes"), nil, configPath)
 	if revoked.code != 0 || !strings.Contains(revoked.stdout, "remainingCredentials") {
 		t.Fatalf("revoke output: code=%d stdout=%q stderr=%q", revoked.code, revoked.stdout, revoked.stderr)
 	}
@@ -171,7 +171,7 @@ func TestUsersCredentialPasswordAndEraseCommands(t *testing.T) {
 	if strings.Contains(set.stdout+set.stderr, password) {
 		t.Fatal("set-password output leaks password")
 	}
-	erased := runTestCLI(t, h, append(baseArgs(h), "users", "erase", "alice"), nil, configPath)
+	erased := runTestCLI(t, h, append(baseArgs(h), "users", "erase", "alice", "--yes"), nil, configPath)
 	if erased.code != 0 || !strings.Contains(erased.stdout, "user erased: sub-1") {
 		t.Fatalf("erase output: code=%d stdout=%q stderr=%q", erased.code, erased.stdout, erased.stderr)
 	}
@@ -230,7 +230,7 @@ func TestGroupsInvitesAndAuditCommands(t *testing.T) {
 		{"groups", "user", "alice"},
 		{"invites", "create", "--label", "launch", "--expires-in", "60"},
 		{"invites", "list", "--status", "active", "--order", "asc"},
-		{"invites", "revoke", "invite-1"},
+		{"invites", "revoke", "invite-1", "--yes"},
 		{"audit", "list", "--limit", "10", "--action", "role.created", "--actor", "rp:default", "--target", "role:admin", "--from", "1", "--to", "2", "--order", "asc"},
 	} {
 		result := runTestCLI(t, h, append(baseArgs(h), args...), nil, configPath)
@@ -442,7 +442,7 @@ func TestAccountSelfServiceCommandsUseAccountToken(t *testing.T) {
 	if got := h.requests[len(h.requests)-1].auth; got != "Bearer env-token" {
 		t.Fatalf("env account token auth = %q", got)
 	}
-	revoke := runTestCLI(t, h, append(baseArgs(h), "account", "revoke", "cred-1", "--account-token", accountToken), nil, configPath)
+	revoke := runTestCLI(t, h, append(baseArgs(h), "account", "revoke", "cred-1", "--yes", "--account-token", accountToken), nil, configPath)
 	if revoke.code != 0 || !strings.Contains(revoke.stdout, "remainingCredentials: 0") {
 		t.Fatalf("account revoke: code=%d stdout=%q stderr=%q", revoke.code, revoke.stdout, revoke.stderr)
 	}
@@ -453,7 +453,7 @@ func TestAccountSelfServiceCommandsUseAccountToken(t *testing.T) {
 	if rotate.code != 0 || !strings.Contains(rotate.stdout, "pkr_one") || !strings.Contains(rotate.stdout, "pkr_two") {
 		t.Fatalf("account rotate: code=%d stdout=%q stderr=%q", rotate.code, rotate.stdout, rotate.stderr)
 	}
-	deleted := runTestCLI(t, h, append(baseArgs(h), "account", "delete", "--account-token", accountToken), nil, configPath)
+	deleted := runTestCLI(t, h, append(baseArgs(h), "account", "delete", "--yes", "--account-token", accountToken), nil, configPath)
 	if deleted.code != 0 || !strings.Contains(deleted.stdout, "account erased") {
 		t.Fatalf("account delete: code=%d stdout=%q stderr=%q", deleted.code, deleted.stdout, deleted.stderr)
 	}
@@ -640,7 +640,7 @@ func TestUsersResetTotpCommand(t *testing.T) {
 	if got.code != 0 || !strings.Contains(got.stdout, "totpEnabled: true") {
 		t.Fatalf("users get = %d %q %q", got.code, got.stdout, got.stderr)
 	}
-	reset := runTestCLI(t, h, append(baseArgs(h), "users", "reset-totp", "alice"), nil, configPath)
+	reset := runTestCLI(t, h, append(baseArgs(h), "users", "reset-totp", "alice", "--yes"), nil, configPath)
 	if reset.code != 0 || strings.TrimSpace(reset.stdout) != "TOTP reset for user: sub-1" {
 		t.Fatalf("reset-totp = %d %q %q", reset.code, reset.stdout, reset.stderr)
 	}
@@ -732,7 +732,7 @@ func TestJWKSRotationCommands(t *testing.T) {
 	}
 
 	// Subcommands require operator token.
-	for _, sub := range [][]string{{"jwks", "list"}, {"jwks", "rotate"}, {"jwks", "retire", "k1"}} {
+	for _, sub := range [][]string{{"jwks", "list"}, {"jwks", "rotate"}, {"jwks", "retire", "k1", "--yes"}} {
 		denied := runTestCLI(t, h, append([]string{"--url", h.server.URL}, sub...), nil, configPath)
 		if denied.code != 2 || !strings.Contains(denied.stderr, "missing operator token") {
 			t.Fatalf("%v without token = %d %q", sub, denied.code, denied.stderr)
@@ -749,7 +749,7 @@ func TestJWKSRotationCommands(t *testing.T) {
 		t.Fatalf("jwks rotate = %d %q %q", rot.code, rot.stdout, rot.stderr)
 	}
 
-	retire := runTestCLI(t, h, append(baseArgs(h), "jwks", "retire", "k1"), nil, configPath)
+	retire := runTestCLI(t, h, append(baseArgs(h), "jwks", "retire", "k1", "--yes"), nil, configPath)
 	if retire.code != 0 || strings.TrimSpace(retire.stdout) != "retired JWKS key: k1" {
 		t.Fatalf("jwks retire = %d %q %q", retire.code, retire.stdout, retire.stderr)
 	}
