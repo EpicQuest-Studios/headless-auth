@@ -15,7 +15,7 @@ For React, Vue, Svelte, Next.js, Vite and similar. The SDK becomes part of your 
 Then install the same version as your server:
 
 ```bash
-npm install --save-exact @headless-auth/sdk-web@0.7.1
+npm install --save-exact @headless-auth/sdk-web@0.7.2
 ```
 
 ```ts

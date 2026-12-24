@@ -38,7 +38,7 @@ docker run -d --name headless-auth -p 3000:3000 \
   -v "$PWD/config.yaml:/etc/headless-auth/config.yaml:ro" \
   -e CONFIG_FILE=/etc/headless-auth/config.yaml \
   --env-file secrets.env \
-  ghcr.io/epicquest-studios/headless-auth:0.7.1
+  ghcr.io/epicquest-studios/headless-auth:0.7.2
 ```
 
 - **Data:** without `DATABASE_URL`, everything is in SQLite in `/data`. Keep and back up that volume. Use PostgreSQL to run more than one instance.

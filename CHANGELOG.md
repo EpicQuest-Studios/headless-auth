@@ -7,7 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
-- [0.7.2](#072--unreleased)
+- [0.7.2](#072--2026-12-24)
 - [0.7.1](#071--2026-12-24)
 - [0.7.0](#070--2026-12-24)
 - [0.6.4](#064--2026-12-23)
@@ -19,7 +19,7 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
 
-## 0.7.2 — unreleased
+## 0.7.2 — 2026-12-24
 
 Releases are signed, the CLI no longer sends the operator token over an unencrypted
 connection, and misspelled settings no longer go unnoticed.
