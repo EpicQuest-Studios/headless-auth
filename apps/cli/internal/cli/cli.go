@@ -21,7 +21,7 @@ import (
 )
 
 // A variable only so that a test build can pretend to be older.
-var version = "0.7.0"
+var version = "0.7.1"
 
 const usage = `headlessauthctl — operate and inspect a headless-auth deployment
 

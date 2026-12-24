@@ -7,6 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [0.7.1](#071--2026-12-24)
 - [0.7.0](#070--2026-12-24)
 - [0.6.4](#064--2026-12-23)
 - [0.6.3](#063--2026-12-23)
@@ -16,6 +17,21 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## 0.7.1 — 2026-12-24
+
+The CLI is easier to install and keep up to date. Nothing changes in the service or the
+SDK, and apps need no changes.
+
+- **The CLI installs with one command** on macOS and Linux. It checks the download and
+  adds the CLI to your `PATH`. See [Install](docs/cli.md#install).
+- **`headlessauthctl upgrade`** replaces the CLI with the latest release, or with the
+  version you name. The CLI of 0.7.0 does not have this command yet: run the install
+  command once instead.
+- The CLI tells you, at most once a day, when there is a newer version. To find out, it
+  asks github.com; `HEADLESS_AUTH_NO_UPDATE_CHECK=1` turns this off.
+- The README is now a short introduction. The details moved to [docs](docs), one page per
+  topic.
 
 ## 0.7.0 — 2026-12-24
 
@@ -82,12 +98,8 @@ survived the owner's recovery.
 - The SDK can be imported on a server, for example by Next.js, without crashing.
 - `/v1/inline/config` returns the server's `version`, and the SDK exports `SDK_VERSION`.
   The login element warns in the browser console when they differ.
-- **The CLI installs with one command** on macOS and Linux, and can be downloaded for
-  Windows. `headlessauthctl upgrade` replaces it with the latest release or the version you
-  name, and it tells you, at most once a day, when there is a newer one. See
+- **The CLI can be downloaded** for macOS, Linux and Windows from the GitHub release. See
   [Install](docs/cli.md#install).
-- The README is now a short introduction. The details moved to [docs](docs), one page per
-  topic.
 - Every version now has a tag and a GitHub release.
 - [SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
 

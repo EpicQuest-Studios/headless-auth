@@ -51,7 +51,7 @@ docker run -d --name headless-auth -p 3000:3000 \
   -v "$PWD/config.yaml:/etc/headless-auth/config.yaml:ro" \
   -e CONFIG_FILE=/etc/headless-auth/config.yaml \
   --env-file secrets.env \
-  ghcr.io/epicquest-studios/headless-auth:0.7.0
+  ghcr.io/epicquest-studios/headless-auth:0.7.1
 ```
 
 Check it with `curl http://localhost:3000/readyz`. All your data is in the
