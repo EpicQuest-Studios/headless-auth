@@ -102,16 +102,20 @@ export async function authenticateAccountToken(
   }
 }
 
+const usedSecondFactor = ({ amr }: JWTPayload) => Array.isArray(amr) && amr.includes("mfa");
+
+async function secondFactorMissing(db: Db, userId: string, claims: JWTPayload) {
+  if (claims.acr === ACR_PASSKEY || usedSecondFactor(claims)) return false;
+  return userRequiresTotp(db, userId);
+}
+
 export async function mfaReauthFailure(
   deps: AppDeps,
   c: Context,
   userId: string,
   claims: JWTPayload,
 ): Promise<Response | null> {
-  if (!(await userRequiresTotp(deps.db, userId))) return null;
-  const passkey = claims.acr === ACR_PASSKEY;
-  const mfaAmr = Array.isArray(claims.amr) && claims.amr.includes("mfa");
-  if (passkey || mfaAmr) return null;
+  if (!(await secondFactorMissing(deps.db, userId, claims))) return null;
   return c.json(
     {
       error: {
@@ -135,8 +139,7 @@ async function strongerSignIns(
   user: UserRow,
   claims: JWTPayload,
 ): Promise<SignInMethod[]> {
-  const usedTotp = Array.isArray(claims.amr) && claims.amr.includes("mfa");
-  if (claims.acr !== ACR_PASSWORD || usedTotp) return [];
+  if (claims.acr !== ACR_PASSWORD || usedSecondFactor(claims)) return [];
   const methods: SignInMethod[] = [];
   if ((await listCredentialsForUser(db, user.id)).length > 0) methods.push("passkey");
   if (env.EMAIL_AUTH_ENABLED && user.email !== null && user.email_verified_at !== null) {
@@ -150,8 +153,9 @@ export const strongSignInRequired = (c: Context, methods: SignInMethod[] = []) =
     {
       error: {
         code: "reauth_required",
-        message:
-          "a password sign-in is not enough for this change; sign in again with a passkey or an emailed code",
+        message: methods.length
+          ? "a password sign-in is not enough for this change; sign in again with a passkey or an emailed code"
+          : "the account has a stronger way to sign in now; sign in again with it to make this change",
         ...(methods.length ? { methods } : {}),
       },
     },
@@ -177,4 +181,13 @@ export async function requireStrongSignIn(
   claims: JWTPayload,
 ): Promise<void> {
   if ((await strongerSignIns(tx, env, user, claims)).length) abortTx("reauth_required");
+}
+
+/** {@link mfaReauthFailure} inside a transaction, for a change begun by an earlier request. */
+export async function requireSecondFactor(
+  tx: Db,
+  user: UserRow,
+  claims: JWTPayload,
+): Promise<void> {
+  if (await secondFactorMissing(tx, user.id, claims)) abortTx("reauth_required");
 }

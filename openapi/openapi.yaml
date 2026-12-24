@@ -203,7 +203,10 @@ paths:
         enrolled credential. On success the service returns fresh registration
         options plus a rotated bindToken. Phase 2 (create): submit the new
         WebAuthn attestation JSON with that rotated bindToken to enroll the
-        credential and mint an authorization code.
+        credential and mint an authorization code. If an account token began the
+        request, its sign-in is checked again here: 403 reauth_required when the
+        account got a passkey, a verified email or TOTP meanwhile that the sign-in
+        did not use.
       requestBody:
         required: true
         content:
@@ -212,7 +215,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/InlineCredentialAdd' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { description: 'inline binding mismatch, or reauth_required when the account token that began the request came from too weak a sign-in (see ReauthRequired)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '410': { $ref: '#/components/responses/Expired' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/inline/totp/verify:

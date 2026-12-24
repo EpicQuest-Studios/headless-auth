@@ -21,7 +21,6 @@ import {
 } from "@headless-auth/crypto";
 import {
   withTx,
-  consumeEmailVerificationByTokenHash,
   consumeRegistrationInvite,
   endSignInsForUser,
   findActiveRegistrationInviteByTokenHash,
@@ -47,6 +46,7 @@ import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import { issueDeviceToken, knownDevice } from "../lib/device-token.js";
 import {
   mayNotifyAddressOwner,
+  consumeEmailCode,
   newEmailChallenge,
   queueEmailChallenge,
   queueEmailVerification,
@@ -665,23 +665,8 @@ export function passwordRoutes(deps: AppDeps) {
 
     const passwordHash = await hashPassword(body.password);
     const result = await transact(deps.db, async (tx) => {
-      const verification = await consumeEmailVerificationByTokenHash(
-        tx,
-        sha256(body.token),
-        PASSWORD_RESET_PURPOSE,
-      );
-      if (!verification || normalizeEmail(verification.email) !== email || !verification.user_id) {
-        abortTx("invalid_code");
-      }
-      const user = await getUserById(tx, verification.user_id);
-      if (
-        !user ||
-        user.status !== "active" ||
-        user.email !== email ||
-        user.email_verified_at === null
-      ) {
-        abortTx("invalid_code");
-      }
+      const user = await consumeEmailCode(tx, body.token, PASSWORD_RESET_PURPOSE);
+      if (user?.email !== email) abortTx("invalid_code");
       // Aborting puts the code back, so the user can try another password.
       if (deps.passwordPolicy!.check(body.password, [user.username])) abortTx("password_too_common");
       await upsertPasswordCredential(tx, {

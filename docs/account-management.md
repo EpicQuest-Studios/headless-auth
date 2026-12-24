@@ -76,6 +76,9 @@ user sign in once more with one of them, for example with
 { "error": { "code": "reauth_required", "methods": ["passkey", "email"], "message": "…" } }
 ```
 
+For a passkey this is checked when the addition begins and again when it finishes, because
+the account may have got something stronger in between.
+
 A sign-in with password and TOTP is fine too. An account that has only a password is not
 affected, and setting a password needs nothing stronger. Someone who lost both their
 mailbox and their passkey can't make these changes alone: your backend can verify a new

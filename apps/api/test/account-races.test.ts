@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   derivePairwiseSub,
   openSecret,
+  sha256,
   totpCode,
   totpStep,
   userIdBytes,
@@ -11,10 +12,12 @@ import {
 import {
   createDb,
   deleteCredentialsForUserExcept,
+  endSignInsForUser,
   getPasswordCredentialByUserId,
   getTotpCredential,
   getUserById,
   insertCredential,
+  insertEmailVerification,
   insertUser,
   listCredentialsForUser,
   revokePendingAuthStateForUser,
@@ -74,6 +77,14 @@ vi.mock("@simplewebauthn/server", async (importOriginal) => ({
     verified: true,
     authenticationInfo: { newCounter: 0 },
   }),
+  verifyRegistrationResponse: async ({ response }: { response: { id: string } }) => ({
+    verified: true,
+    registrationInfo: {
+      credential: { id: response.id, publicKey: new Uint8Array([1]), counter: 0 },
+      credentialDeviceType: "singleDevice",
+      credentialBackedUp: false,
+    },
+  }),
 }));
 
 const RP_ORIGIN = "http://localhost:4000";
@@ -113,6 +124,29 @@ const login = (h: EmailHarness, identifier: string, challenge = pkcePair().chall
     { identifier, password: PASSWORD, redirect_uri: REDIRECT_URI, code_challenge: challenge },
     { origin: RP_ORIGIN },
   );
+const PASSWORD_SIGN_IN = { acr: "urn:headless-auth:acr:password", amr: ["pwd"] };
+/** Starts adding a passkey with an account token and returns the call that finishes it. */
+async function beginPasskeyAddition(h: EmailHarness, sub: string, signIn?: typeof PASSWORD_SIGN_IN) {
+  const token = await mintAccountToken(h, { sub, ...signIn });
+  const begun = await jsonRequest(
+    h.app,
+    "/v1/inline/credentials/add/options",
+    { client_id: h.env.CLIENT_ID, redirect_uri: REDIRECT_URI, code_challenge: pkcePair().challenge },
+    { origin: RP_ORIGIN, headers: { authorization: `Bearer ${token}` } },
+  );
+  expect(begun.status).toBe(201);
+  const { requestId, bindToken } = (await begun.json()) as { requestId: string; bindToken: string };
+  const id = randomBytes(16).toString("base64url");
+  return () =>
+    jsonRequest(
+      h.app,
+      "/v1/inline/credentials/add/verify",
+      { requestId, bindToken, response: { id, rawId: id } },
+      { origin: RP_ORIGIN },
+    );
+}
+const removePasskeys = (h: EmailHarness, userId: string) =>
+  h.db.run("DELETE FROM webauthn_credentials WHERE user_id = ?", userId);
 const errorCode = async (res: Response) =>
   ((await res.json()) as { error: { code: string } }).error.code;
 
@@ -200,14 +234,55 @@ describe("changes that overlap a recovery or suspension", () => {
   });
 
   it("does not delete the account with a password sign-in once there is a verified email", async () => {
-    await h.db.run("DELETE FROM webauthn_credentials WHERE user_id = ?", user.id);
-    const password = { sub: user.sub, acr: "urn:headless-auth:acr:password", amr: ["pwd"] };
-    headers = { authorization: `Bearer ${await mintAccountToken(h, password)}` };
+    await removePasskeys(h, user.id);
+    const token = await mintAccountToken(h, { sub: user.sub, ...PASSWORD_SIGN_IN });
+    headers = { authorization: `Bearer ${token}` };
     gap.run = () => updateUserEmail(h.db, user.id, EMAIL, Date.now());
     const res = await call("DELETE", "/v1/inline/account");
     expect(gap.run).toBeNull();
     expect([res.status, await errorCode(res)]).toEqual([403, "reauth_required"]);
     expect(await getUserById(h.db, user.id)).toBeDefined();
+  });
+
+  describe("finishing a passkey addition begun with a password sign-in", () => {
+    const events: [string, () => Promise<unknown>][] = [
+      ["an email was verified", () => updateUserEmail(h.db, user.id, EMAIL, Date.now())],
+      ["a passkey was added", () =>
+        insertCredential(h.db, {
+          id: uuidv7(),
+          userId: user.id,
+          credentialId: "owner",
+          publicKey: new Uint8Array([1]),
+          counter: 0,
+        })],
+      ["TOTP was turned on", () =>
+        h.db.run(
+          "INSERT INTO totp_credentials (user_id, secret, confirmed_at, created_at) VALUES (?, ?, 1, 1)",
+          user.id,
+          "sealed",
+        )],
+    ];
+    beforeEach(() => removePasskeys(h, user.id));
+
+    it.each(events)("is refused once %s", async (_name, event) => {
+      const finish = await beginPasskeyAddition(h, user.sub, PASSWORD_SIGN_IN);
+      await event();
+      const before = await listCredentialsForUser(h.db, user.id);
+      const res = await finish();
+      expect([res.status, await errorCode(res)]).toEqual([403, "reauth_required"]);
+      expect(await listCredentialsForUser(h.db, user.id)).toEqual(before);
+    });
+
+    it("works if nothing changed", async () => {
+      expect((await (await beginPasskeyAddition(h, user.sub, PASSWORD_SIGN_IN))()).status).toBe(200);
+      expect(await listCredentialsForUser(h.db, user.id)).toHaveLength(1);
+    });
+
+    it.each(events)("works after a passkey sign-in, also once %s", async (_name, event) => {
+      const finish = await beginPasskeyAddition(h, user.sub);
+      await event();
+      expect((await finish()).status).toBe(200);
+    });
   });
 
   it("does not let your backend set a password for a user suspended meanwhile", async () => {
@@ -266,6 +341,80 @@ describe.skipIf(!TEST_POSTGRES_URL)("overlaps on PostgreSQL", { timeout: 30_000 
     });
     return pending!;
   }
+
+  it("does not finish a passkey addition from before an email is verified", async () => {
+    await removePasskeys(h, user.id);
+    const finish = await beginPasskeyAddition(h, user.sub, PASSWORD_SIGN_IN);
+    const email = `${user.username}@example.com`;
+    const res = await during((tx) => updateUserEmail(tx, user.id, email, Date.now()), finish);
+    expect([res.status, await errorCode(res)]).toEqual([403, "reauth_required"]);
+    expect(await listCredentialsForUser(h.db, user.id)).toEqual([]);
+  });
+
+  it("does not finish a passkey addition from before a recovery", async () => {
+    const finish = await beginPasskeyAddition(h, user.sub);
+    const res = await during(async (tx) => {
+      await deleteCredentialsForUserExcept(tx, user.id, "none");
+      await revokePendingAuthStateForUser(tx, user.id);
+    }, finish);
+    expect([res.status, await errorCode(res)]).toEqual([400, "invalid_request"]);
+    expect(await listCredentialsForUser(h.db, user.id)).toEqual([]);
+  });
+
+  describe.each([
+    ["signing in", "email_login", "eml", "/v1/inline/email/login/confirm"],
+    ["resetting the password", "password_reset", "prt", "/v1/inline/password/reset/confirm"],
+  ])("%s with an emailed code", (_name, purpose, prefix, path) => {
+    let confirm: () => Response | Promise<Response>;
+    beforeEach(async () => {
+      const email = `${user.username}@example.com`;
+      const token = `${prefix}_${randomBytes(32).toString("base64url")}`;
+      await updateUserEmail(h.db, user.id, email, Date.now());
+      await insertEmailVerification(h.db, {
+        id: uuidv7(),
+        userId: user.id,
+        email,
+        purpose,
+        tokenHash: sha256(token),
+        expiresAt: Date.now() + 60_000,
+      });
+      const signIn = { redirect_uri: REDIRECT_URI, code_challenge: pkcePair().challenge };
+      const body = purpose === "email_login" ? { token, ...signIn } : { token, email, password: PASSWORD };
+      confirm = () => jsonRequest(h.app, path, body, { origin: RP_ORIGIN });
+    });
+    const expectNothingChanged = async (res: Response) => {
+      expect([res.status, await errorCode(res)]).toEqual([400, "invalid_code"]);
+      expect(await getPasswordCredentialByUserId(h.db, user.id)).toBeUndefined();
+      const requests = "SELECT id FROM auth_requests WHERE user_id = ? AND status = 'approved'";
+      expect(await h.db.all(requests, user.id)).toEqual([]);
+    };
+
+    it("works", async () => {
+      expect((await confirm()).status).toBe(200);
+    });
+
+    it("fails if the email is being replaced: the code went to the old one", async () => {
+      await expectNothingChanged(
+        await during(async (tx) => {
+          await updateUserEmail(tx, user.id, `new-${user.username}@example.com`, Date.now());
+          await endSignInsForUser(tx, user.id);
+        }, confirm),
+      );
+    });
+
+    // Both write the user and the code. In opposite order they would wait for each other.
+    it("does not block a suspension that began first", async () => {
+      let pending: Promise<Response>;
+      await withTx(other, async (tx) => {
+        await lockUser(tx, user.id);
+        pending = Promise.resolve(confirm());
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await updateUserStatus(tx, user.id, "suspended");
+        await revokePendingAuthStateForUser(tx, user.id);
+      });
+      await expectNothingChanged(await pending!);
+    });
+  });
 
   it("does not exchange a code while the user is being suspended", async () => {
     await setPassword(h, user.sub);

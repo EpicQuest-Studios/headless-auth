@@ -1,10 +1,19 @@
-import { randomBytesBase64url, sha256, uuidv7 } from "@headless-auth/crypto";
-import { getUserByEmail, insertEmailVerification, type Db } from "@headless-auth/db";
+import { normalizeEmail, randomBytesBase64url, sha256, uuidv7 } from "@headless-auth/crypto";
+import {
+  consumeEmailVerificationByTokenHash,
+  findActiveEmailVerificationByTokenHash,
+  getUserByEmail,
+  getUserById,
+  insertEmailVerification,
+  type Db,
+  type UserRow,
+} from "@headless-auth/db";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 import type { CodeEmailKind } from "./email-copy.js";
 import { rateLimitExceeded } from "./route-rate-limit.js";
 import { queueSecurityNotice } from "./security-notices.js";
+import { lockUser } from "./tx.js";
 
 export interface EmailChallenge {
   id: string;
@@ -95,4 +104,30 @@ export async function queueEmailVerification(
   } else if (input.notifyOwner) {
     await queueSecurityNotice(deps, tx, "address_in_use", owner);
   }
+}
+
+/**
+ * Use up a code that signs in or resets the password, and return its account. Undefined if the
+ * code is not valid or was sent to an address the account no longer has.
+ *
+ * The user is locked before the code: a change to the account in progress, such as a new
+ * email, finishes first and counts, and it takes the two in the same order.
+ */
+export async function consumeEmailCode(
+  tx: Db,
+  token: string,
+  purpose: string,
+): Promise<UserRow | undefined> {
+  const tokenHash = sha256(token);
+  const found = await findActiveEmailVerificationByTokenHash(tx, tokenHash, Date.now(), purpose);
+  if (!found?.user_id) return undefined;
+  await lockUser(tx, found.user_id);
+  const code = await consumeEmailVerificationByTokenHash(tx, tokenHash, purpose);
+  if (!code) return undefined;
+  const user = await getUserById(tx, found.user_id);
+  return user?.status === "active" &&
+    user.email_verified_at !== null &&
+    user.email === normalizeEmail(code.email)
+    ? user
+    : undefined;
 }

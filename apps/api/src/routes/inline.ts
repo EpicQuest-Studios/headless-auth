@@ -41,6 +41,7 @@ import {
   uuidv7,
 } from "@headless-auth/crypto";
 import { VERSION } from "../version.js";
+import type { JWTPayload } from "jose";
 import type { AppDeps } from "../app.js";
 import {
   ACR_PASSKEY,
@@ -55,6 +56,7 @@ import { abortTx, lockActiveUser, lockUser, transact } from "../lib/tx.js";
 import {
   authenticateAccountToken,
   mfaReauthFailure,
+  requireSecondFactor,
   requireStrongSignIn,
   strongSignInFailure,
   strongSignInRequired,
@@ -82,6 +84,8 @@ export interface InlineCtx {
   inviteId?: string | undefined;
   pendingUserId?: string | undefined;
   phase?: "assert" | "create" | undefined;
+  /** With an account token: the sign-in it stands for, to check again at the end. */
+  signIn?: JWTPayload | undefined;
 }
 
 function parseInlineContext(raw: string): InlineCtx {
@@ -932,6 +936,7 @@ export function inlineRoutes(deps: AppDeps) {
             ctxHash: p.action_context ? sha256Base64url(p.action_context) : undefined,
             deviceName: p.device_name,
             phase: "create",
+            signIn: { acr: bearer.claims.acr, amr: bearer.claims.amr },
           }),
           expiresAt: Date.now() + 5 * 60_000,
         });
@@ -1139,8 +1144,15 @@ export function inlineRoutes(deps: AppDeps) {
       if (!bindingOk(body.bindToken, req.session_binding)) abortTx("forbidden");
       const reqCtx = parseInlineContext(req.context);
       if (reqCtx.phase !== "create") abortTx("invalid_request");
+      // The request can be minutes old. The lock makes a change in progress finish first;
+      // one that ended this request is noticed below, when it is no longer pending.
+      await lockUser(tx, req.user_id);
       const user = await getUserById(tx, req.user_id);
       if (!user || user.status !== "active") abortTx("forbidden");
+      if (reqCtx.signIn) {
+        await requireSecondFactor(tx, user, reqCtx.signIn);
+        await requireStrongSignIn(tx, deps.env, user, reqCtx.signIn);
+      }
 
       const { credential, credentialBackedUp, credentialDeviceType, aaguid } =
         verification.registrationInfo;
@@ -1198,6 +1210,7 @@ export function inlineRoutes(deps: AppDeps) {
       };
     });
 
+    if ("error" in done && done.error === "reauth_required") return strongSignInRequired(c);
     if ("error" in done) {
       const status = done.error === "forbidden" ? 403 : 400;
       return c.json(err(done.error, "inline credential-add verification failed"), status);

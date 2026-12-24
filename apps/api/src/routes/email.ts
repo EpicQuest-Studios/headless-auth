@@ -13,7 +13,6 @@ import {
   consumeEmailVerificationByTokenHash,
   endSignInsForUser,
   getUserByEmail,
-  getUserById,
   insertAuthRequest,
   insertAuthorizationCode,
   insertEmailVerification,
@@ -27,6 +26,7 @@ import { audit, reqMeta } from "../lib/audit.js";
 import { bodyClientCredentialsValid } from "../lib/body-client-auth.js";
 import {
   mayNotifyAddressOwner,
+  consumeEmailCode,
   newEmailChallenge,
   queueEmailChallenge,
   queueEmailVerification,
@@ -303,21 +303,8 @@ export function emailRoutes(deps: AppDeps) {
       codeChallenge: body.code_challenge,
     };
     const result = await transact(deps.db, async (tx) => {
-      const verification = await consumeEmailVerificationByTokenHash(
-        tx,
-        sha256(body.token),
-        EMAIL_LOGIN_PURPOSE,
-      );
-      if (!verification || !verification.user_id) abortTx("invalid_code");
-      const user = await getUserById(tx, verification.user_id);
-      if (
-        !user ||
-        user.status !== "active" ||
-        user.email_verified_at === null ||
-        user.email !== normalizeEmail(verification.email)
-      ) {
-        abortTx("invalid_code");
-      }
+      const user = await consumeEmailCode(tx, body.token, EMAIL_LOGIN_PURPOSE);
+      if (!user) abortTx("invalid_code");
 
       const sub = pairwiseSubForUser(deps, user.id);
       if (await userRequiresTotp(tx, user.id)) {

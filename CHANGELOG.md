@@ -54,6 +54,18 @@ or a saved profile was still used, and the operator token sent over it unencrypt
   used such an address on a network you don't trust, replace `OPERATOR_TOKEN`**; see
   [secret rotation](docs/secret-rotation.md).
 
+### Fixes
+
+- **Adding a passkey checks the sign-in again at the end.** The request stays open for five
+  minutes. If the account got a passkey, a verified email or TOTP in that time, someone who
+  had begun with only the password could still finish. `credentials/add/verify` now returns
+  `403 reauth_required`; handle it like the one from `credentials/add/options`.
+- **An emailed code no longer works while the email is being replaced** (PostgreSQL only).
+  A code sent to the old address and used at that very moment could still sign in or reset
+  the password.
+- Using an emailed code while the user is being suspended no longer fails with a `500`, for
+  the user or for the operator (PostgreSQL only).
+
 ## 0.7.2 — 2026-12-24
 
 Releases are signed, the CLI no longer sends the operator token over an unencrypted
