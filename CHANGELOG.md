@@ -7,7 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
-- [0.7.3](#073--unreleased)
+- [0.7.3](#073--2026-12-24)
 - [0.7.2](#072--2026-12-24)
 - [0.7.1](#071--2026-12-24)
 - [0.7.0](#070--2026-12-24)
@@ -20,7 +20,7 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
 
-## 0.7.3 — unreleased
+## 0.7.3 — 2026-12-24
 
 Closes gaps in protections from 0.7.0 and 0.7.2, keeps webhook events your receiver missed,
 and asks before the CLI deletes something for good.

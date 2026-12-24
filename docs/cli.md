@@ -17,7 +17,7 @@ It picks the download for your computer, checks its checksum, and installs it to
 your shell reads at startup; open a new terminal afterwards. To see first what it does, open
 [install.sh](../apps/cli/install.sh).
 
-Optional settings, written before `sh`, for example `… | HEADLESS_AUTH_CLI_VERSION=0.7.2 sh`:
+Optional settings, written before `sh`, for example `… | HEADLESS_AUTH_CLI_VERSION=0.7.3 sh`:
 
 | Variable | Effect |
 | --- | --- |
@@ -54,7 +54,7 @@ is wrong with the download, the old version stays.
 **Keep it at the version of your service.** Versions before 1.0 can change the API. When the
 two differ, the tool warns you after each command and in the full-screen interface, and says
 what to run. Upgrade the service first, or name the version you need, newer or older:
-`headlessauthctl upgrade 0.7.2`. In scripts only `headlessauthctl status` warns.
+`headlessauthctl upgrade 0.7.3`. In scripts only `headlessauthctl status` warns.
 
 At most once a day, the tool looks on github.com for a newer version and tells you about it
 after your command's output. It sends nothing about you or your service. It does not look in
