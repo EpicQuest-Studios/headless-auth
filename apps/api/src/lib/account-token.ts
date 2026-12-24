@@ -126,7 +126,7 @@ export async function mfaReauthFailure(
 /**
  * The sign-ins that would do when this one is too weak; empty when it is fine. Whoever
  * has only stolen the password could otherwise lock the owner out for good, by turning
- * on their own TOTP or taking over the email. Adding a passkey and making recovery codes
+ * on their own TOTP, taking over the email or deleting the account. Adding a passkey and making recovery codes
  * count too, because those lead to a stronger sign-in.
  */
 async function strongerSignIns(

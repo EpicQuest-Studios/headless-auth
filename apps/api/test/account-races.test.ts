@@ -18,6 +18,7 @@ import {
   insertUser,
   listCredentialsForUser,
   revokePendingAuthStateForUser,
+  updateUserEmail,
   updateUserStatus,
   withTx,
   type Db,
@@ -196,6 +197,17 @@ describe("changes that overlap a recovery or suspension", () => {
       expect([res.status, await errorCode(res)]).toEqual([401, "unauthorized"]);
       expect(await snapshot()).toEqual(before);
     });
+  });
+
+  it("does not delete the account with a password sign-in once there is a verified email", async () => {
+    await h.db.run("DELETE FROM webauthn_credentials WHERE user_id = ?", user.id);
+    const password = { sub: user.sub, acr: "urn:headless-auth:acr:password", amr: ["pwd"] };
+    headers = { authorization: `Bearer ${await mintAccountToken(h, password)}` };
+    gap.run = () => updateUserEmail(h.db, user.id, EMAIL, Date.now());
+    const res = await call("DELETE", "/v1/inline/account");
+    expect(gap.run).toBeNull();
+    expect([res.status, await errorCode(res)]).toEqual([403, "reauth_required"]);
+    expect(await getUserById(h.db, user.id)).toBeDefined();
   });
 
   it("does not let your backend set a password for a user suspended meanwhile", async () => {

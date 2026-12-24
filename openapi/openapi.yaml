@@ -435,7 +435,9 @@ paths:
         configured, a signed user.erased security event is pushed to the
         webhook after commit; prior audit_events rows are intentionally
         retained (they age out after 90 days). This action is irreversible — relying
-        parties should clear their own session and user data afterwards.
+        parties should clear their own session and user data afterwards. A token from a
+        password-only sign-in is refused with 403 reauth_required if the account also has a
+        passkey or a verified email.
       security: [{ accountToken: [] }]
       responses:
         '200':

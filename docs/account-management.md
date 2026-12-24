@@ -65,7 +65,8 @@ calls refuse a token from a password-only sign-in:
 - turning on TOTP (`totp/enroll` and `totp/confirm`),
 - verifying another email,
 - adding or removing a passkey,
-- making new recovery codes.
+- making new recovery codes,
+- deleting the account.
 
 They return `403 reauth_required`, and `methods` says which sign-ins would do. Let the
 user sign in once more with one of them, for example with
@@ -76,11 +77,13 @@ user sign in once more with one of them, for example with
 ```
 
 A sign-in with password and TOTP is fine too. An account that has only a password is not
-affected. Someone who lost both their mailbox and their passkey can't make these changes
-alone: your backend can verify a new email with its client credentials and `sub`, and an
-operator can remove the lost passkey.
+affected, and setting a password needs nothing stronger. Someone who lost both their
+mailbox and their passkey can't make these changes alone: your backend can verify a new
+email with its client credentials and `sub`, and an operator can remove the lost passkey or
+[delete the account](#5-listing-revoking-and-erasing-credentials).
 
-**Its holder can add a passkey, change the password and delete the account.** So:
+**Its holder can change the password and, after a strong enough sign-in, add a passkey or
+delete the account.** So:
 
 - ask for `scope=account` only when the user opens their settings, not on every
   sign-in;
@@ -817,6 +820,7 @@ curl -X DELETE -H "authorization: Bearer $ACCOUNT_TOKEN" \
 #   history keeps no user link. audit_events rows are intentionally kept —
 #   see "Data retention" below — so /v1/audit pollers can observe the
 #   user.erased event after the account is gone.
+# → 403 reauth_required
 ```
 
 `403 reauth_required` means this sign-in was too weak for the change: the account has

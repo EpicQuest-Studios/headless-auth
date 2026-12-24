@@ -7,6 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [0.7.3](#073--unreleased)
 - [0.7.2](#072--2026-12-24)
 - [0.7.1](#071--2026-12-24)
 - [0.7.0](#070--2026-12-24)
@@ -18,6 +19,27 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## 0.7.3 — unreleased
+
+Closes gaps in two protections from 0.7.0 and 0.7.2.
+
+### Breaking changes
+
+#### Deleting the account can need more than a password sign-in
+
+`DELETE /v1/inline/account` now returns `403 reauth_required` to an account token from a
+password-only sign-in if the account also has a passkey, or a verified email with
+`EMAIL_AUTH_ENABLED`. Before, someone who had only stolen the password could delete the
+account. Accounts with only a password are not affected.
+
+- **Look for:** "delete my account" on settings pages used after a password sign-in, and
+  `deleteAccount` in the SDK.
+- **Change:** on `reauth_required`, show the login element with `methods` set to
+  `error.methods` and repeat the deletion, as for the
+  [other changes](docs/account-management.md#the-account-token). For someone who lost both
+  their passkey and their mailbox, delete it from your backend with `DELETE /v1/users/:sub`.
+- **If you skip it:** these users see an error and their account stays.
 
 ## 0.7.2 — 2026-12-24
 

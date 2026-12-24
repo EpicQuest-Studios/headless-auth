@@ -81,6 +81,8 @@ describe("changes that could lock the owner out", () => {
       }),
     "remove a passkey": (t) => call(t, "DELETE", "/v1/inline/account/credentials/cred-1"),
     "make new recovery codes": (t) => call(t, "POST", "/v1/inline/account/recovery-codes/rotate"),
+    // Last: it leaves no account for the others.
+    "delete the account": (t) => call(t, "DELETE", "/v1/inline/account"),
   };
   const names = Object.keys(changes);
   const refusal = async (res: Response) => {
@@ -93,6 +95,7 @@ describe("changes that could lock the owner out", () => {
     const res = await changes[name]!(await token("password"));
     expect(await refusal(res)).toEqual([403, "reauth_required", ["email"]]);
     expect(h.email!.sent).toHaveLength(0);
+    expect(await getUserByPairwiseSub(h.db, sub)).toBeDefined();
   });
 
   it.each(names)("need more than the password if there is a passkey: %s", async (name) => {
@@ -141,14 +144,12 @@ describe("changes that could lock the owner out", () => {
     expect((await refusal(res)).slice(0, 2)).toEqual([403, "reauth_required"]);
   });
 
-  it("leave setting a password and deleting the account as they were", async () => {
+  it("do not include setting a password", async () => {
     await addEmail();
     const set = await call(await token("password"), "POST", "/v1/inline/password/set", {
       password: `${PASSWORD} again`,
     });
     expect(set.status).toBe(200);
-    const { account_token } = (await set.json()) as { account_token: string };
-    expect((await call(account_token, "DELETE", "/v1/inline/account")).status).toBe(200);
   });
 
   it("cannot be reached by renewing the token: it keeps its strength", async () => {
@@ -157,7 +158,9 @@ describe("changes that could lock the owner out", () => {
       password: `${PASSWORD} again`,
     });
     const { account_token } = (await set.json()) as { account_token: string };
-    expect((await changes["start TOTP"]!(account_token)).status).toBe(403);
+    for (const name of ["start TOTP", "delete the account"]) {
+      expect((await changes[name]!(account_token)).status, name).toBe(403);
+    }
   });
 });
 

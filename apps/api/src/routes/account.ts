@@ -431,9 +431,12 @@ export function accountRoutes(deps: AppDeps) {
     if ("failure" in auth) return auth.failure;
     const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
     if (mfa) return mfa;
+    const weak = await strongSignInFailure(deps, c, auth.user, auth.claims);
+    if (weak) return weak;
 
     const result = await transact(deps.db, async (tx) => {
-      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      await requireStrongSignIn(tx, deps.env, user, auth.claims);
       if (!(await deleteUser(tx, auth.user.id))) abortTx("not_found");
       await audit(
         tx,
@@ -450,7 +453,8 @@ export function accountRoutes(deps: AppDeps) {
       return { erased: true };
     });
 
-    if ("error" in result && result.error === "unauthorized") return unauthorized(c);
+    const refused = "error" in result ? callerRefused(c, result.error) : null;
+    if (refused) return refused;
     if ("error" in result) {
       return c.json(err("not_found", "user not found"), 404);
     }

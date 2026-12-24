@@ -211,9 +211,9 @@ Password users can add a passkey by sending an account token to
 /v1/inline/credentials/add/options, then verifying the new attestation normally;
 all methods resolve to the same pairwise sub. If the account has a passkey or a verified
 email, an account token from a password-only sign-in cannot turn TOTP on, verify another
-email, add or remove a passkey, or rotate recovery codes: 403 reauth_required with
-error.methods, the sign-ins that would do. Show the login element with those methods and
-repeat the change.
+email, add or remove a passkey, rotate recovery codes, or delete the account: 403
+reauth_required with error.methods, the sign-ins that would do. Show the login element
+with those methods and repeat the change.
 TOTP is an optional second factor for password and email-code sign-in only.
 TOTP_ENABLED=true lets users set it up at POST
 /v1/inline/account/totp/enroll then /confirm with an account token. For
