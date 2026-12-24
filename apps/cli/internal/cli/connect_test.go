@@ -262,7 +262,7 @@ func TestConnectSendsNothingOverAnUnencryptedConnection(t *testing.T) {
 				return testOperatorToken, nil
 			},
 			NewClient: func(r config.Resolved) (apiclient.OperatorAPI, error) {
-				return apiclient.New(h.server.URL, r.ClientID, r.ClientSecret, r.OperatorToken)
+				return apiclient.New(h.server.URL, r.ClientID, r.ClientSecret, r.OperatorToken, r.AllowHTTP)
 			},
 		})
 		return cliResult{code, stdout.String(), stderr.String()}, len(h.requests) - before, asked
@@ -279,6 +279,110 @@ func TestConnectSendsNothingOverAnUnencryptedConnection(t *testing.T) {
 	for _, address := range []string{"http://localhost:3000", "http://127.0.0.2:3000", "http://[::1]:3000", "http://auth.localhost", "https://auth.example.com"} {
 		if result, _, _ := run(address); result.code != 0 {
 			t.Errorf("%s: %+v", address, result)
+		}
+	}
+}
+
+// `connect` is not the only way to an address: options, the environment and saved profiles
+// lead to the same client.
+func TestNoCommandUsesAnUnencryptedAddress(t *testing.T) {
+	const address = "http://auth.example.com"
+	saved := func(allow bool) string {
+		path := newConfig(t)
+		file := config.NewFile()
+		file.ActiveProfile = "prod"
+		file.Profiles["prod"] = config.Profile{URL: address, OperatorToken: testOperatorToken, AllowHTTP: allow}
+		if err := config.Save(path, file); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	reached := errors.New("would have sent a request")
+	run := func(path, envURL string, args ...string) cliResult {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), args, &Runtime{
+			Stdout: &stdout, Stderr: &stderr, ConfigPath: path,
+			IsTTY: func() bool { return false },
+			Env: func(name string) string {
+				return map[string]string{"HEADLESS_AUTH_URL": envURL, "HEADLESS_AUTH_OPERATOR_TOKEN": testOperatorToken}[name]
+			},
+			NewClient: func(r config.Resolved) (apiclient.OperatorAPI, error) {
+				if _, err := apiclient.New(r.URL, r.ClientID, r.ClientSecret, r.OperatorToken, r.AllowHTTP); err != nil {
+					return nil, err
+				}
+				return nil, reached
+			},
+		})
+		return cliResult{code, stdout.String(), stderr.String()}
+	}
+	refused := func(name string, r cliResult) {
+		t.Helper()
+		if r.code != 2 || !strings.Contains(r.stderr, "--allow-http") {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	allowed := func(name string, r cliResult) {
+		t.Helper()
+		if !strings.Contains(r.stderr, reached.Error()) {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+
+	refused("--url", run(newConfig(t), "", "--url", address, "stats"))
+	refused("environment", run(newConfig(t), address, "stats"))
+	refused("profile", run(saved(false), "", "stats"))
+	refused("account token", run(saved(false), "", "account", "delete", "--account-token", "t"))
+
+	allowed("--url with the option", run(newConfig(t), "", "--url", address, "--allow-http", "stats"))
+	allowed("environment with the option", run(newConfig(t), address, "stats", "--allow-http"))
+	allowed("profile with the option", run(saved(false), "", "stats", "--allow-http"))
+	allowed("profile that allows it", run(saved(true), "", "stats"))
+
+	// What was allowed is the saved address, not any other.
+	refused("another --url", run(saved(true), "", "--url", "http://other.example.com", "stats"))
+	refused("another address in the environment", run(saved(true), "http://other.example.com", "stats"))
+}
+
+func TestAllowingHTTPIsRememberedForTheAddress(t *testing.T) {
+	h := serviceAt(t, version)
+	path := newConfig(t)
+	run := func(args ...string) config.Profile {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := Run(context.Background(), args, &Runtime{
+			Stdout: &stdout, Stderr: &stderr, ConfigPath: path,
+			IsTTY: func() bool { return false },
+			Env: func(name string) string {
+				return map[string]string{"HEADLESS_AUTH_OPERATOR_TOKEN": testOperatorToken}[name]
+			},
+			NewClient: func(r config.Resolved) (apiclient.OperatorAPI, error) {
+				return apiclient.New(h.server.URL, r.ClientID, r.ClientSecret, r.OperatorToken, r.AllowHTTP)
+			},
+		}); code != 0 {
+			t.Fatalf("%v: %s", args, stderr.String())
+		}
+		file, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file.Profiles["prod"]
+	}
+	steps := []struct {
+		want bool
+		args []string
+	}{
+		{true, []string{"connect", "http://10.0.0.5", "--allow-http", "--name", "prod"}},
+		{true, []string{"config", "set", "url", "http://10.0.0.5/"}},
+		{false, []string{"config", "set", "url", "http://10.0.0.6"}},
+		{true, []string{"config", "init", "prod", "--url", "http://10.0.0.6", "--allow-http"}},
+		{true, []string{"config", "init", "prod", "--url", "http://10.0.0.6"}},
+		{false, []string{"config", "init", "prod", "--url", "http://10.0.0.7"}},
+		{true, []string{"connect", "http://10.0.0.7", "--allow-http", "--name", "prod"}},
+		{false, []string{"connect", "https://10.0.0.7", "--allow-http", "--name", "prod"}},
+	}
+	for _, step := range steps {
+		if got := run(step.args...).AllowHTTP; got != step.want {
+			t.Errorf("%v: allowed=%v", step.args, got)
 		}
 	}
 }

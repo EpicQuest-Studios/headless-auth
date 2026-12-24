@@ -96,13 +96,15 @@ Configuration:
   headlessauthctl config show
 
 This tool:
-  headlessauthctl connect <url> [--name name] [--allow-http]
+  headlessauthctl connect <url> [--name name]
                                           check and remember your service and operator token for later commands
   headlessauthctl upgrade [version]       replace this binary with the latest release, or the one you name
 
 Global options:
   --profile name          use a named configuration profile
   --url URL               API base URL (default http://localhost:3000)
+  --allow-http            allow an unencrypted http:// address on another computer; with
+                          connect or config init, also for later commands
   --client-id id          relying-party client id (users set-password/verify-email only)
   --client-secret key     relying-party client secret (never printed)
   --operator-token token  operator bearer token for the management API (never printed)
@@ -305,7 +307,7 @@ func newClient(runtime *Runtime) func(config.Resolved) (client.OperatorAPI, erro
 		return runtime.NewClient
 	}
 	return func(resolved config.Resolved) (client.OperatorAPI, error) {
-		return client.New(resolved.URL, resolved.ClientID, resolved.ClientSecret, resolved.OperatorToken)
+		return client.New(resolved.URL, resolved.ClientID, resolved.ClientSecret, resolved.OperatorToken, resolved.AllowHTTP)
 	}
 }
 
@@ -341,6 +343,7 @@ func flagsFromParsed(parsed parsedArgs) config.Flags {
 		OperatorToken: parsed.values["operator-token"],
 		Profile:       parsed.values["profile"],
 		Theme:         parsed.values["theme"],
+		AllowHTTP:     parsed.bools["allow-http"],
 	}
 	if raw := parsed.values["default-limit"]; raw != "" {
 		parsedLimit, err := strconv.Atoi(raw)

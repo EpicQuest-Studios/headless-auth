@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,8 +39,9 @@ func runConnect(ctx context.Context, runtime *Runtime, parsed parsedArgs) error 
 	if err != nil {
 		return err
 	}
-	if target.Scheme == "http" && !isThisComputer(target.Hostname()) && !parsed.bools["allow-http"] {
-		return &usageError{address + " is not encrypted, so others on the network could read the operator token. Use https, or add --allow-http if you trust the network"}
+	// Checked here too, so that a refused address is not worth typing a token for.
+	if err := client.CheckEncrypted(address, parsed.bools["allow-http"]); err != nil {
+		return &usageError{err.Error()}
 	}
 	path, err := configPath(runtime, getenv)
 	if err != nil {
@@ -76,6 +76,7 @@ func runConnect(ctx context.Context, runtime *Runtime, parsed parsedArgs) error 
 	name := firstNonEmpty(parsed.values["name"], target.Host)
 	profile := file.Profiles[name]
 	profile.URL = address
+	profile.AllowHTTP = client.CheckEncrypted(address, false) != nil
 	profile.OperatorToken, profile.OperatorTokenEnv = "", tokenEnv
 	if tokenEnv == "" {
 		profile.OperatorToken = token
@@ -85,7 +86,7 @@ func runConnect(ctx context.Context, runtime *Runtime, parsed parsedArgs) error 
 		profile.ClientSecretEnv = firstNonEmpty(profile.ClientSecretEnv, "HEADLESS_AUTH_CLIENT_SECRET")
 	}
 
-	api, err := newClient(runtime)(config.Resolved{URL: address, ClientID: profile.ClientID, OperatorToken: token})
+	api, err := newClient(runtime)(config.Resolved{URL: address, ClientID: profile.ClientID, OperatorToken: token, AllowHTTP: profile.AllowHTTP})
 	if err != nil {
 		return err
 	}
@@ -125,11 +126,6 @@ func runConnect(ctx context.Context, runtime *Runtime, parsed parsedArgs) error 
 		fmt.Fprintln(stderr(runtime), warning)
 	}
 	return nil
-}
-
-func isThisComputer(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsLoopback())
 }
 
 func readSecret(ctx context.Context, runtime *Runtime) (string, error) {

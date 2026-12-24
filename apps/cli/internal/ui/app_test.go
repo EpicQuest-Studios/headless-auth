@@ -641,3 +641,28 @@ func TestOverviewShowsWhenTheServiceHasAnotherVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestARefusedProfileDoesNotBecomeActive(t *testing.T) {
+	path := t.TempDir() + "/config.json"
+	file := config.NewFile()
+	file.ActiveProfile = "one"
+	file.Profiles["one"] = config.Profile{URL: "https://one.test"}
+	file.Profiles["two"] = config.Profile{URL: "http://two.test"}
+	if err := config.Save(path, file); err != nil {
+		t.Fatal(err)
+	}
+	m := New(&fakeAPI{}, config.Resolved{ProfileName: "one", URL: "https://one.test"}, file, path, nil, func(string) string { return "" })
+	m, _ = update(t, m, mkKey("p"))
+	m, _ = update(t, m, mkKey("j"))
+	m, cmd := update(t, m, mkKey("enter"))
+	msg := cmd().(profileSwitchedMsg)
+	if msg.err == nil || !strings.Contains(msg.err.Error(), "--allow-http") {
+		t.Fatalf("%+v", msg)
+	}
+	if m, _ = update(t, m, msg); m.cfg.ProfileName != "one" {
+		t.Errorf("switched to %q", m.cfg.ProfileName)
+	}
+	if saved, err := config.Load(path); err != nil || saved.ActiveProfile != "one" {
+		t.Errorf("saved %+v, %v", saved, err)
+	}
+}

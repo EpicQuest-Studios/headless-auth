@@ -87,6 +87,7 @@ func runConfigCommand(_ context.Context, runtime *Runtime, parsed parsedArgs) er
 			ClientSecretEnv:  secretEnv,
 			OperatorTokenEnv: tokenEnv,
 			Theme:            firstNonEmpty(parsed.values["theme"], existing.Theme),
+			AllowHTTP:        parsed.bools["allow-http"] || (existing.AllowHTTP && existing.URL == normalized),
 		}
 		if parsed.values["client-secret"] != "" {
 			// Explicit opt-in for local development. The value is written to the
@@ -301,6 +302,7 @@ func setConfigValue(file *config.File, key, value string) error {
 		if err != nil {
 			return err
 		}
+		profile.AllowHTTP = profile.AllowHTTP && profile.URL == normalized
 		profile.URL = normalized
 	case "clientId", "client-id":
 		profile.ClientID = value

@@ -70,9 +70,11 @@ headlessauthctl connect https://auth.example.com
 It asks for the operator token without showing it, checks that the service accepts it, and
 remembers both. Every later command uses this service.
 
-The address has to start with `https`, except on your own computer (`localhost`). Over plain
-`http`, others on the network could read the token, so `connect` stops before it asks for
-it. If you trust the network, for example inside a VPN, add `--allow-http`.
+**The address has to start with `https`**, except on your own computer (`localhost`). Over
+plain `http`, others on the network could read the token, so every command stops before it
+sends anything. If you trust the network, for example inside a VPN, add `--allow-http`.
+`connect` and `config init` remember that for the address you give them. With `--url` or
+`HEADLESS_AUTH_URL`, add it to each command.
 
 **Where the token is kept:** in `~/.config/headlessauthctl/config.json`, which only you can
 read. It is not encrypted and gives full control over all accounts. To keep it out of that
@@ -96,7 +98,7 @@ They go before what is saved.
 
 ### All settings
 
-Profiles live at `$XDG_CONFIG_HOME/headlessauthctl/config.json` (fallback `~/.config/headlessauthctl/config.json`) and are written atomically with `0600` permissions. A profile contains `url`, `clientId`, normally `clientSecretEnv` rather than plaintext secret material, optional explicit local-development `clientSecret`, the same `operatorTokenEnv`/`operatorToken` pair for the operator bearer token, `theme`, and `defaultLimit`:
+Profiles live at `$XDG_CONFIG_HOME/headlessauthctl/config.json` (fallback `~/.config/headlessauthctl/config.json`) and are written atomically with `0600` permissions. A profile contains `url`, `clientId`, normally `clientSecretEnv` rather than plaintext secret material, optional explicit local-development `clientSecret`, the same `operatorTokenEnv`/`operatorToken` pair for the operator bearer token, `theme`, `defaultLimit`, and `allowHttp` if you used `--allow-http`:
 
 ```bash
 headlessauthctl config init --name local --url http://localhost:3000 --client-id default --client-secret-env HEADLESS_AUTH_CLIENT_SECRET --operator-token-env HEADLESS_AUTH_OPERATOR_TOKEN
@@ -109,7 +111,7 @@ headlessauthctl config use local
 headlessauthctl config set profile.local.defaultLimit 100
 ```
 
-Effective configuration precedence is **CLI flags** (`--profile`, `--url`, `--client-id`, `--client-secret`, `--operator-token`) > **environment** (`HEADLESS_AUTH_*`, plus generic `CLIENT_ID`/`CLIENT_SECRET`/`OPERATOR_TOKEN` fallbacks) > **active profile** > **defaults** (`http://localhost:3000`, dark theme, limit 50). The operator token is sent as `Authorization: Bearer` on every management endpoint while the RP client credentials stay on the `/v1/inline/*` surface (`users set-password`); secrets are never printed in CLI output, TUI screens, or error messages, and config display shows only `env:NAME` or `stored:••••`.
+Effective configuration precedence is **CLI flags** (`--profile`, `--url`, `--allow-http`, `--client-id`, `--client-secret`, `--operator-token`) > **environment** (`HEADLESS_AUTH_*`, plus generic `CLIENT_ID`/`CLIENT_SECRET`/`OPERATOR_TOKEN` fallbacks) > **active profile** > **defaults** (`http://localhost:3000`, dark theme, limit 50). The operator token is sent as `Authorization: Bearer` on every management endpoint while the RP client credentials stay on the `/v1/inline/*` surface (`users set-password`); secrets are never printed in CLI output, TUI screens, or error messages, and config display shows only `env:NAME` or `stored:••••`.
 
 ## The full-screen interface
 

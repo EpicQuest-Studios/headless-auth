@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -108,10 +109,14 @@ func (e *APIError) Error() string {
 // New constructs a client. baseURL must already be a valid absolute HTTP(S)
 // URL; NormalizeBaseURL is exported for callers that accept raw user input.
 // operatorToken is sent as a Bearer credential on the operator endpoints while
-// clientID/clientSecret continue to authorize the RP inline endpoints.
-func New(baseURL, clientID, clientSecret, operatorToken string) (*Client, error) {
+// clientID/clientSecret continue to authorize the RP inline endpoints. allowHTTP lifts
+// CheckEncrypted.
+func New(baseURL, clientID, clientSecret, operatorToken string, allowHTTP bool) (*Client, error) {
 	normalized, err := NormalizeBaseURL(baseURL)
 	if err != nil {
+		return nil, err
+	}
+	if err := CheckEncrypted(normalized, allowHTTP); err != nil {
 		return nil, err
 	}
 	return &Client{
@@ -119,20 +124,45 @@ func New(baseURL, clientID, clientSecret, operatorToken string) (*Client, error)
 		ClientID:      clientID,
 		ClientSecret:  clientSecret,
 		OperatorToken: operatorToken,
-		HTTPClient:    &http.Client{Timeout: 15 * time.Second, CheckRedirect: stayEncrypted},
+		HTTPClient:    &http.Client{Timeout: 15 * time.Second, CheckRedirect: stayEncrypted(allowHTTP)},
 	}, nil
 }
 
-// stayEncrypted refuses redirects from https to http. Go would send the credentials along if
-// the host stays the same.
-func stayEncrypted(next *http.Request, via []*http.Request) error {
-	if via[0].URL.Scheme == "https" && next.URL.Scheme != "https" {
-		return errors.New("refused a redirect to an unencrypted address")
+// CheckEncrypted refuses an http:// address on another computer unless allowed: others on the
+// network could read the credentials that nearly every request carries.
+func CheckEncrypted(address string, allowed bool) error {
+	target, err := url.Parse(address)
+	if err != nil {
+		return errors.New("invalid URL; expected an absolute http(s) URL")
 	}
-	if len(via) >= 10 {
-		return errors.New("too many redirects")
+	if allowed || target.Scheme != "http" || isThisComputer(target.Hostname()) {
+		return nil
 	}
-	return nil
+	return errors.New(address + " is not encrypted, so others on the network could read the operator token and passwords. Use https, or add --allow-http if you trust the network")
+}
+
+func isThisComputer(host string) bool {
+	host = strings.ToLower(host)
+	ip := net.ParseIP(host)
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsLoopback())
+}
+
+// stayEncrypted refuses redirects from https to http, and to addresses New would refuse. Go
+// would send the credentials along if the host stays the same, and a password in the body
+// wherever a 307 or 308 leads.
+func stayEncrypted(allowHTTP bool) func(*http.Request, []*http.Request) error {
+	return func(next *http.Request, via []*http.Request) error {
+		if via[0].URL.Scheme == "https" && next.URL.Scheme != "https" {
+			return errors.New("refused a redirect to an unencrypted address")
+		}
+		if CheckEncrypted(next.URL.String(), allowHTTP) != nil {
+			return errors.New("refused a redirect to an unencrypted address")
+		}
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
 }
 
 // NormalizeBaseURL validates an API base URL and strips trailing slashes.

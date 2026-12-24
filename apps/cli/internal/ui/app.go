@@ -344,9 +344,6 @@ func (m Model) switchProfileCmd(name string) tea.Cmd {
 			return profileSwitchedMsg{name: name, err: fmt.Errorf("profile %q not found", name)}
 		}
 		file.ActiveProfile = name
-		if err := config.Save(path, file); err != nil {
-			return profileSwitchedMsg{name: name, err: err}
-		}
 		resolved, err := config.Resolve(file, config.Flags{}, getenv)
 		if err != nil {
 			return profileSwitchedMsg{name: name, err: err}
@@ -359,10 +356,14 @@ func (m Model) switchProfileCmd(name string) tea.Cmd {
 			}
 		}
 		if api == nil {
-			api, err = client.New(resolved.URL, resolved.ClientID, resolved.ClientSecret, resolved.OperatorToken)
+			api, err = client.New(resolved.URL, resolved.ClientID, resolved.ClientSecret, resolved.OperatorToken, resolved.AllowHTTP)
 			if err != nil {
 				return profileSwitchedMsg{name: name, err: err}
 			}
+		}
+		// Last: a profile that cannot be used must not stay active.
+		if err := config.Save(path, file); err != nil {
+			return profileSwitchedMsg{name: name, err: err}
 		}
 		return profileSwitchedMsg{name: name, resolved: resolved, api: api}
 	}

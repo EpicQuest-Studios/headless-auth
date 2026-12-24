@@ -87,7 +87,7 @@ func runTestCLI(t *testing.T, h *cliHarness, args []string, env map[string]strin
 	}
 	if h != nil {
 		rt.NewClient = func(resolved config.Resolved) (apiclient.OperatorAPI, error) {
-			return apiclient.New(resolved.URL, resolved.ClientID, resolved.ClientSecret, resolved.OperatorToken)
+			return apiclient.New(resolved.URL, resolved.ClientID, resolved.ClientSecret, resolved.OperatorToken, resolved.AllowHTTP)
 		}
 	}
 	code := Run(context.Background(), args, rt)

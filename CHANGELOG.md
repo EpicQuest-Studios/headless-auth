@@ -41,6 +41,19 @@ account. Accounts with only a password are not affected.
   their passkey and their mailbox, delete it from your backend with `DELETE /v1/users/:sub`.
 - **If you skip it:** these users see an error and their account stays.
 
+#### The CLI refuses `http://` in every command
+
+In 0.7.2 only `headlessauthctl connect` did. An address from `--url`, `HEADLESS_AUTH_URL`
+or a saved profile was still used, and the operator token sent over it unencrypted.
+
+- **Look for:** `http://` addresses other than `localhost` in scripts, in
+  `HEADLESS_AUTH_URL` and in `headlessauthctl config list`.
+- **Change:** use `https://`. If you trust the network, add `--allow-http` to the command,
+  or run `headlessauthctl connect http://… --allow-http` once: the profile remembers it.
+- **If you skip it:** the command fails with exit code 2 before it sends anything. **If you
+  used such an address on a network you don't trust, replace `OPERATOR_TOKEN`**; see
+  [secret rotation](docs/secret-rotation.md).
+
 ## 0.7.2 — 2026-12-24
 
 Releases are signed, the CLI no longer sends the operator token over an unencrypted

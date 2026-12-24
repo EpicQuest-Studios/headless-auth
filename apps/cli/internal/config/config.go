@@ -37,6 +37,9 @@ type Profile struct {
 	OperatorToken    string `json:"operatorToken,omitempty"`
 	Theme            string `json:"theme,omitempty"`
 	DefaultLimit     int    `json:"defaultLimit,omitempty"`
+	// AllowHTTP says that URL may be an http:// address on another computer. It is about
+	// this URL only.
+	AllowHTTP bool `json:"allowHttp,omitempty"`
 }
 
 // File is the on-disk ~/.config/headlessauthctl/config.json schema.
@@ -57,6 +60,7 @@ type Flags struct {
 	Theme             string
 	DefaultLimit      int
 	DefaultLimitIsSet bool
+	AllowHTTP         bool
 }
 
 // Resolved is the effective configuration after applying flag > environment >
@@ -69,6 +73,8 @@ type Resolved struct {
 	OperatorToken string
 	Theme         string
 	DefaultLimit  int
+	// AllowHTTP permits an unencrypted connection to URL on another computer.
+	AllowHTTP bool
 }
 
 // NewFile returns an empty configuration file with a non-nil profile map.
@@ -266,6 +272,7 @@ func Resolve(file *File, flags Flags, getenv func(string) string) (Resolved, err
 	}
 	if profile.URL != "" {
 		resolved.URL = profile.URL
+		resolved.AllowHTTP = profile.AllowHTTP
 	}
 	if profile.ClientID != "" {
 		resolved.ClientID = profile.ClientID
@@ -291,6 +298,7 @@ func Resolve(file *File, flags Flags, getenv func(string) string) (Resolved, err
 
 	if value := firstEnv(getenv, "HEADLESS_AUTH_URL"); value != "" {
 		resolved.URL = value
+		resolved.AllowHTTP = false
 	}
 	if value := firstEnv(getenv, "HEADLESS_AUTH_CLIENT_ID", "CLIENT_ID"); value != "" {
 		resolved.ClientID = value
@@ -314,6 +322,10 @@ func Resolve(file *File, flags Flags, getenv func(string) string) (Resolved, err
 
 	if flags.URL != "" {
 		resolved.URL = flags.URL
+		resolved.AllowHTTP = false
+	}
+	if flags.AllowHTTP {
+		resolved.AllowHTTP = true
 	}
 	if flags.ClientID != "" {
 		resolved.ClientID = flags.ClientID

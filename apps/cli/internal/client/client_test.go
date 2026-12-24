@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,7 +45,7 @@ func newHarness(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 		handler(w, r)
 	}))
 	t.Cleanup(h.server.Close)
-	c, err := New(h.server.URL, clientID, secret, operatorToken)
+	c, err := New(h.server.URL, clientID, secret, operatorToken, false)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -620,7 +621,7 @@ func TestNoRedirectFromHTTPSToHTTP(t *testing.T) {
 	defer plain.Close()
 	secure := httptest.NewTLSServer(http.RedirectHandler(plain.URL+"/v1/stats", http.StatusFound))
 	defer secure.Close()
-	c, err := New(secure.URL, "", "", "operator-token")
+	c, err := New(secure.URL, "", "", "operator-token", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,3 +630,47 @@ func TestNoRedirectFromHTTPSToHTTP(t *testing.T) {
 		t.Fatalf("err=%v leaked=%v", err, leaked)
 	}
 }
+
+// Over http anyone on the way can read the credentials that every request carries.
+func TestNewRefusesUnencryptedAddresses(t *testing.T) {
+	for _, address := range []string{"http://auth.example.com", "HTTP://10.0.0.5:3000", "http://localhost.example.com", "http://0.0.0.0:3000"} {
+		if _, err := New(address, "", "", "operator-token", false); err == nil || !strings.Contains(err.Error(), "--allow-http") {
+			t.Errorf("%s: %v", address, err)
+		}
+		if _, err := New(address, "", "", "operator-token", true); err != nil {
+			t.Errorf("%s, allowed: %v", address, err)
+		}
+	}
+	for _, address := range []string{"http://localhost:3000", "http://LOCALHOST", "http://127.0.0.2:3000", "http://[::1]:3000", "http://auth.localhost", "https://auth.example.com"} {
+		if _, err := New(address, "", "", "operator-token", false); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
+// A 307 repeats the body, which can hold a password, whatever the host.
+func TestNoRedirectToAnUnencryptedAddress(t *testing.T) {
+	local := httptest.NewServer(http.RedirectHandler("http://auth.example.com/v1/stats", http.StatusTemporaryRedirect))
+	defer local.Close()
+	for _, allowed := range []bool{false, true} {
+		c, err := New(local.URL, "", "", "operator-token", allowed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		followed := false
+		c.HTTPClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "auth.example.com" {
+				followed = true
+				return nil, errors.New("offline")
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})
+		if _, err := c.Stats(context.Background()); err == nil || followed != allowed {
+			t.Errorf("allowed=%v followed=%v err=%v", allowed, followed, err)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
