@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { defaultSecretEnvNames, loadEnv } from "@headless-auth/config";
+import { checkEnvNames, defaultSecretEnvNames, loadEnv } from "@headless-auth/config";
 import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
 import { buildEmailProvider, checkEmailTransport } from "./lib/email.js";
@@ -77,6 +77,21 @@ const janitor = setInterval(runJanitor, 60_000);
 janitor.unref();
 
 const hostname = env.BIND_HOST ?? (env.NODE_ENV === "development" ? "127.0.0.1" : "0.0.0.0");
+const envNames = checkEnvNames(process.env);
+// A misspelled one that got here has its setting in CONFIG_FILE.
+const unknownSettings = [...envNames.misspelled.map(({ name }) => name), ...envNames.unknown];
+if (unknownSettings.length > 0) {
+  console.warn(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: "warn",
+      service: "headless-auth-api",
+      msg: "unknown_settings_ignored",
+      names: unknownSettings,
+      hint: "No setting has these names; docs/configuration.md lists all of them",
+    }),
+  );
+}
 const defaultSecrets = defaultSecretEnvNames(env);
 if (defaultSecrets.length > 0) {
   console.warn(

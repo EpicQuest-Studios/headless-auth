@@ -1,3 +1,4 @@
+import { findEnvNameProblems, type EnvNameProblems } from "./env-names.js";
 import { z } from "zod";
 import { loadConfigFile } from "./config-file.js";
 import { normalizeOrigin, type NormalizedOrigin } from "./domain-verify.js";
@@ -540,9 +541,23 @@ export function isOriginAllowed(
   }
 }
 
+/** Find variables that were probably meant for this service but are not read by it. */
+export function checkEnvNames(env: Record<string, string | undefined>): EnvNameProblems {
+  return findEnvNameProblems(env, Object.keys(envSchema.shape));
+}
+
 export function loadEnv(overrides: Partial<Record<keyof Env, unknown>> = {}): Env {
   const configFile = process.env.CONFIG_FILE?.trim();
-  const fileConfig = configFile ? loadConfigFile(configFile) : {};
+  const fileConfig: Partial<Record<string, unknown>> = configFile ? loadConfigFile(configFile) : {};
+  const misspelled = checkEnvNames(process.env).misspelled.filter(
+    ({ meant }) => fileConfig[meant] === undefined,
+  );
+  if (misspelled.length > 0) {
+    const lines = misspelled.map(({ name, meant }) => `  ${name}: did you mean ${meant}?`);
+    throw new Error(
+      `Misspelled environment variables:\n${lines.join("\n")}\nIf one belongs to another program, set the suggested variable as well.`,
+    );
+  }
   const definedProcessEnv: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) {

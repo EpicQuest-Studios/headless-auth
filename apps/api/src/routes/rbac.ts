@@ -190,9 +190,16 @@ export function rbacRoutes(deps: AppDeps) {
     const deleted = await transact(deps.db, async (tx) => {
       if (!(await deleteRoleByName(tx, name))) abortTx("not_found");
       await audit(tx, "role.deleted", `role:${name}`, actor, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "role.deleted",
+        sub: null,
+        actor,
+        data: { role: name },
+      });
       return { ok: true as const };
     });
     if ("error" in deleted) return c.json(err("not_found", "role not found"), 404);
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 
@@ -256,9 +263,16 @@ export function rbacRoutes(deps: AppDeps) {
     const deleted = await transact(deps.db, async (tx) => {
       if (!(await deleteGroupByName(tx, name))) abortTx("not_found");
       await audit(tx, "group.deleted", `group:${name}`, actor, reqMeta(c, deps.env));
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "group.deleted",
+        sub: null,
+        actor,
+        data: { group: name },
+      });
       return { ok: true as const };
     });
     if ("error" in deleted) return c.json(err("not_found", "group not found"), 404);
+    kickOutboxes(deps);
     return c.json({ ok: true });
   });
 

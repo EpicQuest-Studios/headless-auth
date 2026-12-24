@@ -197,6 +197,7 @@ Session-relevant actions emitted today:
 | `user.role.assigned` / `user.role.revoked` | `operator` | `user:<sub> role:<name>` | RBAC drift — refresh cached roles or evict privileged sessions. |
 | `user.group.assigned` / `user.group.revoked` | `operator` | `user:<sub> group:<name>` | Same, via group membership. |
 | `group.role.assigned` / `group.role.revoked` | `operator` | `group:<g> role:<r>` | Indirect drift — cannot be mapped to subs without a group→members lookup; refresh affected sessions or rely on short claim TTLs. |
+| `role.deleted` / `group.deleted` | `operator` | `role:<name>` / `group:<name>` | Everyone who had it lost it, in one event without a list of users; refresh all cached roles. |
 | `token.exchanged` | `rp:<client_id>` | `<sub>` | A fresh sign-in exists; usable for "newest session wins" policies. |
 
 Note the two `target` shapes: account-level events carry the bare pairwise
@@ -712,7 +713,7 @@ Each delivery is a `POST` with `content-type: application/json` and an
   "id": "018e9f3a-…",                  // uuidv7 event id — dedupe key
   "type": "credential.revoked",        // same action vocabulary as /v1/audit
   "occurredAt": "2026-11-27T12:00:00.000Z", // ISO-8601 timestamp
-  "sub": "pairwise-sub",               // subject the event concerns; null for group.role.*
+  "sub": "pairwise-sub",               // subject the event concerns; null for group.role.*, role.deleted and group.deleted
   "actor": "operator",                 // actor that triggered the event
   "data": { "credentialId": "cred-9" } // optional event-specific details
 }
@@ -751,7 +752,7 @@ session-relevant actions table under [audit-driven eviction](#4-audit-driven-evi
 `credential.added`, `account.recovered`, `credentials.purged_on_recovery`,
 `password.reset`, `password.set`, `user.role.assigned`, `user.role.revoked`,
 `user.group.assigned`, `user.group.revoked`, `group.role.assigned`,
-`group.role.revoked`, `totp.disabled` and `totp.reset`. The other actions, such as
+`group.role.revoked`, `role.deleted`, `group.deleted`, `totp.disabled` and `totp.reset`. The other actions, such as
 `token.exchanged` (your backend made that call itself), are in the audit log only.
 
 `data` holds `credentialId` for `credential.*`, `passwordRemoved` for

@@ -1,5 +1,5 @@
-import type { MiddlewareHandler } from "hono";
-import { routePath } from "hono/route";
+import type { Context, MiddlewareHandler } from "hono";
+import { matchedRoutes } from "hono/route";
 import { pendingOutboxStats, tableCounts, type Db, type TableCounts } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { recordHttpServerRequest } from "./otel.js";
@@ -21,18 +21,14 @@ async function cachedTableCounts(db: Db): Promise<TableCounts> {
   return counts;
 }
 
-function normalizeRoute(path: string): string {
-  return path
-    .split("/")
-    .map((part) => {
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(part)) {
-        return ":id";
-      }
-      if (part.length > 20 && /^[A-Za-z0-9_-]+$/.test(part)) return ":param";
-      return part;
-    })
-    .slice(0, 5)
-    .join("/");
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+
+/**
+ * The pattern of the route a request was meant for, also when a middleware refused it.
+ * Never a part of the address itself: anyone could add as many label values as they like.
+ */
+function routeLabel(c: Context): string {
+  return matchedRoutes(c).findLast(({ path }) => !path.endsWith("*"))?.path ?? "unmatched";
 }
 
 export function metricsMiddleware(): MiddlewareHandler {
@@ -40,17 +36,16 @@ export function metricsMiddleware(): MiddlewareHandler {
     const start = performance.now();
     await next();
     const durationS = (performance.now() - start) / 1000;
-    const matched = routePath(c);
-    const route =
-      matched && matched !== "/*" && matched !== "*" ? matched : normalizeRoute(c.req.path);
-    const key = `${c.req.method}|${route}|${c.res.status}`;
+    const route = routeLabel(c);
+    const method = METHODS.has(c.req.method) ? c.req.method : "OTHER";
+    const key = `${method}|${route}|${c.res.status}`;
     requestCounts.set(key, (requestCounts.get(key) ?? 0) + 1);
-    const durKey = `${c.req.method}|${route}`;
+    const durKey = `${method}|${route}`;
     requestDurationSum.set(durKey, (requestDurationSum.get(durKey) ?? 0) + durationS);
     requestDurationCount.set(durKey, (requestDurationCount.get(durKey) ?? 0) + 1);
     recordHttpServerRequest({
-      method: c.req.method,
-      route: matched === "/*" ? "/*" : route,
+      method,
+      route,
       status: c.res.status,
       durationSeconds: durationS,
     });

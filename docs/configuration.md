@@ -4,6 +4,8 @@ Every setting, and how email is sent.
 
 Settings come from environment variables, from a YAML file, or both. To use a file, mount it and set `CONFIG_FILE` to its path; [config.example.yaml](../infra/kubernetes/config.example.yaml) lists every key. An environment variable overrides the same setting in the file, and secrets are accepted only as environment variables. The container image sets `NODE_ENV=production`, so `env` in a file has no effect there.
 
+**Misspelled names are reported.** The service does not start when a variable is almost the name of a setting that is not set, such as `REGISTRATON_MODE`, and says which one it takes it for. If the variable belongs to another program, set the suggested setting too. Names that only look like settings, such as `EMAIL_SENDER`, are listed in the log as `unknown_settings_ignored`. Unknown keys in the YAML file always stop the start.
+
 See [.env.example](../.env.example). Important values:
 
 | Variable | Default | Purpose |

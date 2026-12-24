@@ -8,7 +8,7 @@ import { recordHttpClientRequest } from "./otel.js";
 export interface SecurityEvent {
   /** Event type, using the same action vocabulary as the audit log. */
   type: string;
-  /** Pairwise subject the event concerns. Null when it concerns a group. */
+  /** Pairwise subject the event concerns. Null when it concerns a role or group. */
   sub: string | null;
   /** Actor that triggered the event (for example `operator` or `user:<sub>`). */
   actor: string;

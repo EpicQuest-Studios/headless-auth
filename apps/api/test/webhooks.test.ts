@@ -144,7 +144,9 @@ describe("route-level security event emission", () => {
       await operator("PUT", path);
       await operator("DELETE", path);
     }
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(6));
+    await operator("DELETE", "/v1/roles/admin");
+    await operator("DELETE", "/v1/groups/staff");
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(8));
     const events = fetchSpy.mock.calls
       .map(([, init]) => JSON.parse(String(init!.body)))
       .sort((a, b) => (a.type < b.type ? -1 : 1)) // no guaranteed order
@@ -153,8 +155,10 @@ describe("route-level security event emission", () => {
     const group = { group: "staff" };
     const actor = "operator";
     expect(events).toEqual([
+      { type: "group.deleted", sub: null, actor, data: group },
       { type: "group.role.assigned", sub: null, actor, data: { ...group, ...role } },
       { type: "group.role.revoked", sub: null, actor, data: { ...group, ...role } },
+      { type: "role.deleted", sub: null, actor, data: role },
       { type: "user.group.assigned", sub, actor, data: group },
       { type: "user.group.revoked", sub, actor, data: group },
       { type: "user.role.assigned", sub, actor, data: role },

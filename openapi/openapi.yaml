@@ -928,7 +928,7 @@ paths:
       description: >
         Deletes the role definition. Direct user assignments and group-role
         inheritance rows are removed by ON DELETE CASCADE on both SQLite and
-        PostgreSQL.
+        PostgreSQL. Sends one `role.deleted` webhook event, not one per user.
       security: [{ operatorBearerAuth: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { $ref: '#/components/schemas/RbacName' } }
@@ -993,7 +993,8 @@ paths:
       summary: delete an RBAC group — server side only
       description: >
         Deletes the group. User memberships and group-role inheritance rows
-        are removed by ON DELETE CASCADE.
+        are removed by ON DELETE CASCADE. Sends one `group.deleted` webhook
+        event, not one per member.
       security: [{ operatorBearerAuth: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { $ref: '#/components/schemas/RbacName' } }

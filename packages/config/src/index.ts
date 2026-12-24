@@ -26,3 +26,5 @@ export {
   loadConfigFile,
   SECRET_CONFIG_KEYS,
 } from "./config-file.js";
+export { checkEnvNames } from "./env.js";
+export type { EnvNameProblems } from "./env-names.js";
