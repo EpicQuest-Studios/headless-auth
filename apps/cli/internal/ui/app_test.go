@@ -211,6 +211,12 @@ func (f *fakeAPI) SendTestEmail(context.Context, string) (client.EmailTestResult
 	f.record("email:test")
 	return client.EmailTestResult{OK: true}, nil
 }
+func (f *fakeAPI) ListFailedWebhooks(context.Context, client.PageOptions) (client.FailedWebhookList, error) {
+	return client.FailedWebhookList{}, nil
+}
+func (f *fakeAPI) ResendFailedWebhooks(context.Context, string) (client.WebhookResend, error) {
+	return client.WebhookResend{}, nil
+}
 func (f *fakeAPI) ListAudit(context.Context, client.AuditListOptions) (client.AuditList, error) {
 	f.record("audit:list")
 	return f.audit, nil

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "@headless-auth/crypto";
-import { createDb, pruneExpired, type Db } from "@headless-auth/db";
+import { createDb, enqueueWebhookOutbox, pruneExpired, type Db } from "@headless-auth/db";
 import { EmailSendError, type EmailMessage, type EmailProvider } from "@headless-auth/email";
 import { createEmailOutbox, type EmailOutbox } from "../src/lib/email-outbox.js";
 import { createEventOutbox } from "../src/lib/event-outbox.js";
@@ -184,6 +184,31 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     } finally {
       fetchSpy.mockRestore();
     }
+  }, 30_000);
+
+  it("resends a failed event once when several replicas are asked at the same time", async () => {
+    const type = `test.${uuidv7()}`;
+    const connections = await Promise.all([connect(), connect(), connect()]);
+    const workers = connections.map((db) =>
+      createEventOutbox({
+        db,
+        env: { EVENT_WEBHOOK_URL: "https://ops.example.com/hook", EVENT_WEBHOOK_SECRET: KEY },
+        now: () => Date.now(),
+        log: () => {},
+      }),
+    );
+    const id = uuidv7();
+    await enqueueWebhookOutbox(connections[0]!, {
+      id,
+      kind: type,
+      payload: JSON.stringify({ id, type }),
+      at: Date.now() - 73 * 3_600_000,
+      expiresAt: Date.now() - 3_600_000,
+    });
+    const counts = await Promise.all(workers.map((w, i) => w.resend(connections[i]!, id)));
+    expect(counts.sort()).toEqual([0, 0, 1]);
+    expect(await workers[0]!.resend(connections[0]!, "not-a-uuid")).toBe(0);
+    await connections[0]!.run("DELETE FROM webhook_outbox WHERE kind = ?", type);
   }, 30_000);
 
   it("sweeps expired rows once, even when several replicas run the janitor together", async () => {

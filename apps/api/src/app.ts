@@ -27,6 +27,7 @@ import { powRoutes } from "./routes/pow.js";
 import { rbacRoutes } from "./routes/rbac.js";
 import { adminRoutes } from "./routes/admin.js";
 import { USER_IMPORT_PATH, userRoutes } from "./routes/users.js";
+import { webhookRoutes } from "./routes/webhooks.js";
 import { metricsMiddleware, renderPrometheusMetrics } from "./lib/metrics.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
 import { createAuthEmailComposer, type AuthEmailComposer } from "./lib/email-copy.js";
@@ -471,6 +472,7 @@ export function buildApp(
       c.req.path === "/v1/stats" ||
       c.req.path.startsWith("/v1/users/") ||
       c.req.path.startsWith("/v1/invites") ||
+      c.req.path.startsWith("/v1/webhooks") ||
       c.req.path.startsWith("/v1/jwks") ||
       c.req.path.startsWith("/v1/email/") ||
       c.req.path.startsWith("/v1/roles") ||
@@ -637,6 +639,7 @@ export function buildApp(
   app.route("/", inviteRoutes(runtimeDeps));
   app.route("/", emailTestRoutes(runtimeDeps));
   app.route("/", adminRoutes(runtimeDeps));
+  app.route("/", webhookRoutes(runtimeDeps));
   app.route("/", accountRoutes(runtimeDeps));
   app.route("/", inlineRoutes(runtimeDeps));
   app.route("/", emailRoutes(runtimeDeps));

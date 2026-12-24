@@ -74,6 +74,10 @@ type OperatorAPI interface {
 	RevokeInvite(ctx context.Context, inviteID string) error
 	SendTestEmail(ctx context.Context, to string) (EmailTestResult, error)
 
+	ListFailedWebhooks(ctx context.Context, opts PageOptions) (FailedWebhookList, error)
+	// ResendFailedWebhooks queues one failed event again, or all of them for an empty id.
+	ResendFailedWebhooks(ctx context.Context, eventID string) (WebhookResend, error)
+
 	ListAudit(ctx context.Context, opts AuditListOptions) (AuditList, error)
 }
 
@@ -698,6 +702,24 @@ func (c *Client) RevokeInvite(ctx context.Context, inviteID string) error {
 func (c *Client) SendTestEmail(ctx context.Context, to string) (EmailTestResult, error) {
 	var out EmailTestResult
 	err := c.doJSON(ctx, http.MethodPost, "/v1/email/test", nil, EmailTestRequest{To: to}, &out)
+	return out, err
+}
+
+// Failed webhook events.
+
+func (c *Client) ListFailedWebhooks(ctx context.Context, opts PageOptions) (FailedWebhookList, error) {
+	var out FailedWebhookList
+	err := c.doJSON(ctx, http.MethodGet, "/v1/webhooks/failed", pageQuery(opts), nil, &out)
+	return out, err
+}
+
+func (c *Client) ResendFailedWebhooks(ctx context.Context, eventID string) (WebhookResend, error) {
+	path := "/v1/webhooks/failed/resend"
+	if eventID != "" {
+		path = "/v1/webhooks/failed/" + segment(eventID) + "/resend"
+	}
+	var out WebhookResend
+	err := c.doJSON(ctx, http.MethodPost, path, nil, nil, &out)
 	return out, err
 }
 

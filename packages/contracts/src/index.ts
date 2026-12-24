@@ -265,6 +265,28 @@ export const AuditListResponseSchema = z.object({
 });
 export type AuditListResponse = z.infer<typeof AuditListResponseSchema>;
 
+/** A security event the webhook receiver did not accept in time. */
+export const FailedWebhookEventSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  occurredAt: z.string(),
+  sub: z.string().nullable(),
+  actor: z.string(),
+  data: z.record(z.string(), z.unknown()).optional(),
+  attempts: z.number().int().nonnegative(),
+  failedAt: z.number().int(),
+});
+export type FailedWebhookEvent = z.infer<typeof FailedWebhookEventSchema>;
+
+export const FailedWebhookListResponseSchema = z.object({
+  events: z.array(FailedWebhookEventSchema),
+  nextCursor: z.string().nullable(),
+});
+export type FailedWebhookListResponse = z.infer<typeof FailedWebhookListResponseSchema>;
+
+export const WebhookResendResponseSchema = z.object({ resent: z.number().int().nonnegative() });
+export type WebhookResendResponse = z.infer<typeof WebhookResendResponseSchema>;
+
 export const TableCountsSchema = z.object({
   users: z.number().int().nonnegative(),
   credentials: z.number().int().nonnegative(),

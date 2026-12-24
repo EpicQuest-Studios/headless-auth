@@ -2,6 +2,7 @@ import { uuidv7 } from "@headless-auth/crypto";
 import {
   claimDueOutbox,
   deleteOutbox,
+  expireOutbox,
   releaseOutbox,
   rescheduleOutbox,
   type Db,
@@ -78,6 +79,8 @@ export interface OutboxOptions {
   /** Pause after each failed attempt; the cap applies after the last one. */
   retryScheduleMs: readonly number[];
   retryCapMs: number;
+  /** Keep a row that was given up on, past its `expires_at`, instead of deleting it. */
+  keepFailed?: boolean;
   /** Added to each outcome's log entry. */
   logFields?: Record<string, unknown>;
   now?: () => number;
@@ -169,6 +172,13 @@ export function createOutbox(options: OutboxOptions): OutboxWorker {
     }
   };
 
+  const giveUp = (row: OutboxRow, token: string, code: string): Promise<void> => {
+    record(row, "failed", { code });
+    return options.keepFailed
+      ? settle("expire", row, () => expireOutbox(db, table, row.id, token, now()))
+      : settle("delete", row, () => deleteOutbox(db, table, row.id, token));
+  };
+
   /** True when the row was accepted. */
   async function deliver(row: OutboxRow, token: string): Promise<boolean> {
     try {
@@ -186,15 +196,13 @@ export function createOutbox(options: OutboxOptions): OutboxWorker {
           ? thrown
           : new OutboxSendError("unexpected", { retryable: true });
       if (!error.retryable) {
-        record(row, "failed", { code: error.code });
-        await settle("delete", row, () => deleteOutbox(db, table, row.id, token));
+        await giveUp(row, token, error.code);
         return false;
       }
       const delay = retryDelay(row.attempts, error);
       const next = now() + delay;
       if (next >= row.expires_at) {
-        record(row, "failed", { code: error.code });
-        await settle("delete", row, () => deleteOutbox(db, table, row.id, token));
+        await giveUp(row, token, error.code);
         return false;
       }
       record(row, "retry", { code: error.code, nextInMs: delay });

@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { matchedRoutes } from "hono/route";
-import { pendingOutboxStats, tableCounts, type Db, type TableCounts } from "@headless-auth/db";
+import { failedWebhookCount, pendingOutboxStats, tableCounts, type Db, type TableCounts } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
 import { recordHttpServerRequest } from "./otel.js";
 
@@ -126,6 +126,15 @@ export async function renderPrometheusMetrics(deps: AppDeps): Promise<string> {
           `Age of the oldest waiting ${what}, across all replicas. Take the max.`,
           stats.oldestAgeSeconds,
         ],
+        ...(table === "webhook_outbox"
+          ? [
+              [
+                "failed",
+                "Security events given up on and kept for a resend, across all replicas. Take the max.",
+                await failedWebhookCount(deps.db),
+              ] as const,
+            ]
+          : []),
       ] as const) {
         lines.push(`# HELP headless_auth_${table}_${name} ${help}`);
         lines.push(`# TYPE headless_auth_${table}_${name} gauge`);

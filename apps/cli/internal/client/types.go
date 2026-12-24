@@ -307,6 +307,27 @@ type AuditEvent struct {
 	Integrity string  `json:"integrity,omitempty"`
 }
 
+// FailedWebhook is a security event the receiver did not accept in time.
+type FailedWebhook struct {
+	ID         string         `json:"id"`
+	Type       string         `json:"type"`
+	OccurredAt string         `json:"occurredAt"`
+	Sub        *string        `json:"sub"`
+	Actor      string         `json:"actor"`
+	Data       map[string]any `json:"data,omitempty"`
+	Attempts   int            `json:"attempts"`
+	FailedAt   int64          `json:"failedAt"`
+}
+
+type FailedWebhookList struct {
+	Events     []FailedWebhook `json:"events"`
+	NextCursor *string         `json:"nextCursor"`
+}
+
+type WebhookResend struct {
+	Resent int `json:"resent"`
+}
+
 type AuditList struct {
 	Events     []AuditEvent `json:"events"`
 	NextCursor *string      `json:"nextCursor"`

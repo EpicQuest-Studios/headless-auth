@@ -1,6 +1,6 @@
 import type { Env } from "@headless-auth/config";
 import { uuidv7 } from "@headless-auth/crypto";
-import { enqueueWebhookOutbox, type Db } from "@headless-auth/db";
+import { enqueueWebhookOutbox, requeueFailedWebhooks, type Db } from "@headless-auth/db";
 import { signWebhookPayload } from "@headless-auth/email";
 import { createOutbox, OutboxSendError, type OutboxOptions, type OutboxWorker } from "./outbox.js";
 import { recordHttpClientRequest } from "./otel.js";
@@ -23,6 +23,11 @@ export interface EventOutbox extends OutboxWorker {
    * Does nothing unless EVENT_WEBHOOK_URL and EVENT_WEBHOOK_SECRET are both set.
    */
   enqueue(tx: Db, event: SecurityEvent): Promise<void>;
+  /**
+   * Queue a failed event again, or all of them without an `id`, for another 72 hours. The body
+   * stays the same. Returns how many; `kick()` after the commit.
+   */
+  resend(tx: Db, id?: string): Promise<number>;
 }
 
 export interface EventOutboxOptions extends Pick<OutboxOptions, "db" | "now" | "random" | "log"> {
@@ -87,6 +92,7 @@ export function createEventOutbox(options: EventOutboxOptions): EventOutbox {
     enabled: () => Boolean(env.EVENT_WEBHOOK_URL && env.EVENT_WEBHOOK_SECRET),
     retryScheduleMs: [5_000, 30_000, 120_000, 600_000],
     retryCapMs: 1_800_000,
+    keepFailed: true,
     // Signed on each attempt: receivers reject an old timestamp. The body, and so its id, stays.
     send: (row) =>
       post(
@@ -116,6 +122,11 @@ export function createEventOutbox(options: EventOutboxOptions): EventOutbox {
         expiresAt: at + LIFETIME_MS,
         at,
       });
+    },
+
+    async resend(tx: Db, id?: string) {
+      const at = now();
+      return requeueFailedWebhooks(tx, { at, expiresAt: at + LIFETIME_MS, id });
     },
   });
 }

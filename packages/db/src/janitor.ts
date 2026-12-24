@@ -110,8 +110,9 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         (await tx.run(`DELETE FROM email_outbox WHERE expires_at < ?`, hourAgo)).changes,
       );
 
+      // Failed events stay a while, so an operator can send them again.
       const webhookOutbox = Number(
-        (await tx.run(`DELETE FROM webhook_outbox WHERE expires_at < ?`, hourAgo)).changes,
+        (await tx.run(`DELETE FROM webhook_outbox WHERE expires_at < ?`, thirtyDaysAgo)).changes,
       );
 
       const powChallenges = Number(

@@ -1320,6 +1320,17 @@ export interface AuditQueryOptions {
   to?: number | undefined;
 }
 
+export interface FailedWebhookQueryOptions {
+  limit?: number | undefined;
+  cursor?: string | undefined;
+  order?: KeysetSortOrder | undefined;
+}
+
+export type FailedWebhookRow = Pick<
+  OutboxRow,
+  "id" | "kind" | "payload" | "attempts" | "expires_at"
+>;
+
 export interface UserQueryRow extends Omit<UserRow, "account_token_epoch"> {
   passkeyCount: number;
   hasPassword: boolean;
@@ -1998,6 +2009,31 @@ export async function deleteOutbox(db: Db, table: OutboxTable, id: string, token
   );
 }
 
+/**
+ * Give up on a row this claim still owns but keep it: a row past its `expires_at` is never
+ * claimed again. False means another worker took it over.
+ */
+export async function expireOutbox(
+  db: Db,
+  table: OutboxTable,
+  id: string,
+  token: string,
+  at: number,
+): Promise<boolean> {
+  return (
+    (
+      await db.run(
+        `UPDATE ${table}
+         SET expires_at = ?, claimed_until = NULL, claim_token = NULL
+         WHERE id = ? AND claim_token = ?`,
+        at,
+        id,
+        token,
+      )
+    ).changes === 1
+  );
+}
+
 /** Try again at `nextAttemptAt`. False means this claim was lost. */
 export async function rescheduleOutbox(
   db: Db,
@@ -2032,6 +2068,65 @@ export async function releaseOutbox(db: Db, table: OutboxTable, ids: string[], t
        WHERE claim_token = ? AND id IN (${marks})`,
       token,
       ...ids,
+    )
+  ).changes;
+}
+
+/** Out of time, and no worker is still sending it. Takes the current time twice. */
+const FAILED_WEBHOOK = "expires_at <= ? AND (claimed_until IS NULL OR claimed_until <= ?)";
+
+/** Security events that could not be delivered in time, by when they failed (`expires_at`). */
+export async function queryFailedWebhooks(
+  db: Db,
+  options: FailedWebhookQueryOptions = {},
+  at = now(),
+): Promise<KeysetPage<FailedWebhookRow>> {
+  const keyset = prepareKeyset<"failed_at">(
+    { ...options, sort: "failed_at" },
+    { failed_at: { expression: "expires_at", type: "number" } },
+    { sort: "failed_at", order: "desc" },
+    "CAST(id AS text)",
+  );
+  const conditions = [FAILED_WEBHOOK];
+  if (keyset.conditionSql) conditions.push(keyset.conditionSql);
+  const rows = await db.all<FailedWebhookRow & { __sortKey: unknown }>(
+    `SELECT id, kind, payload, attempts, expires_at${keyset.selectSql}
+     FROM webhook_outbox
+     ${whereClause(conditions)}
+     ORDER BY ${keyset.orderBySql}
+     LIMIT ?`,
+    at,
+    at,
+    ...keyset.params,
+    keyset.limit + 1,
+  );
+  return finalizeKeysetPage(rows, keyset.limit, keyset.sort, keyset.order);
+}
+
+export async function failedWebhookCount(db: Db, at = now()): Promise<number> {
+  const row = await db.get<{ n: number | bigint }>(
+    `SELECT count(*) AS n FROM webhook_outbox WHERE ${FAILED_WEBHOOK}`,
+    at,
+    at,
+  );
+  return Number(row?.n ?? 0);
+}
+
+/** Queue one failed event again, or all of them without an `id`. Returns how many. */
+export async function requeueFailedWebhooks(
+  db: Db,
+  input: { at: number; expiresAt: number; id?: string | undefined },
+): Promise<number> {
+  return (
+    await db.run(
+      `UPDATE webhook_outbox
+       SET attempts = 0, next_attempt_at = ?, expires_at = ?, claimed_until = NULL, claim_token = NULL
+       WHERE ${FAILED_WEBHOOK}${input.id === undefined ? "" : " AND CAST(id AS text) = ?"}`,
+      input.at,
+      input.expiresAt,
+      input.at,
+      input.at,
+      ...(input.id === undefined ? [] : [input.id]),
     )
   ).changes;
 }

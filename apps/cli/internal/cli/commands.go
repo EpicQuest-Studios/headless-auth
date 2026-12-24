@@ -208,6 +208,23 @@ func invitesHuman(invites []client.Invite) string {
 	return strings.Join(lines, "\n")
 }
 
+func failedWebhooksHuman(events []client.FailedWebhook) string {
+	if len(events) == 0 {
+		return "no failed webhook events"
+	}
+	lines := make([]string, 0, len(events))
+	for _, event := range events {
+		lines = append(lines, strings.Join([]string{
+			event.ID,
+			event.OccurredAt,
+			event.Type,
+			stringPtr(event.Sub),
+			fmt.Sprintf("attempts:%d", event.Attempts),
+		}, "\t"))
+	}
+	return strings.Join(lines, "\n")
+}
+
 func auditHuman(events []client.AuditEvent) string {
 	if len(events) == 0 {
 		return "no audit events"
@@ -840,6 +857,40 @@ func invitesCommand(ctx context.Context, api client.OperatorAPI, action string, 
 	return commandResult{}, &usageError{"unknown invites action; expected list, create, or revoke"}
 }
 
+func webhooksCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, all bool) (commandResult, error) {
+	switch action {
+	case "failed":
+		if err := expectArgs(args, 0, "webhooks failed"); err != nil {
+			return commandResult{}, err
+		}
+		opts, err := pageOptions(values)
+		if err != nil {
+			return commandResult{}, err
+		}
+		failed, err := api.ListFailedWebhooks(ctx, opts)
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: failed, human: appendNextCursor(failedWebhooksHuman(failed.Events), nextCursorValue(failed.NextCursor))}, nil
+	case "resend":
+		eventID := ""
+		if !all {
+			if err := expectArgs(args, 1, "webhooks resend <eventId>, or webhooks resend --all"); err != nil {
+				return commandResult{}, err
+			}
+			eventID = args[0]
+		} else if err := expectArgs(args, 0, "webhooks resend --all"); err != nil {
+			return commandResult{}, err
+		}
+		resend, err := api.ResendFailedWebhooks(ctx, eventID)
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: resend, human: fmt.Sprintf("events queued again: %d", resend.Resent)}, nil
+	}
+	return commandResult{}, &usageError{"unknown webhooks action; expected failed or resend"}
+}
+
 func emailCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
 	const usageText = "email test --to <address>"
 	if action != "test" {
@@ -931,8 +982,10 @@ func execute(ctx context.Context, api client.OperatorAPI, parsed parsedArgs, get
 		return invitesCommand(ctx, api, action, args, parsed.values)
 	case "email":
 		return emailCommand(ctx, api, action, args, parsed.values)
+	case "webhooks":
+		return webhooksCommand(ctx, api, action, args, parsed.values, parsed.bools["all"])
 	case "audit":
 		return auditCommand(ctx, api, action, args, parsed.values)
 	}
-	return commandResult{}, &usageError{"unknown resource; expected status, stats, discovery, jwks, metrics, users, account, roles, groups, invites, email, audit, config, or tui"}
+	return commandResult{}, &usageError{"unknown resource; expected status, stats, discovery, jwks, metrics, users, account, roles, groups, invites, email, webhooks, audit, config, or tui"}
 }

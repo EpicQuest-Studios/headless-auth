@@ -82,6 +82,11 @@ Groups:
 Email:
   headlessauthctl email test --to <address>
 
+Webhooks (security events your receiver did not accept within 72 hours, kept for 30 days):
+  headlessauthctl webhooks failed [--limit n] [--cursor cursor] [--order asc|desc]
+  headlessauthctl webhooks resend <eventId>
+  headlessauthctl webhooks resend --all
+
 Invites and audit:
   headlessauthctl invites list [--limit n] [--cursor cursor] [--sort created_at|expires_at] [--order asc|desc] [--status active|expired|consumed]
   headlessauthctl invites create [--label text] [--expires-in seconds]
@@ -123,7 +128,7 @@ Environment:
   command-line options while the command runs, and your shell saves them in its history.
 
 The operator token authorizes the management surface (/v1/users, /v1/roles,
-/v1/groups, /v1/invites, /v1/jwks, /v1/email/test, /v1/audit, /v1/stats, /metrics). The RP client
+/v1/groups, /v1/invites, /v1/webhooks, /v1/jwks, /v1/email/test, /v1/audit, /v1/stats, /metrics). The RP client
 credentials remain in use for "users set-password"
 (POST /v1/inline/password/set) and "users verify-email"
 (POST /v1/inline/email/verify/start). "account" commands authenticate with the
@@ -199,6 +204,7 @@ var boolFlags = map[string]bool{
 	"version":        true,
 	"email-verified": true,
 	"allow-http":     true,
+	"all":            true,
 }
 
 func parse(argv []string) (parsedArgs, error) {
