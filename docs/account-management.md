@@ -1038,6 +1038,7 @@ Operator visibility via `GET /v1/audit` (`action` filter):
 | `email.verification_started` / `email.verified` | email verification dispatched/confirmed |
 | `email.login_started` / `email.login` | email OTP dispatched/confirmed |
 | `token.exchanged` | authorization code exchanged |
+| `webhook.resent` | operator sent failed webhook events again; `target` is `event:<id>` or `events:<count>` |
 
 The `…_failed` actions have actor `anonymous` (or the signed-in user when turning
 TOTP off). `target` is the account that was tried, or `null` when none matched: what

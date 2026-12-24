@@ -41,11 +41,17 @@ docker run -d --name headless-auth -p 3000:3000 \
   ghcr.io/epicquest-studios/headless-auth:0.7.2
 ```
 
-- **Data:** without `DATABASE_URL`, everything is in SQLite in `/data`. Keep and back up that volume. Use PostgreSQL to run more than one instance.
+- **Data:** without `DATABASE_URL`, everything is in SQLite in `/data`. Keep and back up that volume. See [SQLite or PostgreSQL](#sqlite-or-postgresql).
 - **Port:** 3000, or `server.port` from your file.
 - **Health:** the image checks itself. On Kubernetes, use `/healthz` and `/readyz`.
 - **Upgrading:** read the [release notes](../CHANGELOG.md), then start the new version with the same settings and data. The database schema is updated at startup.
 - **Locked down:** it runs as user `10001` and contains only the server and the libraries it needs, with no shell or package manager, so `docker exec ... sh` does not work. Use `docker logs`.
+
+## SQLite or PostgreSQL
+
+SQLite needs no set-up and is fine for one instance with light traffic. It handles one transaction at a time: while one is being written, every other request that needs the database waits. A slow disk, or a network drive under `/data`, therefore slows down all sign-ins at once. Checking a password takes the most computing time, but it happens outside the database and does not hold up the others.
+
+Use PostgreSQL if many people sign in at the same time, or to run more than one instance. There is no built-in way to move the data from one to the other, so decide before you go live.
 
 ## Five-minute Docker Compose quickstart (SQLite, single node)
 

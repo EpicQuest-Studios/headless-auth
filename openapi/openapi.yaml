@@ -1161,6 +1161,67 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/webhooks/failed:
+    get:
+      tags: [operator]
+      summary: list webhook events the receiver did not accept in time — server side only
+      description: >
+        Security events that EVENT_WEBHOOK_URL did not accept within 72 hours. They are no
+        longer sent on their own and are deleted 30 days after failedAt. Ordered by
+        (failedAt, id), newest first unless order=asc.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/LimitQuery' }
+        - { $ref: '#/components/parameters/CursorQuery' }
+        - { $ref: '#/components/parameters/OrderQuery' }
+      responses:
+        '200':
+          description: failed event page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FailedWebhookList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/webhooks/failed/resend:
+    post:
+      tags: [operator]
+      summary: send all failed webhook events again — server side only
+      description: >
+        Queues every failed event for another 72 hours, with the same id and body, and
+        starts sending at once. The answer does not wait for the receiver. Audited as
+        webhook.resent.
+      security: [{ operatorBearerAuth: [] }]
+      responses:
+        '200':
+          description: number of events queued again; 0 when none had failed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookResend' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: feature_disabled, when no event webhook is configured
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/webhooks/failed/{id}/resend:
+    post:
+      tags: [operator]
+      summary: send one failed webhook event again — server side only
+      description: Like /v1/webhooks/failed/resend, for one event.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: the event is queued again
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookResend' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: not_found when there is no such failed event, or feature_disabled when no event webhook is configured
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/stats:
     get:
       tags: [operator]
@@ -2059,7 +2120,32 @@ components:
         ip: { type: string, nullable: true }
         ua: { type: string, nullable: true }
         createdAt: { type: integer, description: epoch milliseconds }
-        integrity: { type: string, enum: [valid, invalid, unauthenticated], description: HMAC-SHA256 verification status for rows recorded with integrity MACs }
+        integrity: { type: string, enum: [valid, invalid, other_key, unauthenticated], description: 'Whether the signature fits the entry: valid; invalid (the entry was changed); other_key (signed with another JWKS_ENCRYPTION_KEY, so it cannot be checked); unauthenticated (never signed). Deleted entries are not detected.' }
+    FailedWebhookEvent:
+      type: object
+      required: [id, type, occurredAt, sub, actor, attempts, failedAt]
+      properties:
+        id: { type: string, format: uuid, description: the id the receiver gets }
+        type: { type: string }
+        occurredAt: { type: string, format: date-time }
+        sub: { type: string, nullable: true }
+        actor: { type: string }
+        data: { type: object, additionalProperties: true }
+        attempts: { type: integer, minimum: 0 }
+        failedAt: { type: integer, description: epoch milliseconds }
+    FailedWebhookList:
+      type: object
+      required: [events, nextCursor]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/FailedWebhookEvent' }
+        nextCursor: { type: string, nullable: true }
+    WebhookResend:
+      type: object
+      required: [resent]
+      properties:
+        resent: { type: integer, minimum: 0 }
     TotpDisableRequest:
       type: object
       description: Send exactly one of code or recovery_code

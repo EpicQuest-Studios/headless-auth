@@ -58,7 +58,7 @@ The invite is not consumed at options time. It is consumed atomically in the sam
 
 Roles represent capabilities (`admin`, `billing:read`); groups represent teams or organizational units (`engineering`, `finance`). Users can have direct roles and direct group memberships, and groups can hold roles. A user's effective roles are the sorted, deduplicated union of direct roles and roles inherited through every group membership. Role and group names are canonical lowercase slugs matching `^[a-z0-9][a-z0-9_.:-]{0,63}$`.
 
-All RBAC and operator endpoints (`/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, `/metrics`) require `Authorization: Bearer $OPERATOR_TOKEN`; the RP client credentials do not authorize them. `GET /v1/users/resolve?identifier=…` resolves a pairwise sub, username, or **verified** email to `{ sub, username, email, emailVerified }`; unverified email is never accepted for identity linking. Mutations are audited with actor `operator`, assignments are idempotent, and deleting users, roles, or groups cascades the corresponding assignment rows.
+All RBAC and operator endpoints (`/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/webhooks`, `/v1/audit`, `/v1/stats`, `/metrics`) require `Authorization: Bearer $OPERATOR_TOKEN`; the RP client credentials do not authorize them. `GET /v1/users/resolve?identifier=…` resolves a pairwise sub, username, or **verified** email to `{ sub, username, email, emailVerified }`; unverified email is never accepted for identity linking. Mutations are audited with actor `operator`, assignments are idempotent, and deleting users, roles, or groups cascades the corresponding assignment rows.
 
 Management inventory endpoints use deterministic keyset pagination rather than offsets. Pass `limit` (1-500, default 100) and the returned `nextCursor` unchanged with the same filters to walk pages without gaps or duplicates. Sorting is allowlisted per resource (`created_at`/`username`/`email` for users, `name`/`created_at` for roles and groups, `created_at`/`expires_at` for invites), with an immutable id tie-breaker on both SQLite and PostgreSQL. `GET /v1/users` returns safe pairwise descriptors with `hasPassword` and `passkeyCount` but never internal ids or password hashes; `GET /v1/audit` filters operational events by exact `action`/`actor`/`target` and inclusive epoch-ms `from`/`to`; `GET /v1/stats` returns JSON table counts. Invalid sort values, query parameters, and cursors return 400.
 
@@ -118,6 +118,7 @@ The janitor (`pruneExpired`) runs at boot and every 60 seconds — a single-winn
 | `registration_invites` | consumed more than 7 days ago, or expired more than 7 days ago while unconsumed |
 | `assertions` | `issued_at` older than 30 days |
 | `auth_requests` | `created_at` older than 30 days (pending rows past `expires_at` are first marked `expired`; expired rows are purged 24 h after expiry) |
-| `email_outbox`, `webhook_outbox` | delivered, or expired more than 1 h ago |
+| `email_outbox` | delivered, or expired more than 1 h ago |
+| `webhook_outbox` | delivered, or failed more than 30 days ago; like the audit log, it holds the pairwise `sub` |
 | `audit_events` | `created_at` older than 90 days |
 | `ratelimit_counters` (PostgreSQL only) | `expires_at` reached |

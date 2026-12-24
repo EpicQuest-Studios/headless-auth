@@ -51,6 +51,7 @@ Primary endpoints:
 - `POST /v1/roles`, `GET /v1/roles`, `DELETE /v1/roles/:name`
 - `POST /v1/groups`, `GET /v1/groups`, `DELETE /v1/groups/:name`, `GET/PUT/DELETE /v1/groups/:name/roles…`
 - `GET /v1/users`, `GET /v1/users/:sub`, `GET /v1/audit`, `GET /v1/stats`
+- `GET /v1/webhooks/failed`, `POST /v1/webhooks/failed/resend`, `POST /v1/webhooks/failed/:id/resend` — see [security-event webhooks](architecture-and-sessions.md#signed-security-event-webhooks)
 - `GET/PUT/DELETE /v1/users/:sub/roles…`, `GET/PUT/DELETE /v1/users/:sub/groups…`, `GET /v1/users/resolve`
 - `GET /v1/users/:sub/credentials`, `DELETE /v1/users/:sub/credentials/:credentialId`
 - `POST /v1/users`, `POST /v1/users/import` — see [creating and importing users](account-management.md#creating-and-importing-users)

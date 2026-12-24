@@ -23,9 +23,9 @@ Universal rules:
 | Secret | What it authorizes/derives | Rotation cost |
 | --- | --- | --- |
 | `CLIENT_ID` + `CLIENT_SECRET` | `POST /v1/token` and the RP-credentialed `/v1/inline/*` on-behalf-of endpoints (`password/set`, `email/verify/*`) | Restart; see [below](#operator_token-and-client_secret-rotation). Changing `CLIENT_ID` itself is a [subject migration](#app_sub_pepper-migration-runbook). |
-| `OPERATOR_TOKEN` | The operator surface — `/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, `/metrics` | Restart; [below](#operator_token-and-client_secret-rotation) |
+| `OPERATOR_TOKEN` | The operator surface — `/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/webhooks`, `/v1/audit`, `/v1/stats`, `/metrics` | Restart; [below](#operator_token-and-client_secret-rotation) |
 | `APP_SUB_PEPPER` | Pairwise `sub` derivation and `recovery_codes` HMAC digests | [Data migration runbook](#app_sub_pepper-migration-runbook) |
-| `JWKS_ENCRYPTION_KEY` | AES-256-GCM envelope encryption of the stored ES256 private JWK | [Delete-and-regenerate](#jwks_encryption_key-rotation) with a new `kid` |
+| `JWKS_ENCRYPTION_KEY` | AES-256-GCM envelope encryption of the stored ES256 private JWK, and the signatures of audit entries | [Delete-and-regenerate](#jwks_encryption_key-rotation) with a new `kid` |
 | `EMAIL_QUEUE_ENCRYPTION_KEY` | AES-256-GCM sealing of queued email (address, subject, code) | [No migration](#email_queue_encryption_key-and-email_webhook_secret-rotation); queued mail is short-lived |
 | `EMAIL_WEBHOOK_SECRET` | HMAC signature on email webhook requests | Overlap on the receiver, [below](#email_queue_encryption_key-and-email_webhook_secret-rotation) |
 | `EMAIL_SMTP_PASSWORD` | SMTP login (for Cloudflare, the API token) | Create the new credential, update the setting, restart, revoke the old one |
@@ -56,6 +56,11 @@ Procedure:
 3. Verify: `GET /readyz` is `200`, `POST /v1/token` signs tokens, and
    `/.well-known/jwks.json` serves the new `kid`.
 4. Retire the old secret from the secret manager.
+
+Audit entries written before the change can no longer be checked: `GET /v1/audit` shows
+them with `integrity: other_key`. Note the time of the change, because `other_key` on a
+newer entry means [tampering](security.md#what-the-audit-log-can-prove). To keep proof for
+the older ones, read and store them before step 1.
 
 Failure modes:
 

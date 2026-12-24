@@ -7,12 +7,25 @@ What to check before production, and protection against abuse.
 Found a vulnerability? [Report it privately](../SECURITY.md).
 
 - Change `CLIENT_SECRET`, `OPERATOR_TOKEN`, `APP_SUB_PEPPER`, and `JWKS_ENCRYPTION_KEY` before production. Startup validation rejects development defaults in production.
-- The RP `CLIENT_ID`/`CLIENT_SECRET` pair and `OPERATOR_TOKEN` are deliberately separate credentials: the RP pair authorizes `POST /v1/token` and the `/v1/inline/*` on-behalf-of endpoints, while the operator surface (`/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/audit`, `/v1/stats`, `/metrics`) only accepts `Authorization: Bearer $OPERATOR_TOKEN`.
+- The RP `CLIENT_ID`/`CLIENT_SECRET` pair and `OPERATOR_TOKEN` are deliberately separate credentials: the RP pair authorizes `POST /v1/token` and the `/v1/inline/*` on-behalf-of endpoints, while the operator surface (`/v1/users`, `/v1/roles`, `/v1/groups`, `/v1/invites`, `/v1/webhooks`, `/v1/audit`, `/v1/stats`, `/metrics`) only accepts `Authorization: Bearer $OPERATOR_TOKEN`.
 - `ALLOWED_ORIGINS` is exact-origin matching. Browser `Origin` must match the `redirect_uri` origin.
 - PKCE S256 is mandatory; authorization codes are single-use and expire quickly.
 - Inline ceremony completion requires the opaque `bindToken` returned by the options call.
 - Rotate `APP_SUB_PEPPER` only with a migration plan: it changes pairwise subjects. Changing `JWKS_ENCRYPTION_KEY` makes the stored private JWKS key undecryptable; rotating it requires regenerating the signing keypair. [docs/secret-rotation.md](secret-rotation.md) has the step-by-step procedures.
 - The service is single-tenant by design. Use one deployment per relying-party application: SQLite for a single pod, PostgreSQL when scaling horizontally across multiple pods.
+
+## What the audit log can prove
+
+Every entry is signed with a key derived from `JWKS_ENCRYPTION_KEY`. `GET /v1/audit` checks the signature and reports it as `integrity`:
+
+| `integrity` | Meaning |
+| --- | --- |
+| `valid` | Unchanged since it was written |
+| `invalid` | Changed in the database afterwards. Entries from before 0.7.3 also show this once you have replaced `JWKS_ENCRYPTION_KEY` |
+| `other_key` | Signed with another key, so it can't be checked. Normal for entries older than your last change of `JWKS_ENCRYPTION_KEY`; on a newer one, treat it as tampering |
+| `unauthenticated` | Not signed. The service signs every entry, so treat it as tampering |
+
+**Deleted entries are not detected**, because entries are signed one by one. If someone with access to the database is among the people you guard against, copy the log somewhere they can't reach: read `GET /v1/audit` regularly with `from` set to your last run, and store what you get. This also keeps entries for longer than the 90 days here.
 
 ## Checking where a download came from
 

@@ -158,14 +158,16 @@ and prior audit_events rows are intentionally retained (purged after 90 days
 by the janitor). Users with a verified email are mailed a security notice when
 their email (old address), password, passkeys or TOTP change. EVENT_WEBHOOK_URL+SECRET enable signed security-event
 webhooks (X-Headless-Auth-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>"),
-queued with the change and retried for 72 hours; dedupe by event id;
+queued with the change and retried for 72 hours; dedupe by event id. Events
+that still failed are kept for 30 days: GET /v1/webhooks/failed lists them, POST
+/v1/webhooks/failed/resend or /v1/webhooks/failed/:id/resend sends them again.
 HEADLESS_AUTH_OTEL=enabled exports metrics over OTLP/HTTP.
 RBAC management uses /v1/roles, /v1/groups, and /v1/users/:sub/roles|groups.
 Groups inherit roles through /v1/groups/:name/roles/:role; user effective roles
 are the deduplicated union of direct and inherited roles. GET /v1/users/resolve
 maps a pairwise sub, username, or verified email (never unverified email) to
 safe metadata. Management inventory uses keyset pagination on GET /v1/users,
-/v1/roles, /v1/groups, /v1/invites, and /v1/audit: pass limit plus the returned
+/v1/roles, /v1/groups, /v1/invites, /v1/webhooks/failed, and /v1/audit: pass limit plus the returned
 nextCursor with unchanged filters; sort fields are allowlisted and invalid
 cursors/query parameters return 400. GET /v1/users returns pairwise safe
 descriptors with hasPassword/passkeyCount but never password hashes; GET

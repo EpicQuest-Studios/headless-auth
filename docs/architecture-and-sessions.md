@@ -766,14 +766,21 @@ Delivery properties to design around:
   restart or an outage loses nothing. It is sent right after the commit, off the
   request path. Anything but a 2xx answer within 5 seconds (redirects are not
   followed) is retried after about 5 s, 30 s, 2 min and 10 min, then every 30 min.
-  After 72 hours the event is dropped; `GET /v1/audit` still has it.
+- **Kept for 30 more days, and sent again when you ask.** After 72 hours the event
+  counts as failed. Once your receiver works again, `POST /v1/webhooks/failed/resend`
+  sends all failed events, and `POST /v1/webhooks/failed/:id/resend` one of them, for
+  another 72 hours. `GET /v1/webhooks/failed` lists them. With the CLI:
+  `headlessauthctl webhooks failed` and `headlessauthctl webhooks resend --all`.
+  A resent event can be weeks old: a `user.suspended` may arrive for someone who was
+  reactivated since. Read the current state from the API before you act on it.
 - **At least once: dedupe by `id`.** An event can arrive twice, always with the
   same `id` and body. Each attempt is signed again, so `t` stays fresh.
 - **No order guarantee.** A retried event arrives after newer ones. Compare
   `occurredAt`, or read the current state from the API.
 - **Watch the queue.** `headless_auth_webhook_outbox_pending` and
   `headless_auth_webhook_outbox_oldest_age_seconds` describe the whole database
-  (take the max across pods), and
+  (take the max across pods). Alert on `headless_auth_webhook_outbox_failed`, the
+  events waiting for a resend.
   `headless_auth_event_webhook_submissions_total{type,result}` counts per pod.
 - **The URL is a trusted setting.** Only the operator can set it, so it may point at a
   private address, such as a service in the same cluster. If the URL itself contains a
@@ -799,7 +806,8 @@ so only one pod prunes per pass, and it additionally reaps expired
 | `registration_invites` | consumed >7 d ago, or expired >7 d ago while unconsumed |
 | `assertions` | `issued_at` >30 d ago |
 | `auth_requests` | `created_at` >30 d ago (pending rows past `expires_at` are first marked `expired`; expired rows are purged 24 h after expiry) |
-| `email_outbox`, `webhook_outbox` | delivered, or expired >1 h ago |
+| `email_outbox` | delivered, or expired >1 h ago |
+| `webhook_outbox` | delivered, or failed >30 d ago |
 | `audit_events` | `created_at` >90 d ago |
 | `ratelimit_counters` (PostgreSQL only) | `expires_at` reached |
 

@@ -13,7 +13,7 @@ See [.env.example](../.env.example). Important values:
 | `NODE_ENV` | `development` | Node environment; `production` rejects development secrets |
 | `PORT` | `3000` | API listen port |
 | `CLIENT_IP_HEADER` | unset | single header your proxy overwrites (e.g. `x-real-ip`, `cf-connecting-ip`) trusted for rate-limit/audit client IPs; all other forwarded headers are ignored and unset means direct connections only |
-| `DATABASE_URL` | `./data/headless-auth.db` | SQLite path, `file:` URI, `:memory:`, or `postgres://` / `postgresql://` URL |
+| `DATABASE_URL` | `./data/headless-auth.db` | SQLite path, `file:` URI, `:memory:`, or `postgres://` / `postgresql://` URL; [which one to use](deployment.md#sqlite-or-postgresql) |
 | `DB_POOL_MAX` | `10` | PostgreSQL pool size per pod (1-100; unused for SQLite) |
 | `DB_SCHEMA` | `public` | required PostgreSQL `current_schema()` at bootstrap; startup refuses when the database user's search_path resolves elsewhere. The role also needs `CREATE ON DATABASE` for the reconciler's scratch schema |
 | `TOKEN_RATE_LIMIT_PER_MINUTE` | `3000` | `/v1/token` calls allowed per minute from one address, 1-1000000; raise it if one backend handles more than 50 sign-ins a second |
@@ -50,7 +50,7 @@ See [.env.example](../.env.example). Important values:
 | `EMAIL_BUTTON_COLOR`, `EMAIL_BUTTON_TEXT_COLOR`, `EMAIL_BUTTON_RADIUS` | brand colour, black/white by brightness, `6` | button style |
 | `EMAIL_LINK_URL` | unset | page in your app the email button opens, as `<url>#type=<kind>&code=<code>`; https in production |
 | `EMAIL_TEMPLATES_FILE` | unset | JSON file with per-email wording, button label and link ([example](email-templates.example.json)); read once at start-up |
-| `EVENT_WEBHOOK_URL` | unset | optional signed security-event push target; account, passkey, password, TOTP, role and group changes are POSTed as JSON, queued in the database and [retried for 72 hours](architecture-and-sessions.md#signed-security-event-webhooks); requires `EVENT_WEBHOOK_SECRET` and, in production, an https URL |
+| `EVENT_WEBHOOK_URL` | unset | optional signed security-event push target; account, passkey, password, TOTP, role and group changes are POSTed as JSON, queued in the database and [retried for 72 hours, then kept for a resend](architecture-and-sessions.md#signed-security-event-webhooks); requires `EVENT_WEBHOOK_SECRET` and, in production, an https URL |
 | `EVENT_WEBHOOK_SECRET` | unset | HMAC-SHA256 secret for the `X-Headless-Auth-Signature` header (`t=<unix>,v1=<hex>` over `"<t>.<raw body>"`); 16+ chars, 24+ in production |
 | `HEADLESS_AUTH_OTEL` | `disabled` | `enabled` exports metrics over OTLP/HTTP via standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |

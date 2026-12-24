@@ -22,7 +22,8 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 
 ## 0.7.3 — unreleased
 
-Closes gaps in two protections from 0.7.0 and 0.7.2.
+Closes gaps in protections from 0.7.0 and 0.7.2, keeps webhook events your receiver missed,
+and asks before the CLI deletes something for good.
 
 ### Breaking changes
 
@@ -53,6 +54,54 @@ or a saved profile was still used, and the operator token sent over it unencrypt
 - **If you skip it:** the command fails with exit code 2 before it sends anything. **If you
   used such an address on a network you don't trust, replace `OPERATOR_TOKEN`**; see
   [secret rotation](docs/secret-rotation.md).
+
+#### The CLI asks before deleting something for good
+
+These commands now wait for a `y`: `users erase`, `users revoke-credential`,
+`users reset-totp`, `account delete`, `account revoke`, `roles delete`, `groups delete`,
+`invites revoke` and `jwks retire`.
+
+- **Look for:** these commands in scripts, cron jobs and CI.
+- **Change:** add `--yes`.
+- **If you skip it:** the command changes nothing and ends with exit code 2. A script that
+  ignores exit codes goes on as if the user or passkey were gone.
+
+#### Audit entries can have `integrity: other_key`
+
+After `JWKS_ENCRYPTION_KEY` was replaced, all older entries showed `invalid`, as if someone
+had changed them. Entries now record which key signed them, and those show `other_key`.
+
+- **Look for:** code that reads `integrity` from `GET /v1/audit`, and alerts on `invalid`.
+- **Change:** accept the new value. Alert on it only for entries newer than your last key
+  change; see [what the audit log can prove](docs/security.md#what-the-audit-log-can-prove).
+- **If you skip it:** a check for `invalid` alone misses an entry that someone signed with
+  a key of their own.
+
+#### The login element no longer shows the server's messages
+
+An error without a text of its own showed the server's English message, also on translated
+pages, unless `error.unknown` was replaced. It now shows `error.unknown`.
+
+- **Look for:** `event.detail.message` in handlers of `headless-auth-error`.
+- **Change:** use `event.detail.code` to tell errors apart. The server's message is in the
+  browser's console. If you translate the element, add the five
+  [new texts](docs/login-element-texts.md#errors): `error.password_too_weak`,
+  `error.assertion_failed`, `error.attestation_failed`, `error.expired` and
+  `error.bad_request`.
+- **If you skip it:** those five show in English on a translated page.
+
+### New
+
+- **Webhook events your receiver missed are kept for 30 days.** Until now they were deleted
+  after 72 hours of retries. `GET /v1/webhooks/failed` lists them and
+  `POST /v1/webhooks/failed/resend` sends them again, as does
+  `headlessauthctl webhooks resend --all`. Alert on the new metric
+  `headless_auth_webhook_outbox_failed`. See
+  [security-event webhooks](docs/architecture-and-sessions.md#signed-security-event-webhooks).
+- The docs explain [when SQLite is enough](docs/deployment.md#sqlite-or-postgresql) and
+  [what the audit log can prove](docs/security.md#what-the-audit-log-can-prove).
+
+`audit_events` gets a new column at startup. There is nothing to run by hand.
 
 ### Fixes
 
