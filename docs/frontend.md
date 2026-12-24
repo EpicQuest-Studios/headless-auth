@@ -108,7 +108,7 @@ When the page has a username or email field, that field's autofill also offers t
 
 Style it with `::part(button)`, `::part(input)` and the `--headless-auth-*` custom properties, such as `--headless-auth-bg`, `--headless-auth-fg` and `--headless-auth-radius`.
 
-On success the element fires `headless-auth-success`, then goes to `redirect-uri` unless you call `preventDefault()`. Failures fire `headless-auth-error` with `{ message, code }`. After a password sign-up with an email address, `event.detail.emailVerificationRequired` is `true`: ask for the emailed code and let **your backend** confirm it, as the [demo](../apps/demo/src/index.ts) does. Until then the user signs in with their username.
+On success the element fires `headless-auth-success`, then goes to `redirect-uri` unless you call `preventDefault()`. Failures fire `headless-auth-error` with `{ message, code }`: `message` is the text on the page, `code` the [server's error code](login-element-texts.md#errors). When the page can only say that something went wrong, the server's explanation is in the browser's console. After a password sign-up with an email address, `event.detail.emailVerificationRequired` is `true`: ask for the emailed code and let **your backend** confirm it, as the [demo](../apps/demo/src/index.ts) does. Until then the user signs in with their username.
 
 By default the element is unbranded. To display the optional attribution badge, add `show-badge`:
 

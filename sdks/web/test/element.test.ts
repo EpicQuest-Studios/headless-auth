@@ -161,8 +161,9 @@ describe("what it offers", () => {
       [500, failure("internal")],
       [200, everything],
     ]);
-    expect(alertText()).toBe("internal message");
-    expect(events).toEqual([{ type: "error", detail: { message: "internal message", code: "internal" } }]);
+    const message = "Something went wrong. Try again.";
+    expect(alertText()).toBe(message);
+    expect(events).toEqual([{ type: "error", detail: { message, code: "internal" } }]);
     await press("Try again");
     expect(alertText()).toBe("");
     expect(labels()).toContain("Password");

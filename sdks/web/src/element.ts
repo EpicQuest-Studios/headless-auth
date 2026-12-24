@@ -994,24 +994,27 @@ export class HeadlessAuthLogin extends Base {
     this.#report(() => message);
   }
 
-  #errorText(error: unknown, code: string | undefined): string {
+  /** The page's or our own text for this error, if there is one. */
+  #ownErrorText(error: unknown, code: string | undefined): string | undefined {
     if (error instanceof DOMException && error.name === "NotAllowedError") {
       return this.#t("error.passkey_dismissed");
     }
     const texts: Record<string, string | undefined> = { ...DEFAULT_TEXTS, ...this.#texts };
-    // The rest is in English and written for developers, but it is all there is to say
-    // unless the page has a text for it.
-    const other = this.#texts["error.unknown"] ?? (error instanceof Error ? error.message : "");
-    return (code && texts[`error.${code}`]) || other || this.#t("error.unknown");
+    return code ? texts[`error.${code}`] : undefined;
   }
 
   #fail(error: unknown) {
     const code = error instanceof HeadlessAuthError ? error.code : undefined;
+    if (!this.#ownErrorText(error, code)) {
+      // The server's words are in English and for developers: they never go on the page.
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`headless-auth: ${code ?? (error as Error)?.name ?? "error"}: ${message}`);
+    }
     if (code === "invalid_totp_token") {
       this.#challenge = null;
       this.#show("signin", { focus: true });
     }
-    this.#report(() => this.#errorText(error, code), code);
+    this.#report(() => this.#ownErrorText(error, code) ?? this.#t("error.unknown"), code);
   }
 
   #report(text: () => string, code?: string) {

@@ -156,16 +156,17 @@ Shown only with `show-badge`.
 `error.<code>` works for every error code of the server, also for those not listed here.
 `error.passkey_dismissed` is for a passkey prompt that was closed or timed out.
 
-An error without a text of its own is shown in the server's English. Set `error.unknown`
-to show your text for all of those instead; the code is still in the
-`headless-auth-error` event. Mistakes in the page itself, such as a missing `client-id`,
-always stay in English.
+An error without a text of its own shows `error.unknown`. The server's own message, in
+English and written for developers, never appears on the page. It goes to the browser's
+console, and the code is in the `headless-auth-error` event. Mistakes in the page itself,
+such as a missing `client-id`, always stay in English.
 
 | Key | English |
 | --- | --- |
 | `error.invalid_credentials` | That username or password isn’t right. |
 | `error.invalid_code` | That code isn’t right, or it has expired. |
 | `error.invalid_totp_token` | That took too long. Sign in again. |
+| `error.password_too_weak` | That password is too short or too long. |
 | `error.password_too_common` | That password is easy to guess. Try a few unrelated words. |
 | `error.username_taken` | That username is taken. Try another one. |
 | `error.invite_required` | Enter your invite token. |
@@ -173,6 +174,10 @@ always stay in English.
 | `error.registration_closed` | New accounts can’t be created right now. |
 | `error.unknown_credential` | That passkey isn’t registered here. Try another one. |
 | `error.credential_exists` | This device already has a passkey for the account. |
+| `error.assertion_failed` | That passkey couldn’t be checked. Try again. |
+| `error.attestation_failed` | That passkey couldn’t be saved. Try again. |
+| `error.expired` | That took too long. Try again. |
+| `error.bad_request` | Something you entered isn’t valid. Check it, then try again. |
 | `error.rate_limited` | Too many attempts. Wait a few minutes, then try again. |
 | `error.passkey_dismissed` | The passkey prompt was closed or timed out. Try again. |
 | `error.unknown` | Something went wrong. Try again. |

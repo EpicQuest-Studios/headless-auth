@@ -268,8 +268,41 @@ describe("texts", () => {
     await mount({ "error.unknown": "Etwas ging schief." }, [500, failure("internal")]);
     expect(root().querySelector('[role="alert"]')!.textContent).toBe("Etwas ging schief.");
     element.remove();
-    await mount({}, [500, failure("internal")]);
-    expect(root().querySelector('[role="alert"]')!.textContent).toBe("internal in English");
+  });
+
+  it("never show the server's own words, which go to the console for the developer", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const messages: string[] = [];
+    document.addEventListener(
+      "headless-auth-error",
+      (event) => messages.push((event as CustomEvent).detail.message),
+      { once: true },
+    );
+    await mount({ "signin.title": "Anmelden" }, [403, failure("invalid_origin")]);
+    expect(root().querySelector('[role="alert"]')!.textContent).toBe(DEFAULT_TEXTS["error.unknown"]);
+    expect(messages).toEqual([DEFAULT_TEXTS["error.unknown"]]);
+    expect(logged.mock.calls).toEqual([["headless-auth: invalid_origin: invalid_origin in English"]]);
+    // Changing the language writes the alert again, but it is still one failure.
+    element.texts = { "error.unknown": "Etwas ging schief." };
+    expect(root().querySelector('[role="alert"]')!.textContent).toBe("Etwas ging schief.");
+    expect(logged).toHaveBeenCalledOnce();
+    element.remove();
+
+    logged.mockClear();
+    const fetching = globalThis.fetch;
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    await mount();
+    vi.stubGlobal("fetch", fetching);
+    expect(root().querySelector('[role="alert"]')!.textContent).toBe(DEFAULT_TEXTS["error.unknown"]);
+    expect(logged.mock.calls).toEqual([["headless-auth: TypeError: Failed to fetch"]]);
+    element.remove();
+
+    // What the user can act on is explained on the page, so it is no news for the console.
+    logged.mockClear();
+    await mount({}, [429, failure("rate_limited")]);
+    expect(root().querySelector('[role="alert"]')!.textContent).toBe(DEFAULT_TEXTS["error.rate_limited"]);
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   it("keep the passkey button's label attribute first", async () => {
