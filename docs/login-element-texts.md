@@ -27,8 +27,8 @@ your own wording:
 With the SDK package, `LoginTexts` is the type of this object, so your editor completes the
 keys and finds typing mistakes.
 
-The server's emails have their own texts: see `EMAIL_TEMPLATES_FILE` in the
-[README](../README.md).
+The server's emails have their own texts: see `EMAIL_TEMPLATES_FILE` in
+[Configuration](configuration.md).
 
 ## Titles and submit buttons
 

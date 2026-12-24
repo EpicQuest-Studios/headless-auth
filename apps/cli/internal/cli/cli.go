@@ -20,7 +20,8 @@ import (
 	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/ui"
 )
 
-const version = "0.7.0"
+// A variable only so that a test build can pretend to be older.
+var version = "0.7.0"
 
 const usage = `headlessauthctl — operate and inspect a headless-auth deployment
 
@@ -94,6 +95,9 @@ Configuration:
   headlessauthctl config set <key> <value>
   headlessauthctl config show
 
+This tool:
+  headlessauthctl upgrade [version]       replace this binary with the latest release, or the one you name
+
 Global options:
   --profile name          use a named configuration profile
   --url URL               API base URL (default http://localhost:3000)
@@ -109,6 +113,7 @@ Environment:
   HEADLESS_AUTH_URL, HEADLESS_AUTH_CLIENT_ID, HEADLESS_AUTH_CLIENT_SECRET, HEADLESS_AUTH_OPERATOR_TOKEN
   HEADLESS_AUTH_PROFILE, HEADLESS_AUTH_THEME, HEADLESS_AUTH_DEFAULT_LIMIT, HEADLESS_AUTH_CONFIG
   HEADLESS_AUTH_ACCOUNT_TOKEN, HEADLESS_AUTH_USER_PASSWORD
+  HEADLESS_AUTH_NO_UPDATE_CHECK=1 turns off the daily look for a newer version on github.com
   Generic fallbacks: CLIENT_ID, CLIENT_SECRET, OPERATOR_TOKEN
   Prefer these for secrets, tokens and passwords: other users of this computer can see
   command-line options while the command runs, and your shell saves them in its history.
@@ -134,6 +139,10 @@ type Runtime struct {
 	IsTTY      func() bool
 	NewClient  func(config.Resolved) (client.OperatorAPI, error)
 	LaunchTUI  func(context.Context, config.Resolved, *config.File, string) error
+	// Where releases and the time of the last look for one are kept. Without a
+	// ReleasesURL, a Runtime never looks.
+	ReleasesURL string
+	CacheDir    string
 }
 
 type usageError struct{ message string }
@@ -407,6 +416,21 @@ func redact(text, clientID string, secrets ...string) string {
 	return out
 }
 
+// exitCode reports err, if any, and returns the matching exit status.
+func exitCode(runtime *Runtime, err error) int {
+	if err == nil {
+		return 0
+	}
+	code := 1
+	var usageErr *usageError
+	if errors.As(err, &usageErr) {
+		fmt.Fprint(stderr(runtime), usage)
+		code = 2
+	}
+	fmt.Fprintln(stderr(runtime), "error:", err)
+	return code
+}
+
 // Run executes one CLI invocation and returns the process exit status.
 func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	parsed, err := parse(argv)
@@ -423,6 +447,11 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 		fmt.Fprintln(stdout(runtime), "headlessauthctl", version)
 		return 0
 	}
+	if len(parsed.positionals) > 0 && parsed.positionals[0] == "upgrade" {
+		return exitCode(runtime, runUpgrade(ctx, runtime, parsed))
+	}
+	printNotice := startUpdateCheck(ctx, runtime, parsed)
+	defer printNotice()
 
 	if len(parsed.positionals) == 0 {
 		if isTTY(runtime) {
@@ -450,17 +479,7 @@ func Run(ctx context.Context, argv []string, runtime *Runtime) int {
 	// config commands manipulate the redacted profile file without requiring a
 	// client secret or a reachable API.
 	if parsed.positionals[0] == "config" {
-		if err := runConfigCommand(ctx, runtime, parsed); err != nil {
-			var usageErr *usageError
-			if errors.As(err, &usageErr) {
-				fmt.Fprint(stderr(runtime), usage)
-				fmt.Fprintln(stderr(runtime), "error:", err)
-				return 2
-			}
-			fmt.Fprintln(stderr(runtime), "error:", err)
-			return 1
-		}
-		return 0
+		return exitCode(runtime, runConfigCommand(ctx, runtime, parsed))
 	}
 
 	_, resolved, _, err := resolveConfig(runtime, parsed)

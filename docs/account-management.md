@@ -7,7 +7,7 @@ revoking passkeys, and erasing an account.
 
 The authoritative contract is [openapi/openapi.yaml](../openapi/openapi.yaml).
 This document covers the account lifecycle only — registration, sign-in,
-invites, and RBAC are covered in the [README](../README.md).
+invites, and RBAC are covered in [users and access](users-and-access.md).
 
 ## Authentication surfaces
 
@@ -1046,5 +1046,5 @@ was typed is never stored. Attempts refused by a rate limit are not recorded.
   backend integrations for the `/v1/token` exchange.
 - [openapi/openapi.yaml](../openapi/openapi.yaml) — the authoritative API
   contract for every endpoint referenced above.
-- [README.md](../README.md) — protocol positioning, endpoints, and
-  configuration.
+- [backend.md](backend.md) and [configuration.md](configuration.md) — endpoints
+  and settings.

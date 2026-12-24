@@ -319,7 +319,8 @@ timestamp more than five minutes old throughout.
 
 ## Related documents
 
-- [README.md](../README.md) — configuration reference and security notes.
+- [configuration.md](configuration.md) and [security.md](security.md) —
+  configuration reference and security notes.
 - [account-management.md](account-management.md) — recovery-code lifecycle
   and the operator/RP/end-user credential split.
 - [architecture-and-sessions.md](architecture-and-sessions.md) — session

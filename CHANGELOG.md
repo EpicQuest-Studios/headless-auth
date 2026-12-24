@@ -78,12 +78,16 @@ survived the owner's recovery.
 - **The browser SDK can be installed**: `@headless-auth/sdk-web`, with types and no
   dependencies, for apps with a build step. Pages without one keep using
   `/v1/elements.js`. See
-  [Integrating your frontend](README.md#integrating-your-frontend).
+  [Integrating your frontend](docs/frontend.md).
 - The SDK can be imported on a server, for example by Next.js, without crashing.
 - `/v1/inline/config` returns the server's `version`, and the SDK exports `SDK_VERSION`.
   The login element warns in the browser console when they differ.
-- **The CLI can be downloaded** for macOS, Linux and Windows from the GitHub release. See
-  [Installing the CLI](README.md#installing-the-cli).
+- **The CLI installs with one command** on macOS and Linux, and can be downloaded for
+  Windows. `headlessauthctl upgrade` replaces it with the latest release or the version you
+  name, and it tells you, at most once a day, when there is a newer one. See
+  [Install](docs/cli.md#install).
+- The README is now a short introduction. The details moved to [docs](docs), one page per
+  topic.
 - Every version now has a tag and a GitHub release.
 - [SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
 
@@ -107,7 +111,7 @@ A published container image that is smaller and locked down.
 ### Container image
 
 - Releases are published to `ghcr.io/epicquest-studios/headless-auth`, for x86-64 and
-  ARM64. See [Run the published image](README.md#run-the-published-image).
+  ARM64. See [Run the published image](docs/deployment.md#run-the-published-image).
 - The image is about 145 MB instead of 213 MB.
 - **Breaking:** the image has no shell, `wget` or package manager. Look for a
   `healthcheck` that runs `wget` or `curl`, and for scripts that `docker exec` a shell.

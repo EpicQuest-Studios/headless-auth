@@ -824,5 +824,5 @@ Two consequences for the session machinery above:
   backend integration implementing this boundary.
 - [openapi/openapi.yaml](../openapi/openapi.yaml) — the authoritative API
   contract for every endpoint referenced above.
-- [README.md](../README.md) — protocol positioning, endpoints, and
-  configuration.
+- [backend.md](backend.md) and [configuration.md](configuration.md) — endpoints
+  and settings.

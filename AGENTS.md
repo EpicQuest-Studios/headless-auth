@@ -1,6 +1,6 @@
 # headless-auth — agent notes
 
-Product overview: **README.md**. Public API truth: **openapi/openapi.yaml**. SQLite truth: **packages/db/schema.sql**.
+Product overview: **README.md**, kept short; details go into one page per topic in **docs/**. Public API truth: **openapi/openapi.yaml**. SQLite truth: **packages/db/schema.sql**.
 
 ## Commands
 
@@ -41,7 +41,7 @@ Tests run on `:memory:` SQLite by default and must not require external services
 - The janitor is `await pruneExpired(db)` on a 60-second `unref()`ed timer; PostgreSQL runs are advisory-lock single-winner and also purge `ratelimit_counters`.
 - Every change a user of the service or SDK would notice goes into `CHANGELOG.md` in the same change, under the next version. A breaking change needs what to look for in an app, what to change, and what goes wrong silently if it is skipped.
 - Sync triad for API changes: `openapi/openapi.yaml`, `apps/api/src/routes/*`, and tests must be updated together.
-- `apps/cli` is a Go 1.26 module (`github.com/EpicQuest-Studios/headless-auth/apps/cli`); its pnpm/turbo scripts are `go build -o dist/headlessauthctl ./cmd/headlessauthctl`, `go vet ./...`, and `go test -race ./...`. It uses Bubble Tea v2/Lip Gloss v2 and must keep client secrets, operator tokens, user passwords, and unexpected invite tokens out of output.
+- `apps/cli` is a Go 1.26 module (`github.com/EpicQuest-Studios/headless-auth/apps/cli`); its pnpm/turbo scripts are `go build -o dist/headlessauthctl ./cmd/headlessauthctl`, `go vet ./...`, and `go test -race ./...`. It uses Bubble Tea v2/Lip Gloss v2 and must keep client secrets, operator tokens, user passwords, and unexpected invite tokens out of output. `apps/cli/install.sh` installs it for customers and `internal/upgrade` upgrades it; both rely on the file names and `SHA256SUMS` that `.github/scripts/build-cli.sh` writes, so change the three together.
 - SQLite remains the zero-config single-node default; `postgres://`/`postgresql://` `DATABASE_URL` selects the shared multi-pod PostgreSQL 18 backend (native `UUID` `DEFAULT uuidv7()` keys; `uuidv7()` in `@headless-auth/crypto` for opaque IDs on both backends). `DB_POOL_MAX` sizes each pod pool.
 
 ## Verification
