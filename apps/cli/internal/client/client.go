@@ -119,8 +119,20 @@ func New(baseURL, clientID, clientSecret, operatorToken string) (*Client, error)
 		ClientID:      clientID,
 		ClientSecret:  clientSecret,
 		OperatorToken: operatorToken,
-		HTTPClient:    &http.Client{Timeout: 15 * time.Second},
+		HTTPClient:    &http.Client{Timeout: 15 * time.Second, CheckRedirect: stayEncrypted},
 	}, nil
+}
+
+// stayEncrypted refuses redirects from https to http. Go would send the credentials along if
+// the host stays the same.
+func stayEncrypted(next *http.Request, via []*http.Request) error {
+	if via[0].URL.Scheme == "https" && next.URL.Scheme != "https" {
+		return errors.New("refused a redirect to an unencrypted address")
+	}
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	return nil
 }
 
 // NormalizeBaseURL validates an API base URL and strips trailing slashes.

@@ -96,7 +96,7 @@ Configuration:
   headlessauthctl config show
 
 This tool:
-  headlessauthctl connect <url> [--name name]
+  headlessauthctl connect <url> [--name name] [--allow-http]
                                           check and remember your service and operator token for later commands
   headlessauthctl upgrade [version]       replace this binary with the latest release, or the one you name
 
@@ -196,6 +196,7 @@ var boolFlags = map[string]bool{
 	"help":           true,
 	"version":        true,
 	"email-verified": true,
+	"allow-http":     true,
 }
 
 func parse(argv []string) (parsedArgs, error) {

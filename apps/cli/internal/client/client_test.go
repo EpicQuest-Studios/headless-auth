@@ -609,3 +609,23 @@ func TestJWKSRotationEndpoints(t *testing.T) {
 		}
 	}
 }
+
+// Go keeps the Authorization header when a redirect stays on the same host.
+func TestNoRedirectFromHTTPSToHTTP(t *testing.T) {
+	leaked := false
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = leaked || r.Header.Get("authorization") != ""
+		w.Write([]byte(`{"counts":{}}`))
+	}))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.RedirectHandler(plain.URL+"/v1/stats", http.StatusFound))
+	defer secure.Close()
+	c, err := New(secure.URL, "", "", "operator-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.HTTPClient.Transport = secure.Client().Transport
+	if _, err := c.Stats(context.Background()); err == nil || leaked {
+		t.Fatalf("err=%v leaked=%v", err, leaked)
+	}
+}

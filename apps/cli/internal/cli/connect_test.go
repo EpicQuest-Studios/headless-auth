@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	apiclient "github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/client"
 	"github.com/EpicQuest-Studios/headless-auth/apps/cli/internal/config"
 )
 
@@ -242,5 +243,42 @@ func TestOnlyOneOfTheTwoVersionNotices(t *testing.T) {
 	h = serviceAt(t, version)
 	if result := s.run(t, append(baseArgs(h), "roles", "list")...); !strings.Contains(result.stderr, "99.0.0") {
 		t.Fatalf("%+v", result)
+	}
+}
+
+// Over http anyone on the way can read the token, so a warning afterwards is too late.
+func TestConnectSendsNothingOverAnUnencryptedConnection(t *testing.T) {
+	h := serviceAt(t, version)
+	run := func(address string, extra ...string) (cliResult, int, bool) {
+		asked := false
+		var stdout, stderr bytes.Buffer
+		before := len(h.requests)
+		code := Run(context.Background(), append([]string{"connect", address}, extra...), &Runtime{
+			Stdout: &stdout, Stderr: &stderr, ConfigPath: newConfig(t),
+			Env:   func(string) string { return "" },
+			IsTTY: func() bool { return true },
+			ReadSecret: func() (string, error) {
+				asked = true
+				return testOperatorToken, nil
+			},
+			NewClient: func(r config.Resolved) (apiclient.OperatorAPI, error) {
+				return apiclient.New(h.server.URL, r.ClientID, r.ClientSecret, r.OperatorToken)
+			},
+		})
+		return cliResult{code, stdout.String(), stderr.String()}, len(h.requests) - before, asked
+	}
+	for _, address := range []string{"http://auth.example.com", "http://10.0.0.5:3000", "http://localhost.example.com"} {
+		result, requests, asked := run(address)
+		if result.code == 0 || requests != 0 || asked || !strings.Contains(result.stderr, "https") || !strings.Contains(result.stderr, "--allow-http") {
+			t.Errorf("%s: %+v requests=%d asked=%v", address, result, requests, asked)
+		}
+	}
+	if result, requests, _ := run("http://auth.example.com", "--allow-http"); result.code != 0 || requests == 0 {
+		t.Errorf("--allow-http: %+v", result)
+	}
+	for _, address := range []string{"http://localhost:3000", "http://127.0.0.2:3000", "http://[::1]:3000", "http://auth.localhost", "https://auth.example.com"} {
+		if result, _, _ := run(address); result.code != 0 {
+			t.Errorf("%s: %+v", address, result)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,9 @@ func runConnect(ctx context.Context, runtime *Runtime, parsed parsedArgs) error 
 	target, err := url.Parse(address)
 	if err != nil {
 		return err
+	}
+	if target.Scheme == "http" && !isThisComputer(target.Hostname()) && !parsed.bools["allow-http"] {
+		return &usageError{address + " is not encrypted, so others on the network could read the operator token. Use https, or add --allow-http if you trust the network"}
 	}
 	path, err := configPath(runtime, getenv)
 	if err != nil {
@@ -114,9 +118,6 @@ func runConnect(ctx context.Context, runtime *Runtime, parsed parsedArgs) error 
 	if len(file.Profiles) > 1 {
 		writeHuman(stdout(runtime), "To switch between your services: headlessauthctl config use <name>, with a name from headlessauthctl config list")
 	}
-	if host := target.Hostname(); target.Scheme == "http" && host != "localhost" && host != "127.0.0.1" && host != "::1" {
-		fmt.Fprintln(stderr(runtime), "warning: this address is not encrypted, so others on the network can read the operator token; use https")
-	}
 	if other := getenv("HEADLESS_AUTH_URL"); other != "" && strings.TrimRight(other, "/") != address {
 		fmt.Fprintln(stderr(runtime), "warning: HEADLESS_AUTH_URL is set to another address and goes first; unset it to use this service")
 	}
@@ -124,6 +125,11 @@ func runConnect(ctx context.Context, runtime *Runtime, parsed parsedArgs) error 
 		fmt.Fprintln(stderr(runtime), warning)
 	}
 	return nil
+}
+
+func isThisComputer(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsLoopback())
 }
 
 func readSecret(ctx context.Context, runtime *Runtime) (string, error) {
