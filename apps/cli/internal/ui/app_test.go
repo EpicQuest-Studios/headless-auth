@@ -56,7 +56,7 @@ func (f *fakeAPI) RotateJWKSKey(context.Context) (client.JWKSRotateResult, error
 	f.record("jwks:rotate")
 	return client.JWKSRotateResult{}, nil
 }
-func (f *fakeAPI) RetireJWKSKey(_ context.Context, kid string) error {
+func (f *fakeAPI) RetireJWKSKey(_ context.Context, kid string, _ bool) error {
 	f.record("jwks:retire:" + kid)
 	return nil
 }
@@ -220,6 +220,30 @@ func (f *fakeAPI) ResendFailedWebhooks(context.Context, string) (client.WebhookR
 func (f *fakeAPI) ListAudit(context.Context, client.AuditListOptions) (client.AuditList, error) {
 	f.record("audit:list")
 	return f.audit, nil
+}
+func (f *fakeAPI) VerifyAudit(context.Context) (client.AuditVerifyResult, error) {
+	return client.AuditVerifyResult{Status: "empty"}, nil
+}
+func (f *fakeAPI) ListAPIKeys(context.Context, client.APIKeyListOptions) (client.APIKeyList, error) {
+	return client.APIKeyList{}, nil
+}
+func (f *fakeAPI) GetAPIKey(context.Context, string) (client.APIKey, error) {
+	return client.APIKey{}, nil
+}
+func (f *fakeAPI) CreateAPIKey(context.Context, client.APIKeyCreateRequest) (client.APIKeyCreateResponse, error) {
+	return client.APIKeyCreateResponse{}, nil
+}
+func (f *fakeAPI) RotateAPIKey(context.Context, string, client.APIKeyRotateRequest) (client.APIKeyRotateResponse, error) {
+	return client.APIKeyRotateResponse{}, nil
+}
+func (f *fakeAPI) RevokeAPIKey(context.Context, string) (client.APIKeyRevokeResponse, error) {
+	return client.APIKeyRevokeResponse{}, nil
+}
+func (f *fakeAPI) RevokeUserAPIKeys(context.Context, string) (client.UserAPIKeysRevokeResponse, error) {
+	return client.UserAPIKeysRevokeResponse{}, nil
+}
+func (f *fakeAPI) ListRevokedAPIKeys(context.Context, client.RevokedAPIKeyListOptions) (client.RevokedAPIKeyList, error) {
+	return client.RevokedAPIKeyList{}, nil
 }
 
 func mkKey(s string) tea.KeyPressMsg {

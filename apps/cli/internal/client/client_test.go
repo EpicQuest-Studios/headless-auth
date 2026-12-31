@@ -601,7 +601,7 @@ func TestJWKSRotationEndpoints(t *testing.T) {
 	if err != nil || rot.ActiveKid != "k2" || len(rot.VerifyingKids) != 1 || rot.VerifyingKids[0] != "k1" {
 		t.Fatalf("RotateJWKSKey: %+v %v", rot, err)
 	}
-	if err := h.client.RetireJWKSKey(ctx, "k1"); err != nil {
+	if err := h.client.RetireJWKSKey(ctx, "k1", false); err != nil {
 		t.Fatalf("RetireJWKSKey: %v", err)
 	}
 	for i, req := range h.requests {

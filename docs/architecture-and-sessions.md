@@ -194,10 +194,11 @@ Session-relevant actions emitted today:
 | `password.set` | `user:<sub>` | `<sub>` | Password added/changed; policy-dependent. |
 | `totp.enabled` | `user:<sub>` | `<sub>` | Second factor turned on; informational. |
 | `totp.disabled` / `totp.reset` | `user:<sub>` / `operator` | `<sub>` | Protection was lowered; consider evicting other sessions. |
-| `user.role.assigned` / `user.role.revoked` | `operator` | `user:<sub> role:<name>` | RBAC drift — refresh cached roles or evict privileged sessions. |
-| `user.group.assigned` / `user.group.revoked` | `operator` | `user:<sub> group:<name>` | Same, via group membership. |
-| `group.role.assigned` / `group.role.revoked` | `operator` | `group:<g> role:<r>` | Indirect drift — cannot be mapped to subs without a group→members lookup; refresh affected sessions or rely on short claim TTLs. |
-| `role.deleted` / `group.deleted` | `operator` | `role:<name>` / `group:<name>` | Everyone who had it lost it, in one event without a list of users; refresh all cached roles. |
+| `user.role.assigned` / `user.role.revoked` | `operator` | `user:<sub> role:<name>` | RBAC drift — refresh cached roles or evict privileged sessions. API keys holding the revoked role are also auto-revoked (`api_key.revoked`, `reason: "rbac_changed"`). |
+| `user.group.assigned` / `user.group.revoked` | `operator` | `user:<sub> group:<name>` | Same, via group membership; affected API keys are auto-revoked. |
+| `group.role.assigned` / `group.role.revoked` | `operator` | `group:<g> role:<r>` | Indirect drift — refresh affected sessions; API keys of members losing `<r>` are auto-revoked. |
+| `role.deleted` / `group.deleted` | `operator` | `role:<name>` / `group:<name>` | Everyone who had it lost it; affected API keys are auto-revoked. |
+| `api_key.created` / `api_key.revoked` / `api_key.revoked_all` | `operator` / `user:<sub>` | `user:<sub> key:<id>` / `user:<sub> count:<n>` | Add revoked `jti` (`data.keyId`) to local API deny-set until `data.expiresAt`. |
 | `token.exchanged` | `rp:<client_id>` | `<sub>` | A fresh sign-in exists; usable for "newest session wins" policies. |
 
 Note the two `target` shapes: account-level events carry the bare pairwise
@@ -235,9 +236,9 @@ To lock someone out without deleting anything, use `POST
 /v1/users/:sub/suspend`, and `POST /v1/users/:sub/reactivate` to undo it.
 A suspended user fails every sign-in method, recovery, and the code exchange
 with the same generic errors as an unknown user. Account tokens, unused codes,
-half-finished sign-ins, and emailed codes are voided for good, so none of them
-works again after a reactivation. Passkeys, password, TOTP, and roles
-are kept.
+half-finished sign-ins, emailed codes, and active stateless API keys are voided
+for good, so none of them works again after a reactivation. Passkeys, password,
+TOTP, and roles are kept.
 
 Like erasure, suspension does nothing to sessions your application already
 established. Evict them on `user.suspended` from the audit feed or the webhook,

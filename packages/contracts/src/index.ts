@@ -42,6 +42,8 @@ export const ErrorCodeSchema = z.enum([
   "service_account",
   "user_suspended",
   "role_not_assigned",
+  "group_not_assigned",
+  "api_key_limit_reached",
   "invalid_audience",
   "registration_closed",
   "invite_required",
@@ -307,6 +309,7 @@ export const TableCountsSchema = z.object({
   active_jwks_keys: z.number().int().nonnegative(),
   email_verifications_pending: z.number().int().nonnegative(),
   api_keys_active: z.number().int().nonnegative(),
+  api_keys_expiring_7d: z.number().int().nonnegative(),
   audit_events: z.number().int().nonnegative(),
 });
 export type TableCountsSnapshot = z.infer<typeof TableCountsSchema>;
@@ -619,6 +622,7 @@ export const DiscoveryDocumentSchema = z.object({
   api_key_typ: z.string().optional(),
   api_key_audiences: z.array(z.string()).optional(),
   api_key_signing_alg_values_supported: z.array(z.string()).optional(),
+  api_key_self_service_enabled: z.boolean().optional(),
 });
 export type DiscoveryDocument = z.infer<typeof DiscoveryDocumentSchema>;
 
@@ -776,16 +780,54 @@ export const ApiKeyExtSchema = z
   });
 export type ApiKeyExt = z.infer<typeof ApiKeyExtSchema>;
 
-export const ApiKeyCreateRequestSchema = z.strictObject({
-  sub: z.string().min(1).max(256),
-  audience: z.string().min(1).max(256).optional(),
-  label: z.string().trim().min(1).max(128).optional(),
-  roles: z.array(RbacNameSchema).max(64).optional(),
-  scopes: z.array(ApiKeyScopeSchema).max(32).optional(),
-  ext: ApiKeyExtSchema.optional(),
-  expires_in_seconds: z.number().int().min(60).max(157_680_000).optional(),
-});
+export const ApiKeyCreateRequestSchema = z
+  .strictObject({
+    sub: z.string().min(1).max(256),
+    audience: z.string().min(1).max(256).optional(),
+    label: z.string().trim().min(1).max(128).optional(),
+    roles: z.array(RbacNameSchema).max(64).optional(),
+    groups: z.array(RbacNameSchema).max(64).optional(),
+    inherit_roles: z.boolean().optional(),
+    inherit_groups: z.boolean().optional(),
+    scopes: z.array(ApiKeyScopeSchema).max(32).optional(),
+    ext: ApiKeyExtSchema.optional(),
+    expires_in_seconds: z.number().int().min(60).max(31_536_000).optional(),
+  })
+  .refine((v) => !(v.roles !== undefined && v.inherit_roles === true), {
+    message: "send roles or inherit_roles: true, not both",
+    path: ["inherit_roles"],
+  })
+  .refine((v) => !(v.groups !== undefined && v.inherit_groups === true), {
+    message: "send groups or inherit_groups: true, not both",
+    path: ["inherit_groups"],
+  });
 export type ApiKeyCreateRequest = z.infer<typeof ApiKeyCreateRequestSchema>;
+
+export const AccountApiKeyCreateRequestSchema = z
+  .strictObject({
+    label: z.string().trim().min(1).max(128).optional(),
+    roles: z.array(RbacNameSchema).max(64).optional(),
+    groups: z.array(RbacNameSchema).max(64).optional(),
+    inherit_roles: z.boolean().optional(),
+    inherit_groups: z.boolean().optional(),
+    expires_in_seconds: z.number().int().min(60).max(31_536_000).optional(),
+  })
+  .refine((v) => !(v.roles !== undefined && v.inherit_roles === true), {
+    message: "send roles or inherit_roles: true, not both",
+    path: ["inherit_roles"],
+  })
+  .refine((v) => !(v.groups !== undefined && v.inherit_groups === true), {
+    message: "send groups or inherit_groups: true, not both",
+    path: ["inherit_groups"],
+  });
+export type AccountApiKeyCreateRequest = z.infer<typeof AccountApiKeyCreateRequestSchema>;
+
+export const ApiKeyRotateRequestSchema = z.strictObject({
+  revoke_old: z.boolean().optional(),
+  expires_in_seconds: z.number().int().min(60).max(31_536_000).optional(),
+  label: z.string().trim().min(1).max(128).optional(),
+});
+export type ApiKeyRotateRequest = z.infer<typeof ApiKeyRotateRequestSchema>;
 
 export const ApiKeyDescriptorSchema = z.object({
   id: z.string(),
@@ -794,6 +836,7 @@ export const ApiKeyDescriptorSchema = z.object({
   signingKid: z.string(),
   label: z.string().nullable(),
   roles: z.array(z.string()),
+  groups: z.array(z.string()),
   scopes: z.array(z.string()),
   ext: z.record(z.string(), z.unknown()),
   status: ApiKeyStatusSchema,
@@ -808,6 +851,17 @@ export const ApiKeyCreateResponseSchema = ApiKeyDescriptorSchema.extend({
   token_type: z.literal("Bearer"),
 });
 export type ApiKeyCreateResponse = z.infer<typeof ApiKeyCreateResponseSchema>;
+
+export const ApiKeyRotateResponseSchema = z.object({
+  key: ApiKeyCreateResponseSchema,
+  previousKey: z.object({
+    id: z.string(),
+    status: ApiKeyStatusSchema,
+    expiresAt: z.number().int(),
+    revokedAt: z.number().int().nullable(),
+  }),
+});
+export type ApiKeyRotateResponse = z.infer<typeof ApiKeyRotateResponseSchema>;
 
 export const ApiKeyListResponseSchema = z.object({
   apiKeys: z.array(ApiKeyDescriptorSchema),
@@ -828,4 +882,30 @@ export const RevokedApiKeyListResponseSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 export type RevokedApiKeyListResponse = z.infer<typeof RevokedApiKeyListResponseSchema>;
+
+export const AuditChainBreakSchema = z.object({
+  seq: z.number().int().nullable(),
+  eventId: z.string().nullable(),
+  reason: z.enum([
+    "invalid_mac",
+    "missing_mac",
+    "seq_gap",
+    "prev_mac_mismatch",
+    "head_mismatch",
+    "tail_mismatch",
+  ]),
+});
+export type AuditChainBreak = z.infer<typeof AuditChainBreakSchema>;
+
+export const AuditVerifyResponseSchema = z.object({
+  status: z.enum(["valid", "other_key", "broken", "empty"]),
+  checked: z.number().int().nonnegative(),
+  unchained: z.number().int().nonnegative(),
+  otherKey: z.number().int().nonnegative(),
+  headSeq: z.number().int().nullable(),
+  tailSeq: z.number().int().nullable(),
+  prunedThroughSeq: z.number().int().nonnegative(),
+  breaks: z.array(AuditChainBreakSchema),
+});
+export type AuditVerifyResponse = z.infer<typeof AuditVerifyResponseSchema>;
 

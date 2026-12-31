@@ -423,6 +423,68 @@ paths:
         '401': { description: missing/invalid account token or invalid TOTP/recovery code, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/inline/account/api-keys:
+    get:
+      tags: [relying-party]
+      summary: list the signed-in user's own stateless API keys
+      description: Requires API_KEYS_ENABLED=true and API_KEY_SELF_SERVICE_ENABLED=true (404 feature_disabled otherwise). Authenticated by account_token only.
+      security: [{ accountBearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/LimitQuery' }
+        - { $ref: '#/components/parameters/CursorQuery' }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [created_at, expires_at], default: created_at } }
+        - { $ref: '#/components/parameters/OrderQuery' }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [active, expired, revoked] } }
+      responses:
+        '200':
+          description: caller's API key metadata page
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyListResponse' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [relying-party]
+      summary: mint a stateless API key for the signed-in user
+      description: >
+        Requires API_KEYS_ENABLED=true, API_KEY_SELF_SERVICE_ENABLED=true, a valid
+        account_token, and strong-sign-in / second-factor checks. Strictly disallows
+        sub, audience, scopes, and ext overrides; defaults to empty roles/groups.
+      security: [{ accountBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountApiKeyCreateRequest' }
+      responses:
+        '201':
+          description: minted API key metadata plus one-time token
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApiKeyCreateResponse' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: reauth_required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: api_key_limit_reached, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/inline/account/api-keys/{id}:
+    delete:
+      tags: [relying-party]
+      summary: revoke one of the signed-in user's own API keys
+      security: [{ accountBearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: API key revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, id, revokedAt]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  id: { type: string }
+                  revokedAt: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: conflict — already revoked, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /v1/inline/account:
     delete:
       tags: [relying-party]
@@ -1162,6 +1224,25 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/audit/verify:
+    get:
+      tags: [operator]
+      summary: verify the audit log hash chain — server side only
+      description: >
+        Scans chained audit entries in chain_seq order and checks per-row MACs,
+        contiguous sequence numbers, prev_mac linkage, head continuity against
+        genesis or janitor pruned_through_seq, and tail continuity against
+        audit_chain_state. Detects tampering, deletions, reordering, and
+        head/tail truncation.
+      security: [{ operatorBearerAuth: [] }]
+      responses:
+        '200':
+          description: audit chain verification report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditVerifyResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/webhooks/failed:
     get:
       tags: [operator]
@@ -1362,11 +1443,11 @@ paths:
       summary: suspend a user — server side only
       description: >
         Blocks every sign-in method, recovery, and token of the account without
-        deleting anything. Unused authorization codes, pending sign-ins, and
-        emailed login or reset codes are voided and stay void after
-        reactivation. Idempotent; a real change commits a user.suspended audit
-        event and is pushed to the event webhook. End your own sessions for
-        this sub when you receive it.
+        deleting anything. Unused authorization codes, pending sign-ins, emailed
+        login or reset codes, and active stateless API keys are permanently voided
+        and stay void after reactivation. Idempotent; a real change commits a
+        user.suspended audit event and is pushed to the event webhook. End your
+        own sessions for this sub when you receive it.
       security: [{ operatorBearerAuth: [] }]
       parameters:
         - { name: sub, in: path, required: true, schema: { type: string } }
@@ -1380,8 +1461,10 @@ paths:
       tags: [operator]
       summary: reactivate a suspended user — server side only
       description: >
-        Restores the existing sign-in methods. Idempotent; a real change commits
-        a user.reactivated audit event and is pushed to the event webhook.
+        Restores the existing sign-in methods so the user may sign in or mint
+        new API keys again. Previously revoked API keys, account tokens, and
+        codes are NOT restored. Idempotent; a real change commits a
+        user.reactivated audit event and is pushed to the event webhook.
       security: [{ operatorBearerAuth: [] }]
       parameters:
         - { name: sub, in: path, required: true, schema: { type: string } }
@@ -1506,6 +1589,30 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/LastCredential' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/users/{sub}/api-keys:
+    delete:
+      tags: [operator]
+      summary: revoke all active API keys for a user — server side only
+      description: Atomically revokes every active unexpired API key for the user, audits api_key.revoked_all, and queues api_key.revoked webhooks.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: sub, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: active API keys revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, sub, revoked, revokedAt]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  sub: { type: string }
+                  revoked: { type: integer, minimum: 0 }
+                  revokedAt: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/api-keys:
     post:
       tags: [operator]
@@ -1549,6 +1656,7 @@ paths:
         - { name: status, in: query, required: false, schema: { type: string, enum: [active, expired, revoked] } }
         - { name: audience, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
         - { name: signing_kid, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
+        - { name: expiring_within_seconds, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 31536000 }, description: filter to active keys expiring within this many seconds }
       responses:
         '200':
           description: API key metadata page
@@ -1627,6 +1735,33 @@ paths:
         '409':
           description: conflict — API key is already revoked
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/api-keys/{id}/rotate:
+    post:
+      tags: [operator]
+      summary: rotate an active API key — server side only
+      description: >
+        Re-validates the owning user is active and still holds the key's roles
+        and groups, mints a replacement copying validated claims, and optionally
+        revokes the old key in the same transaction when revoke_old is true.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApiKeyRotateRequest' }
+      responses:
+        '201':
+          description: replacement key minted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyRotateResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: conflict, user_suspended, or api_key_limit_reached, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/jwks/keys:
     get:
@@ -2303,7 +2438,14 @@ components:
           type: array
           maxItems: 64
           items: { $ref: '#/components/schemas/RbacName' }
-          description: optional subset of the user's effective roles; omitted mints all effective roles
+          description: optional subset of the user's effective roles; omitted emits no roles unless inherit_roles is true
+        groups:
+          type: array
+          maxItems: 64
+          items: { $ref: '#/components/schemas/RbacName' }
+          description: optional subset of the user's direct groups; omitted emits no groups unless inherit_groups is true
+        inherit_roles: { type: boolean, description: opt into minting all current effective roles (mutually exclusive with roles) }
+        inherit_groups: { type: boolean, description: opt into minting all current direct groups (mutually exclusive with groups) }
         scopes:
           type: array
           maxItems: 32
@@ -2313,10 +2455,27 @@ components:
           type: object
           additionalProperties: true
           description: bounded non-secret app claims (max 16 top-level keys, depth 2, 2048 UTF-8 bytes)
-        expires_in_seconds: { type: integer, minimum: 60, maximum: 157680000 }
+        expires_in_seconds: { type: integer, minimum: 60, maximum: 31536000 }
+    AccountApiKeyCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 128 }
+        roles: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/RbacName' } }
+        groups: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/RbacName' } }
+        inherit_roles: { type: boolean }
+        inherit_groups: { type: boolean }
+        expires_in_seconds: { type: integer, minimum: 60, maximum: 31536000 }
+    ApiKeyRotateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revoke_old: { type: boolean, default: false }
+        expires_in_seconds: { type: integer, minimum: 60, maximum: 31536000 }
+        label: { type: string, minLength: 1, maxLength: 128 }
     ApiKeyDescriptor:
       type: object
-      required: [id, sub, audience, signingKid, label, roles, scopes, ext, status, createdAt, expiresAt, revokedAt]
+      required: [id, sub, audience, signingKid, label, roles, groups, scopes, ext, status, createdAt, expiresAt, revokedAt]
       properties:
         id: { type: string, format: uuid, description: unified key ID and JWT jti claim }
         sub: { type: string }
@@ -2324,6 +2483,7 @@ components:
         signingKid: { type: string }
         label: { type: [string, 'null'] }
         roles: { type: array, items: { type: string } }
+        groups: { type: array, items: { type: string } }
         scopes: { type: array, items: { type: string } }
         ext: { type: object, additionalProperties: true }
         status: { type: string, enum: [active, expired, revoked] }
@@ -2338,6 +2498,38 @@ components:
           properties:
             token: { type: string, description: bare ES256 api_key+jwt returned once }
             token_type: { type: string, enum: [Bearer] }
+    ApiKeyRotateResponse:
+      type: object
+      required: [key, previousKey]
+      properties:
+        key: { $ref: '#/components/schemas/ApiKeyCreateResponse' }
+        previousKey:
+          type: object
+          required: [id, status, expiresAt, revokedAt]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [active, expired, revoked] }
+            expiresAt: { type: integer }
+            revokedAt: { type: [integer, 'null'] }
+    AuditChainBreak:
+      type: object
+      required: [seq, eventId, reason]
+      properties:
+        seq: { type: [integer, 'null'] }
+        eventId: { type: [string, 'null'] }
+        reason: { type: string, enum: [invalid_mac, missing_mac, seq_gap, prev_mac_mismatch, head_mismatch, tail_mismatch] }
+    AuditVerifyResponse:
+      type: object
+      required: [status, checked, unchained, otherKey, headSeq, tailSeq, prunedThroughSeq, breaks]
+      properties:
+        status: { type: string, enum: [valid, other_key, broken, empty] }
+        checked: { type: integer, minimum: 0 }
+        unchained: { type: integer, minimum: 0 }
+        otherKey: { type: integer, minimum: 0 }
+        headSeq: { type: [integer, 'null'] }
+        tailSeq: { type: [integer, 'null'] }
+        prunedThroughSeq: { type: integer, minimum: 0 }
+        breaks: { type: array, items: { $ref: '#/components/schemas/AuditChainBreak' } }
     ApiKeyListResponse:
       type: object
       required: [apiKeys, nextCursor]
@@ -2386,7 +2578,7 @@ components:
         nextCursor: { type: string, nullable: true }
     TableCounts:
       type: object
-      required: [users, credentials, auth_requests_24h, authorization_codes_active, assertions_24h, active_jwks_keys, email_verifications_pending, api_keys_active, audit_events]
+      required: [users, credentials, auth_requests_24h, authorization_codes_active, assertions_24h, active_jwks_keys, email_verifications_pending, api_keys_active, api_keys_expiring_7d, audit_events]
       properties:
         users: { type: integer, minimum: 0 }
         credentials: { type: integer, minimum: 0 }
@@ -2396,6 +2588,7 @@ components:
         active_jwks_keys: { type: integer, minimum: 0 }
         email_verifications_pending: { type: integer, minimum: 0 }
         api_keys_active: { type: integer, minimum: 0 }
+        api_keys_expiring_7d: { type: integer, minimum: 0 }
         audit_events: { type: integer, minimum: 0 }
     StatsResponse:
       type: object

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -62,6 +63,7 @@ func pageOptions(values map[string]string) (client.PageOptions, error) {
 		Order:  values["order"],
 		Q:      values["q"],
 		Status: values["status"],
+		Kind:   values["kind"],
 	}, nil
 }
 
@@ -282,7 +284,7 @@ func discoveryCommand(ctx context.Context, api client.OperatorAPI) (commandResul
 	return commandResult{payload: discovery, human: human}, nil
 }
 
-func jwksCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string) (commandResult, error) {
+func jwksCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string, bools map[string]bool) (commandResult, error) {
 	switch action {
 	case "":
 		jwks, err := api.JWKS(ctx)
@@ -314,6 +316,7 @@ func jwksCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFun
 				key.Kid,
 				key.Status,
 				stringPtr(key.Alg),
+				strconv.Itoa(key.ActiveAPIKeyCount),
 				strconv.FormatInt(key.CreatedAt, 10),
 			}, "\t"))
 		}
@@ -332,14 +335,19 @@ func jwksCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFun
 		}
 		return commandResult{payload: rotated, human: human}, nil
 	case "retire":
-		if err := expectArgs(args, 1, "jwks retire <kid>"); err != nil {
+		if err := expectArgs(args, 1, "jwks retire <kid> [--force]"); err != nil {
 			return commandResult{}, err
 		}
 		kid := args[0]
-		if err := confirm("Retire signing key " + kid); err != nil {
+		force := bools["force"]
+		prompt := "Retire signing key " + kid
+		if force {
+			prompt += " (forcing invalidation of active API keys)"
+		}
+		if err := confirm(prompt); err != nil {
 			return commandResult{}, err
 		}
-		if err := api.RetireJWKSKey(ctx, kid); err != nil {
+		if err := api.RetireJWKSKey(ctx, kid, force); err != nil {
 			return commandResult{}, err
 		}
 		return commandResult{
@@ -540,6 +548,7 @@ func usersCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFu
 			return commandResult{}, &usageError{"--email needs --email-verified: only addresses you know belong to the user can be stored"}
 		}
 		created, err := api.CreateUser(ctx, client.UserCreateRequest{
+			Kind:          values["kind"],
 			Username:      values["username"],
 			Email:         values["email"],
 			EmailVerified: bools["email-verified"],
@@ -945,22 +954,260 @@ func emailCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 	return commandResult{payload: result, human: "test email accepted by the provider"}, nil
 }
 
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func apiKeysHuman(keys []client.APIKey) string {
+	if len(keys) == 0 {
+		return "no API keys"
+	}
+	lines := []string{fmt.Sprintf("api keys: %d", len(keys))}
+	for _, k := range keys {
+		lines = append(lines, strings.Join([]string{
+			k.ID,
+			k.Status,
+			k.Audience,
+			k.Sub,
+			stringPtr(k.Label),
+			strconv.FormatInt(k.ExpiresAt, 10),
+		}, "\t"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func apiKeysCommand(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, action string, args []string, values map[string]string, bools map[string]bool) (commandResult, error) {
+	switch action {
+	case "list":
+		if err := expectArgs(args, 0, "api-keys list"); err != nil {
+			return commandResult{}, err
+		}
+		limit, err := positiveIntFlag(values, "limit", config.MaxLimit)
+		if err != nil {
+			return commandResult{}, err
+		}
+		expiringWithin, err := positiveIntFlag(values, "expiring-within", 31_536_000)
+		if err != nil {
+			return commandResult{}, err
+		}
+		sub := ""
+		if values["sub"] != "" {
+			user, err := resolveUser(ctx, api, values["sub"])
+			if err != nil {
+				return commandResult{}, err
+			}
+			sub = user.Sub
+		}
+		list, err := api.ListAPIKeys(ctx, client.APIKeyListOptions{
+			Limit:                 limit,
+			Cursor:                values["cursor"],
+			Sort:                  values["sort"],
+			Order:                 values["order"],
+			Sub:                   sub,
+			Status:                values["status"],
+			Audience:              values["audience"],
+			SigningKid:            values["signing-kid"],
+			ExpiringWithinSeconds: expiringWithin,
+		})
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: list, human: appendNextCursor(apiKeysHuman(list.APIKeys), nextCursorValue(list.NextCursor))}, nil
+	case "get":
+		if err := expectArgs(args, 1, "api-keys get <id>"); err != nil {
+			return commandResult{}, err
+		}
+		key, err := api.GetAPIKey(ctx, args[0])
+		if err != nil {
+			return commandResult{}, err
+		}
+		human := strings.Join([]string{
+			"id: " + key.ID,
+			"sub: " + key.Sub,
+			"audience: " + key.Audience,
+			"signingKid: " + key.SigningKid,
+			"label: " + stringPtr(key.Label),
+			"status: " + key.Status,
+			"roles: " + strings.Join(key.Roles, ","),
+			"groups: " + strings.Join(key.Groups, ","),
+			"scopes: " + strings.Join(key.Scopes, ","),
+			fmt.Sprintf("expiresAt: %d", key.ExpiresAt),
+		}, "\n")
+		return commandResult{payload: key, human: human}, nil
+	case "create":
+		if err := expectArgs(args, 1, "api-keys create <user> [--audience aud] [--label text] [--roles a,b|--inherit-roles] [--groups a,b|--inherit-groups] [--scopes a,b] [--ext json] [--expires-in seconds]"); err != nil {
+			return commandResult{}, err
+		}
+		if values["roles"] != "" && bools["inherit-roles"] {
+			return commandResult{}, &usageError{"use --roles or --inherit-roles, not both"}
+		}
+		if values["groups"] != "" && bools["inherit-groups"] {
+			return commandResult{}, &usageError{"use --groups or --inherit-groups, not both"}
+		}
+		expires, err := positiveIntFlag(values, "expires-in", 31_536_000)
+		if err != nil {
+			return commandResult{}, err
+		}
+		var ext map[string]any
+		if raw := values["ext"]; raw != "" {
+			if err := json.Unmarshal([]byte(raw), &ext); err != nil {
+				return commandResult{}, &usageError{"--ext must be valid JSON object"}
+			}
+		}
+		user, err := resolveUser(ctx, api, args[0])
+		if err != nil {
+			return commandResult{}, err
+		}
+		created, err := api.CreateAPIKey(ctx, client.APIKeyCreateRequest{
+			Sub:              user.Sub,
+			Audience:         values["audience"],
+			Label:            values["label"],
+			Roles:            splitCSV(values["roles"]),
+			Groups:           splitCSV(values["groups"]),
+			InheritRoles:     bools["inherit-roles"],
+			InheritGroups:    bools["inherit-groups"],
+			Scopes:           splitCSV(values["scopes"]),
+			Ext:              ext,
+			ExpiresInSeconds: expires,
+		})
+		if err != nil {
+			return commandResult{}, err
+		}
+		human := strings.Join([]string{
+			"api key created: " + created.ID,
+			"audience: " + created.Audience,
+			"token: " + created.Token,
+			fmt.Sprintf("expiresAt: %d", created.ExpiresAt),
+		}, "\n")
+		return commandResult{payload: created, human: human}, nil
+	case "rotate":
+		if err := expectArgs(args, 1, "api-keys rotate <id> [--revoke-old] [--label text] [--expires-in seconds]"); err != nil {
+			return commandResult{}, err
+		}
+		expires, err := positiveIntFlag(values, "expires-in", 31_536_000)
+		if err != nil {
+			return commandResult{}, err
+		}
+		rotated, err := api.RotateAPIKey(ctx, args[0], client.APIKeyRotateRequest{
+			RevokeOld:        bools["revoke-old"],
+			ExpiresInSeconds: expires,
+			Label:            values["label"],
+		})
+		if err != nil {
+			return commandResult{}, err
+		}
+		human := strings.Join([]string{
+			"api key rotated: " + rotated.Key.ID,
+			"previousKey: " + rotated.PreviousKey.ID + " (" + rotated.PreviousKey.Status + ")",
+			"token: " + rotated.Key.Token,
+			fmt.Sprintf("expiresAt: %d", rotated.Key.ExpiresAt),
+		}, "\n")
+		return commandResult{payload: rotated, human: human}, nil
+	case "revoke":
+		if err := expectArgs(args, 1, "api-keys revoke <id>"); err != nil {
+			return commandResult{}, err
+		}
+		if err := confirm("Revoke API key " + args[0]); err != nil {
+			return commandResult{}, err
+		}
+		res, err := api.RevokeAPIKey(ctx, args[0])
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: res, human: "api key revoked: " + res.ID}, nil
+	case "revoke-user":
+		if err := expectArgs(args, 1, "api-keys revoke-user <user>"); err != nil {
+			return commandResult{}, err
+		}
+		user, err := resolveUser(ctx, api, args[0])
+		if err != nil {
+			return commandResult{}, err
+		}
+		if err := confirm("Revoke all active API keys for " + userLabel(user)); err != nil {
+			return commandResult{}, err
+		}
+		res, err := api.RevokeUserAPIKeys(ctx, user.Sub)
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: res, human: fmt.Sprintf("revoked %d api key(s) for %s", res.Revoked, res.Sub)}, nil
+	case "revoked":
+		if err := expectArgs(args, 0, "api-keys revoked"); err != nil {
+			return commandResult{}, err
+		}
+		limit, err := positiveIntFlag(values, "limit", config.MaxLimit)
+		if err != nil {
+			return commandResult{}, err
+		}
+		since, hasSince, err := nonNegativeInt64Flag(values, "since")
+		if err != nil {
+			return commandResult{}, err
+		}
+		list, err := api.ListRevokedAPIKeys(ctx, client.RevokedAPIKeyListOptions{
+			Limit:    limit,
+			Cursor:   values["cursor"],
+			Order:    values["order"],
+			Since:    since,
+			HasSince: hasSince,
+			Audience: values["audience"],
+		})
+		if err != nil {
+			return commandResult{}, err
+		}
+		lines := []string{fmt.Sprintf("revoked api keys: %d", len(list.Revoked))}
+		for _, entry := range list.Revoked {
+			lines = append(lines, fmt.Sprintf("%s\t%s\t%d\t%d", entry.JTI, entry.Audience, entry.RevokedAt, entry.ExpiresAt))
+		}
+		if len(list.Revoked) == 0 {
+			lines = []string{"no revoked unexpired API keys"}
+		}
+		return commandResult{payload: list, human: appendNextCursor(strings.Join(lines, "\n"), nextCursorValue(list.NextCursor))}, nil
+	}
+	return commandResult{}, &usageError{"unknown api-keys action; expected list, get, create, rotate, revoke, revoke-user, or revoked"}
+}
+
 func auditCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
-	if action != "list" {
-		return commandResult{}, &usageError{"unknown audit action; expected list"}
+	switch action {
+	case "list":
+		if err := expectArgs(args, 0, "audit list"); err != nil {
+			return commandResult{}, err
+		}
+		opts, err := auditOptions(values)
+		if err != nil {
+			return commandResult{}, err
+		}
+		audit, err := api.ListAudit(ctx, opts)
+		if err != nil {
+			return commandResult{}, err
+		}
+		return commandResult{payload: audit, human: appendNextCursor(auditHuman(audit.Events), nextCursorValue(audit.NextCursor))}, nil
+	case "verify":
+		if err := expectArgs(args, 0, "audit verify"); err != nil {
+			return commandResult{}, err
+		}
+		result, err := api.VerifyAudit(ctx)
+		if err != nil {
+			return commandResult{}, err
+		}
+		human := fmt.Sprintf("audit chain: %s (checked:%d unchained:%d otherKey:%d breaks:%d)", result.Status, result.Checked, result.Unchained, result.OtherKey, len(result.Breaks))
+		res := commandResult{payload: result, human: human}
+		if result.Status == "broken" {
+			res.failure = human
+		}
+		return res, nil
 	}
-	if err := expectArgs(args, 0, "audit list"); err != nil {
-		return commandResult{}, err
-	}
-	opts, err := auditOptions(values)
-	if err != nil {
-		return commandResult{}, err
-	}
-	audit, err := api.ListAudit(ctx, opts)
-	if err != nil {
-		return commandResult{}, err
-	}
-	return commandResult{payload: audit, human: appendNextCursor(auditHuman(audit.Events), nextCursorValue(audit.NextCursor))}, nil
+	return commandResult{}, &usageError{"unknown audit action; expected list or verify"}
 }
 
 func execute(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, parsed parsedArgs, getenv func(string) string) (commandResult, error) {
@@ -986,7 +1233,9 @@ func execute(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, p
 		}
 		return discoveryCommand(ctx, api)
 	case "jwks":
-		return jwksCommand(ctx, api, confirm, action, args)
+		return jwksCommand(ctx, api, confirm, action, args, parsed.bools)
+	case "api-keys":
+		return apiKeysCommand(ctx, api, confirm, action, args, parsed.values, parsed.bools)
 	case "metrics":
 		if len(positionals) != 1 {
 			return commandResult{}, &usageError{"invalid arguments; expected: metrics"}
@@ -1014,5 +1263,5 @@ func execute(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, p
 	case "audit":
 		return auditCommand(ctx, api, action, args, parsed.values)
 	}
-	return commandResult{}, &usageError{"unknown resource; expected status, stats, discovery, jwks, metrics, users, account, roles, groups, invites, email, webhooks, audit, config, or tui"}
+	return commandResult{}, &usageError{"unknown resource; expected status, stats, discovery, jwks, metrics, users, api-keys, account, roles, groups, invites, email, webhooks, audit, config, or tui"}
 }

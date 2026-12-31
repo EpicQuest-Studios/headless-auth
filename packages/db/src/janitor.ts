@@ -187,8 +187,45 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         ).changes,
       );
 
+      // Record the highest chained row we are about to prune so GET /v1/audit/verify
+      // distinguishes retention pruning from illicit head deletion.
+      if (tx.dialect === "postgres") {
+        await tx.get(`SELECT id FROM audit_chain_state WHERE id = 1 FOR UPDATE`);
+      }
+      const state = await tx.get<{ pruned_through_seq: number }>(
+        `SELECT pruned_through_seq FROM audit_chain_state WHERE id = 1`,
+      );
+      let prunedThroughSeq = Number(state?.pruned_through_seq ?? 0);
+      if (state) {
+        const tailToPrune = await tx.get<{ chain_seq: number; integrity_mac: string | null }>(
+          `SELECT chain_seq, integrity_mac FROM audit_events
+           WHERE created_at < ? AND chain_seq IS NOT NULL
+           ORDER BY chain_seq DESC
+           LIMIT 1`,
+          ninetyDaysAgo,
+        );
+        if (tailToPrune && Number(tailToPrune.chain_seq) > prunedThroughSeq) {
+          prunedThroughSeq = Number(tailToPrune.chain_seq);
+          await tx.run(
+            `UPDATE audit_chain_state
+             SET pruned_through_seq = ?, pruned_through_mac = ?
+             WHERE id = 1`,
+            prunedThroughSeq,
+            tailToPrune.integrity_mac,
+          );
+        }
+      }
+
       const auditEvents = Number(
-        (await tx.run(`DELETE FROM audit_events WHERE created_at < ?`, ninetyDaysAgo)).changes,
+        (
+          await tx.run(
+            `DELETE FROM audit_events
+             WHERE (chain_seq IS NULL AND created_at < ?)
+                OR (chain_seq IS NOT NULL AND chain_seq <= ?)`,
+            ninetyDaysAgo,
+            prunedThroughSeq,
+          )
+        ).changes,
       );
 
       const rateLimitCounters =

@@ -249,6 +249,7 @@ export async function signApiKeyToken(
     .setSubject(claims.sub)
     .setJti(claims.jti)
     .setIssuedAt(nowSec)
+    .setNotBefore(nowSec)
     .setExpirationTime(claims.expiresAt)
     .sign(privateKey);
 }

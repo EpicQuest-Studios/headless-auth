@@ -28,7 +28,7 @@ type OperatorAPI interface {
 	JWKS(ctx context.Context) (JWKS, error)
 	ListJWKSKeys(ctx context.Context) (JWKSKeyList, error)
 	RotateJWKSKey(ctx context.Context) (JWKSRotateResult, error)
-	RetireJWKSKey(ctx context.Context, kid string) error
+	RetireJWKSKey(ctx context.Context, kid string, force bool) error
 	Stats(ctx context.Context) (StatsResponse, error)
 	Metrics(ctx context.Context) (string, error)
 
@@ -79,6 +79,15 @@ type OperatorAPI interface {
 	ResendFailedWebhooks(ctx context.Context, eventID string) (WebhookResend, error)
 
 	ListAudit(ctx context.Context, opts AuditListOptions) (AuditList, error)
+	VerifyAudit(ctx context.Context) (AuditVerifyResult, error)
+
+	ListAPIKeys(ctx context.Context, opts APIKeyListOptions) (APIKeyList, error)
+	GetAPIKey(ctx context.Context, id string) (APIKey, error)
+	CreateAPIKey(ctx context.Context, req APIKeyCreateRequest) (APIKeyCreateResponse, error)
+	RotateAPIKey(ctx context.Context, id string, req APIKeyRotateRequest) (APIKeyRotateResponse, error)
+	RevokeAPIKey(ctx context.Context, id string) (APIKeyRevokeResponse, error)
+	RevokeUserAPIKeys(ctx context.Context, sub string) (UserAPIKeysRevokeResponse, error)
+	ListRevokedAPIKeys(ctx context.Context, opts RevokedAPIKeyListOptions) (RevokedAPIKeyList, error)
 }
 
 // Client is an HTTP OperatorAPI implementation. The management surface
@@ -404,6 +413,9 @@ func pageQuery(opts PageOptions) url.Values {
 	if opts.Status != "" {
 		q.Set("status", opts.Status)
 	}
+	if opts.Kind != "" {
+		q.Set("kind", opts.Kind)
+	}
 	return q
 }
 
@@ -448,9 +460,13 @@ func (c *Client) RotateJWKSKey(ctx context.Context) (JWKSRotateResult, error) {
 	return out, err
 }
 
-func (c *Client) RetireJWKSKey(ctx context.Context, kid string) error {
+func (c *Client) RetireJWKSKey(ctx context.Context, kid string, force bool) error {
+	var q url.Values
+	if force {
+		q = url.Values{"force": []string{"true"}}
+	}
 	var out okResponse
-	return c.doJSON(ctx, http.MethodDelete, "/v1/jwks/keys/"+segment(kid), nil, nil, &out)
+	return c.doJSON(ctx, http.MethodDelete, "/v1/jwks/keys/"+segment(kid), q, nil, &out)
 }
 
 func (c *Client) Stats(ctx context.Context) (StatsResponse, error) {
@@ -753,5 +769,99 @@ func (c *Client) ListAudit(ctx context.Context, opts AuditListOptions) (AuditLis
 	}
 	var out AuditList
 	err := c.doJSON(ctx, http.MethodGet, "/v1/audit", q, nil, &out)
+	return out, err
+}
+
+func (c *Client) VerifyAudit(ctx context.Context) (AuditVerifyResult, error) {
+	var out AuditVerifyResult
+	err := c.doJSON(ctx, http.MethodGet, "/v1/audit/verify", nil, nil, &out)
+	return out, err
+}
+
+// Stateless API keys.
+
+func (c *Client) ListAPIKeys(ctx context.Context, opts APIKeyListOptions) (APIKeyList, error) {
+	q := url.Values{}
+	if opts.Limit > 0 {
+		q.Set("limit", fmt.Sprintf("%d", opts.Limit))
+	}
+	if opts.Cursor != "" {
+		q.Set("cursor", opts.Cursor)
+	}
+	if opts.Sort != "" {
+		q.Set("sort", opts.Sort)
+	}
+	if opts.Order != "" {
+		q.Set("order", opts.Order)
+	}
+	if opts.Sub != "" {
+		q.Set("sub", opts.Sub)
+	}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
+	}
+	if opts.Audience != "" {
+		q.Set("audience", opts.Audience)
+	}
+	if opts.SigningKid != "" {
+		q.Set("signing_kid", opts.SigningKid)
+	}
+	if opts.ExpiringWithinSeconds > 0 {
+		q.Set("expiring_within_seconds", fmt.Sprintf("%d", opts.ExpiringWithinSeconds))
+	}
+	var out APIKeyList
+	err := c.doJSON(ctx, http.MethodGet, "/v1/api-keys", q, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetAPIKey(ctx context.Context, id string) (APIKey, error) {
+	var out APIKey
+	err := c.doJSON(ctx, http.MethodGet, "/v1/api-keys/"+segment(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateAPIKey(ctx context.Context, req APIKeyCreateRequest) (APIKeyCreateResponse, error) {
+	var out APIKeyCreateResponse
+	err := c.doJSON(ctx, http.MethodPost, "/v1/api-keys", nil, req, &out)
+	return out, err
+}
+
+func (c *Client) RotateAPIKey(ctx context.Context, id string, req APIKeyRotateRequest) (APIKeyRotateResponse, error) {
+	var out APIKeyRotateResponse
+	err := c.doJSON(ctx, http.MethodPost, "/v1/api-keys/"+segment(id)+"/rotate", nil, req, &out)
+	return out, err
+}
+
+func (c *Client) RevokeAPIKey(ctx context.Context, id string) (APIKeyRevokeResponse, error) {
+	var out APIKeyRevokeResponse
+	err := c.doJSON(ctx, http.MethodDelete, "/v1/api-keys/"+segment(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) RevokeUserAPIKeys(ctx context.Context, sub string) (UserAPIKeysRevokeResponse, error) {
+	var out UserAPIKeysRevokeResponse
+	err := c.doJSON(ctx, http.MethodDelete, "/v1/users/"+segment(sub)+"/api-keys", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) ListRevokedAPIKeys(ctx context.Context, opts RevokedAPIKeyListOptions) (RevokedAPIKeyList, error) {
+	q := url.Values{}
+	if opts.Limit > 0 {
+		q.Set("limit", fmt.Sprintf("%d", opts.Limit))
+	}
+	if opts.Cursor != "" {
+		q.Set("cursor", opts.Cursor)
+	}
+	if opts.Order != "" {
+		q.Set("order", opts.Order)
+	}
+	if opts.HasSince {
+		q.Set("since", fmt.Sprintf("%d", opts.Since))
+	}
+	if opts.Audience != "" {
+		q.Set("audience", opts.Audience)
+	}
+	var out RevokedAPIKeyList
+	err := c.doJSON(ctx, http.MethodGet, "/v1/api-keys/revoked", q, nil, &out)
 	return out, err
 }

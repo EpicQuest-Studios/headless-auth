@@ -158,6 +158,18 @@ export interface AuditEventRow {
   integrity_mac: string | null;
   /** Which key signed it. Null for entries from before this was recorded. */
   integrity_key_id: string | null;
+  /** Monotonic chain sequence number for chained (v2) entries. */
+  chain_seq: number | null;
+  /** Prior entry's MAC (or "genesis") for chained entries. */
+  prev_mac: string | null;
+}
+
+export interface AuditChainStateRow {
+  id: number;
+  last_seq: number;
+  last_mac: string | null;
+  pruned_through_seq: number;
+  pruned_through_mac: string | null;
 }
 
 export interface ApiKeyRow {
@@ -167,6 +179,7 @@ export interface ApiKeyRow {
   audience: string;
   label: string | null;
   roles: string;
+  groups: string;
   scopes: string;
   ext: string;
   created_at: number;
@@ -183,5 +196,6 @@ export interface TableCounts {
   active_jwks_keys: number;
   email_verifications_pending: number;
   api_keys_active: number;
+  api_keys_expiring_7d: number;
   audit_events: number;
 }

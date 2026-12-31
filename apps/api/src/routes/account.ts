@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { isOriginAllowed, normalizeOrigin } from "@headless-auth/config";
+import { isOriginAllowed, normalizeOrigin, parseApiKeyAudiences } from "@headless-auth/config";
 import {
   confirmTotpCredential,
   consumeActiveRecoveryCodesForUser,
@@ -7,6 +7,7 @@ import {
   countActiveRecoveryCodesForUser,
   deleteTotpCredential,
   findActiveRecoveryCodeByHmac,
+  getApiKeyById,
   getTotpCredential,
   upsertPendingTotpCredential,
   deleteCredentialForUser,
@@ -15,8 +16,14 @@ import {
   getPasswordCredentialByUserId,
   insertRecoveryCodes,
   listCredentialsForUser,
+  queryApiKeys,
+  revokeApiKey,
 } from "@headless-auth/db";
-import { TotpConfirmRequestSchema, TotpDisableRequestSchema } from "@headless-auth/contracts";
+import {
+  AccountApiKeyCreateRequestSchema,
+  TotpConfirmRequestSchema,
+  TotpDisableRequestSchema,
+} from "@headless-auth/contracts";
 import {
   base32Encode,
   hmacSha256,
@@ -28,12 +35,21 @@ import {
   sealSecret,
   uuidv7,
 } from "@headless-auth/crypto";
+import { z } from "zod";
 import type { AppDeps } from "../app.js";
+import {
+  API_KEY_UUID_RE,
+  apiKeyDescriptor,
+  mintApiKeyInTx,
+} from "../lib/api-key-lifecycle.js";
 import { audit, auditFailure, reqMeta } from "../lib/audit.js";
+import { ensureSigningKey } from "../lib/jwks.js";
+import { cursorQueryParam, limitQueryParam, orderQueryParam } from "../lib/list-query.js";
 import {
   authenticateAccountToken,
   mfaReauthFailure,
   renewAccountToken,
+  requireSecondFactor,
   requireStrongSignIn,
   strongSignInFailure,
   strongSignInRequired,
@@ -44,6 +60,14 @@ import { userRequiresTotp } from "../lib/totp.js";
 import { abortTx, lockActiveUser, transact } from "../lib/tx.js";
 import { kickOutboxes } from "../lib/kick-outboxes.js";
 import { credentialDescriptor } from "./token.js";
+
+const AccountApiKeyListQuerySchema = z.object({
+  limit: limitQueryParam,
+  cursor: cursorQueryParam,
+  sort: z.enum(["created_at", "expires_at"]).optional(),
+  order: orderQueryParam,
+  status: z.enum(["active", "expired", "revoked"]).optional(),
+});
 
 const err = (code: string, message: string) => ({ error: { code, message } });
 
@@ -460,6 +484,164 @@ export function accountRoutes(deps: AppDeps) {
     }
     kickOutboxes(deps);
     return c.json({ ok: true, erased: true });
+  });
+
+  // ── Optional self-service human API keys (API_KEY_SELF_SERVICE_ENABLED) ───
+  const selfServiceDisabled = (c: Context) =>
+    !deps.env.API_KEYS_ENABLED || !deps.env.API_KEY_SELF_SERVICE_ENABLED
+      ? c.json(err("feature_disabled", "self-service API keys are disabled"), 404)
+      : null;
+
+  app.get("/v1/inline/account/api-keys", async (c) => {
+    const auth = await requireAccountUser(deps, c);
+    if ("failure" in auth) return auth.failure;
+    const disabled = selfServiceDisabled(c);
+    if (disabled) return disabled;
+
+    const query = AccountApiKeyListQuerySchema.parse({
+      limit: c.req.query("limit"),
+      cursor: c.req.query("cursor"),
+      sort: c.req.query("sort"),
+      order: c.req.query("order"),
+      status: c.req.query("status"),
+    });
+    const page = await queryApiKeys(deps.db, {
+      limit: query.limit,
+      cursor: query.cursor,
+      sort: query.sort,
+      order: query.order,
+      userId: auth.user.id,
+      status: query.status,
+    });
+    const at = Date.now();
+    return c.json({
+      apiKeys: page.rows.map((row) => apiKeyDescriptor(deps, row, at)),
+      nextCursor: page.nextCursor,
+    });
+  });
+
+  app.post("/v1/inline/account/api-keys", async (c) => {
+    const auth = await requireAccountUser(deps, c);
+    if ("failure" in auth) return auth.failure;
+    const disabled = selfServiceDisabled(c);
+    if (disabled) return disabled;
+    const mfa = await mfaReauthFailure(deps, c, auth.user.id, auth.claims);
+    if (mfa) return mfa;
+    const weak = await strongSignInFailure(deps, c, auth.user, auth.claims);
+    if (weak) return weak;
+
+    const body = AccountApiKeyCreateRequestSchema.parse(await c.req.json());
+    const ttlSeconds = body.expires_in_seconds ?? deps.env.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS;
+    if (ttlSeconds > deps.env.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS) {
+      return c.json(
+        err(
+          "bad_request",
+          `expires_in_seconds exceeds configured maximum of ${deps.env.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS}`,
+        ),
+        400,
+      );
+    }
+
+    const audience =
+      deps.env.API_KEY_SELF_SERVICE_AUDIENCE ??
+      parseApiKeyAudiences(deps.env.API_KEY_AUDIENCES, deps.env.CLIENT_ID)[0]!;
+    const meta = reqMeta(c, deps.env);
+
+    const attemptMint = () =>
+      transact(deps.db, async (tx) => {
+        const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+        await requireSecondFactor(tx, user, auth.claims);
+        await requireStrongSignIn(tx, deps.env, user, auth.claims);
+        return mintApiKeyInTx(deps, tx, {
+          user,
+          audience,
+          label: body.label,
+          roles: body.roles,
+          groups: body.groups,
+          inheritRoles: body.inherit_roles,
+          inheritGroups: body.inherit_groups,
+          scopes: [],
+          ext: undefined,
+          ttlSeconds,
+          actor: `user:${auth.sub}`,
+          meta,
+        });
+      });
+
+    let result = await attemptMint();
+    if ("error" in result && result.error === "no_signing_key") {
+      await ensureSigningKey(deps.db, deps.env.JWKS_ENCRYPTION_KEY);
+      result = await attemptMint();
+    }
+
+    const refused = "error" in result ? callerRefused(c, result.error) : null;
+    if (refused) return refused;
+    if ("error" in result) {
+      if (result.error === "api_key_limit_reached") {
+        return c.json(
+          err("api_key_limit_reached", "you have reached the maximum number of active API keys"),
+          409,
+        );
+      }
+      if (result.error === "role_not_assigned") {
+        return c.json(
+          err("role_not_assigned", "requested roles must be assigned to your account"),
+          400,
+        );
+      }
+      if (result.error === "group_not_assigned") {
+        return c.json(
+          err("group_not_assigned", "requested groups must be assigned to your account"),
+          400,
+        );
+      }
+      throw new Error(`unexpected self-service API key mint failure: ${result.error}`);
+    }
+
+    kickOutboxes(deps);
+    return c.json(
+      { ...result.descriptor, token: result.token, token_type: "Bearer" as const },
+      201,
+    );
+  });
+
+  app.delete("/v1/inline/account/api-keys/:id", async (c) => {
+    const auth = await requireAccountUser(deps, c);
+    if ("failure" in auth) return auth.failure;
+    const disabled = selfServiceDisabled(c);
+    if (disabled) return disabled;
+
+    const id = c.req.param("id");
+    if (!API_KEY_UUID_RE.test(id)) {
+      return c.json(err("not_found", "API key not found"), 404);
+    }
+
+    const meta = reqMeta(c, deps.env);
+    const result = await transact(deps.db, async (tx) => {
+      await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
+      const row = await getApiKeyById(tx, id);
+      if (!row || row.user_id !== auth.user.id) abortTx("not_found");
+      if (row.revoked_at !== null) abortTx("conflict");
+      const revokedAt = Date.now();
+      if (!(await revokeApiKey(tx, id, revokedAt))) abortTx("conflict");
+      await audit(tx, "api_key.revoked", `user:${auth.sub} key:${id}`, `user:${auth.sub}`, meta);
+      await deps.eventOutbox!.enqueue(tx, {
+        type: "api_key.revoked",
+        sub: auth.sub,
+        actor: `user:${auth.sub}`,
+        data: { keyId: id, audience: row.audience, expiresAt: row.expires_at },
+      });
+      return { id, revokedAt };
+    });
+
+    const refused = "error" in result ? callerRefused(c, result.error) : null;
+    if (refused) return refused;
+    if ("error" in result) {
+      if (result.error === "not_found") return c.json(err("not_found", "API key not found"), 404);
+      return c.json(err("conflict", "API key is already revoked"), 409);
+    }
+    kickOutboxes(deps);
+    return c.json({ ok: true, id: result.id, revokedAt: result.revokedAt });
   });
 
   return app;

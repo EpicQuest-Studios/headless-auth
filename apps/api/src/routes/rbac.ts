@@ -22,6 +22,7 @@ import {
   listEffectiveRolesForUser,
   listGroupsForUser,
   listRolesForGroup,
+  listUserIdsInGroup,
   queryGroups,
   queryRoles,
   revokeGroupFromUser,
@@ -33,6 +34,11 @@ import {
   type UserRow,
 } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
+import {
+  revokeApiKeysForDeletedGroup,
+  revokeApiKeysForDeletedRole,
+  revokeApiKeysViolatingUserRbac,
+} from "../lib/api-key-lifecycle.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
 import { cursorQueryParam, limitQueryParam, orderQueryParam } from "../lib/list-query.js";
@@ -188,9 +194,11 @@ export function rbacRoutes(deps: AppDeps) {
       return c.json(err("unauthorized", "invalid operator token"), 401);
     }
     const name = rbacNameParam(c, "name");
+    const meta = reqMeta(c, deps.env);
     const deleted = await transact(deps.db, async (tx) => {
       if (!(await deleteRoleByName(tx, name))) abortTx("not_found");
-      await audit(tx, "role.deleted", `role:${name}`, actor, reqMeta(c, deps.env));
+      await revokeApiKeysForDeletedRole(deps, tx, name, actor, meta);
+      await audit(tx, "role.deleted", `role:${name}`, actor, meta);
       await deps.eventOutbox!.enqueue(tx, {
         type: "role.deleted",
         sub: null,
@@ -261,9 +269,15 @@ export function rbacRoutes(deps: AppDeps) {
       return c.json(err("unauthorized", "invalid operator token"), 401);
     }
     const name = rbacNameParam(c, "name");
+    const meta = reqMeta(c, deps.env);
     const deleted = await transact(deps.db, async (tx) => {
+      const existing = await getGroupByName(tx, name);
+      if (!existing) abortTx("not_found");
+      // Snapshot members before deleteGroupByName cascades user_groups.
+      const memberIds = await listUserIdsInGroup(tx, existing.id);
       if (!(await deleteGroupByName(tx, name))) abortTx("not_found");
-      await audit(tx, "group.deleted", `group:${name}`, actor, reqMeta(c, deps.env));
+      await revokeApiKeysForDeletedGroup(deps, tx, name, memberIds, actor, meta);
+      await audit(tx, "group.deleted", `group:${name}`, actor, meta);
       await deps.eventOutbox!.enqueue(tx, {
         type: "group.deleted",
         sub: null,
@@ -326,17 +340,29 @@ export function rbacRoutes(deps: AppDeps) {
     }
     const name = rbacNameParam(c, "name");
     const roleName = rbacNameParam(c, "role");
+    const meta = reqMeta(c, deps.env);
     const revoked = await transact(deps.db, async (tx) => {
       const group = await getGroupByName(tx, name);
       const role = await getRoleByName(tx, roleName);
       if (!group || !role) abortTx("not_found");
+      const memberIds = await listUserIdsInGroup(tx, group.id);
       if (!(await revokeRoleFromGroup(tx, group.id, role.id))) abortTx("not_found");
+      for (const userId of memberIds) {
+        await revokeApiKeysViolatingUserRbac(
+          deps,
+          tx,
+          userId,
+          pairwiseSubForUser(deps, userId),
+          actor,
+          meta,
+        );
+      }
       await audit(
         tx,
         "group.role.revoked",
         `group:${name} role:${roleName}`,
         actor,
-        reqMeta(c, deps.env),
+        meta,
       );
       await deps.eventOutbox!.enqueue(tx, {
         type: "group.role.revoked",
@@ -415,12 +441,14 @@ export function rbacRoutes(deps: AppDeps) {
     }
     const sub = subParam(c);
     const roleName = rbacNameParam(c, "name");
+    const meta = reqMeta(c, deps.env);
     const revoked = await transact(deps.db, async (tx) => {
       const user = await resolvePathUser(deps, tx, sub);
       const role = await getRoleByName(tx, roleName);
       if (!user || !role) abortTx("not_found");
       if (!(await revokeRoleFromUser(tx, user.id, role.id))) abortTx("not_found");
-      await audit(tx, "user.role.revoked", `user:${sub} role:${roleName}`, actor, reqMeta(c, deps.env));
+      await revokeApiKeysViolatingUserRbac(deps, tx, user.id, sub, actor, meta);
+      await audit(tx, "user.role.revoked", `user:${sub} role:${roleName}`, actor, meta);
       await deps.eventOutbox!.enqueue(tx, {
         type: "user.role.revoked",
         sub,
@@ -479,12 +507,14 @@ export function rbacRoutes(deps: AppDeps) {
     }
     const sub = subParam(c);
     const groupName = rbacNameParam(c, "name");
+    const meta = reqMeta(c, deps.env);
     const revoked = await transact(deps.db, async (tx) => {
       const user = await resolvePathUser(deps, tx, sub);
       const group = await getGroupByName(tx, groupName);
       if (!user || !group) abortTx("not_found");
       if (!(await revokeGroupFromUser(tx, user.id, group.id))) abortTx("not_found");
-      await audit(tx, "user.group.revoked", `user:${sub} group:${groupName}`, actor, reqMeta(c, deps.env));
+      await revokeApiKeysViolatingUserRbac(deps, tx, user.id, sub, actor, meta);
+      await audit(tx, "user.group.revoked", `user:${sub} group:${groupName}`, actor, meta);
       await deps.eventOutbox!.enqueue(tx, {
         type: "user.group.revoked",
         sub,

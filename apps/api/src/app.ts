@@ -231,16 +231,23 @@ POST /v1/jwks/rotate, and DELETE /v1/jwks/keys/:kid.
 
 ## Optional stateless API keys and service accounts
 API_KEYS_ENABLED=true exposes operator-authenticated POST/GET /v1/api-keys,
-GET /v1/api-keys/revoked, GET/DELETE /v1/api-keys/:id, and POST /v1/users with
-kind: "service" (credential-less accounts for API-only callers; they cannot hold
-passwords, emails, or passkeys). Minted tokens are bare ES256 JWTs with header
-typ: "api_key+jwt", unified UUIDv7 id === jti, distinct audiences from
-API_KEY_AUDIENCES (default "<CLIENT_ID>:api"), optional attenuated RBAC roles,
-space-delimited RFC 9068 scope, and bounded ext claims (raw token shown once,
-never stored or logged). Suspending a user revokes active keys; erasing a user
+GET /v1/api-keys/revoked, GET/DELETE /v1/api-keys/:id, POST /v1/api-keys/:id/rotate,
+DELETE /v1/users/:sub/api-keys, and POST /v1/users with kind: "service"
+(credential-less accounts for API-only callers; they cannot hold passwords, emails,
+or passkeys). Minted tokens are bare ES256 JWTs with header typ: "api_key+jwt",
+nbf/iat/exp (default 30d, max 90d, ceiling 365d), unified UUIDv7 id === jti, distinct
+audiences from API_KEY_AUDIENCES (default "<CLIENT_ID>:api"), least-privilege empty
+roles/groups by default (pass explicit subsets or inherit_roles/inherit_groups: true),
+space-delimited RFC 9068 scope, and bounded ext claims (raw token shown once, never
+stored or logged). Per-user cap: API_KEY_MAX_PER_USER (default 25). Removing a role
+or group auto-revokes affected keys in the same transaction; suspending a user
+permanently revokes active keys (reactivation does not restore them); erasing a user
 leaves scrubbed unexpired jti tombstones in GET /v1/api-keys/revoked.
+API_KEY_SELF_SERVICE_ENABLED=true also exposes /v1/inline/account/api-keys for human
+users authenticated with an account token (no sub/audience/scopes/ext override).
 DELETE /v1/jwks/keys/:kid refuses with 409 key_in_use while unexpired API keys
-reference that kid unless ?force=true is passed.
+reference that kid unless ?force=true is passed. GET /v1/audit/verify checks the
+audit log hash chain for tampering, deletions, reordering, and head/tail truncation.
 
 ## Backend exchange
 \`\`\`ts
@@ -485,6 +492,7 @@ export function buildApp(
     const serverToServer =
       c.req.path === "/v1/users" ||
       c.req.path === "/v1/audit" ||
+      c.req.path === "/v1/audit/verify" ||
       c.req.path === "/v1/stats" ||
       c.req.path === "/v1/api-keys" ||
       c.req.path.startsWith("/v1/api-keys/") ||

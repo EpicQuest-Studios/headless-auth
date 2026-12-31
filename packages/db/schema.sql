@@ -231,10 +231,22 @@ CREATE TABLE IF NOT EXISTS audit_events (
   ua TEXT,
   created_at INTEGER NOT NULL,
   integrity_mac TEXT,
-  integrity_key_id TEXT
+  integrity_key_id TEXT,
+  chain_seq INTEGER,
+  prev_mac TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_events_created_idx
   ON audit_events (created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS audit_events_chain_seq_idx
+  ON audit_events (chain_seq);
+
+CREATE TABLE IF NOT EXISTS audit_chain_state (
+  id INTEGER PRIMARY KEY,
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  last_mac TEXT,
+  pruned_through_seq INTEGER NOT NULL DEFAULT 0,
+  pruned_through_mac TEXT
+);
 
 CREATE TABLE IF NOT EXISTS api_keys (
   id TEXT PRIMARY KEY,
@@ -243,6 +255,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   audience TEXT NOT NULL,
   label TEXT,
   roles TEXT NOT NULL DEFAULT '[]',
+  groups TEXT NOT NULL DEFAULT '[]',
   scopes TEXT NOT NULL DEFAULT '[]',
   ext TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL,

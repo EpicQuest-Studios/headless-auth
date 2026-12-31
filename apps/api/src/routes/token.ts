@@ -512,6 +512,7 @@ export function tokenRoutes(deps: AppDeps) {
           api_key_typ: API_KEY_TOKEN_TYP,
           api_key_audiences: parseApiKeyAudiences(deps.env.API_KEY_AUDIENCES, deps.env.CLIENT_ID),
           api_key_signing_alg_values_supported: ["ES256"],
+          api_key_self_service_enabled: deps.env.API_KEY_SELF_SERVICE_ENABLED,
         }
       : {}),
   });

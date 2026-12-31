@@ -51,10 +51,11 @@ type JWKS struct {
 }
 
 type JWKSKeyDescriptor struct {
-	Kid       string  `json:"kid"`
-	Status    string  `json:"status"`
-	Alg       *string `json:"alg"`
-	CreatedAt int64   `json:"createdAt"`
+	Kid               string  `json:"kid"`
+	Status            string  `json:"status"`
+	Alg               *string `json:"alg"`
+	CreatedAt         int64   `json:"createdAt"`
+	ActiveAPIKeyCount int     `json:"activeApiKeyCount"`
 }
 
 type JWKSKeyList struct {
@@ -75,6 +76,8 @@ type TableCounts struct {
 	Assertions24h             int `json:"assertions_24h"`
 	ActiveJWKSKeys            int `json:"active_jwks_keys"`
 	EmailVerificationsPending int `json:"email_verifications_pending"`
+	APIKeysActive             int `json:"api_keys_active"`
+	APIKeysExpiring7d         int `json:"api_keys_expiring_7d"`
 	AuditEvents               int `json:"audit_events"`
 }
 
@@ -91,10 +94,12 @@ type PageOptions struct {
 	Order  string
 	Q      string
 	Status string
+	Kind   string
 }
 
 type User struct {
 	Sub           string  `json:"sub"`
+	Kind          string  `json:"kind,omitempty"`
 	Username      *string `json:"username"`
 	Email         *string `json:"email"`
 	EmailVerified bool    `json:"emailVerified"`
@@ -103,6 +108,7 @@ type User struct {
 	HasPassword   bool    `json:"hasPassword"`
 	TotpEnabled   bool    `json:"totpEnabled"`
 	PasskeyCount  int     `json:"passkeyCount"`
+	APIKeyCount   int     `json:"apiKeyCount"`
 }
 
 type UserList struct {
@@ -112,6 +118,7 @@ type UserList struct {
 
 type UserResolve struct {
 	Sub           string  `json:"sub"`
+	Kind          string  `json:"kind,omitempty"`
 	Username      *string `json:"username"`
 	Email         *string `json:"email"`
 	EmailVerified bool    `json:"emailVerified"`
@@ -146,6 +153,7 @@ type PasswordSetRequest struct {
 
 // UserCreateRequest creates one account as the operator.
 type UserCreateRequest struct {
+	Kind          string `json:"kind,omitempty"`
 	Username      string `json:"username,omitempty"`
 	Email         string `json:"email,omitempty"`
 	EmailVerified bool   `json:"email_verified,omitempty"`
@@ -155,6 +163,7 @@ type UserCreateRequest struct {
 // UserCreated describes a newly created account.
 type UserCreated struct {
 	Sub           string  `json:"sub"`
+	Kind          string  `json:"kind,omitempty"`
 	Username      *string `json:"username"`
 	Email         *string `json:"email"`
 	EmailVerified bool    `json:"emailVerified"`
@@ -348,4 +357,127 @@ type AuditListOptions struct {
 
 type okResponse struct {
 	OK bool `json:"ok"`
+}
+
+// Stateless API keys and audit verification.
+
+type APIKey struct {
+	ID         string         `json:"id"`
+	Sub        string         `json:"sub"`
+	Audience   string         `json:"audience"`
+	SigningKid string         `json:"signingKid"`
+	Label      *string        `json:"label"`
+	Roles      []string       `json:"roles"`
+	Groups     []string       `json:"groups"`
+	Scopes     []string       `json:"scopes"`
+	Ext        map[string]any `json:"ext"`
+	Status     string         `json:"status"`
+	CreatedAt  int64          `json:"createdAt"`
+	ExpiresAt  int64          `json:"expiresAt"`
+	RevokedAt  *int64         `json:"revokedAt"`
+}
+
+type APIKeyCreateRequest struct {
+	Sub              string         `json:"sub"`
+	Audience         string         `json:"audience,omitempty"`
+	Label            string         `json:"label,omitempty"`
+	Roles            []string       `json:"roles,omitempty"`
+	Groups           []string       `json:"groups,omitempty"`
+	InheritRoles     bool           `json:"inherit_roles,omitempty"`
+	InheritGroups    bool           `json:"inherit_groups,omitempty"`
+	Scopes           []string       `json:"scopes,omitempty"`
+	Ext              map[string]any `json:"ext,omitempty"`
+	ExpiresInSeconds int            `json:"expires_in_seconds,omitempty"`
+}
+
+type APIKeyCreateResponse struct {
+	APIKey
+	Token     string `json:"token"`
+	TokenType string `json:"token_type"`
+}
+
+type APIKeyList struct {
+	APIKeys    []APIKey `json:"apiKeys"`
+	NextCursor *string  `json:"nextCursor"`
+}
+
+type APIKeyListOptions struct {
+	Limit                 int
+	Cursor                string
+	Sort                  string
+	Order                 string
+	Sub                   string
+	Status                string
+	Audience              string
+	SigningKid            string
+	ExpiringWithinSeconds int
+}
+
+type APIKeyRotateRequest struct {
+	RevokeOld        bool   `json:"revoke_old,omitempty"`
+	ExpiresInSeconds int    `json:"expires_in_seconds,omitempty"`
+	Label            string `json:"label,omitempty"`
+}
+
+type APIKeyPreviousSummary struct {
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	ExpiresAt int64  `json:"expiresAt"`
+	RevokedAt *int64 `json:"revokedAt"`
+}
+
+type APIKeyRotateResponse struct {
+	Key         APIKeyCreateResponse  `json:"key"`
+	PreviousKey APIKeyPreviousSummary `json:"previousKey"`
+}
+
+type APIKeyRevokeResponse struct {
+	OK        bool   `json:"ok"`
+	ID        string `json:"id"`
+	RevokedAt int64  `json:"revokedAt"`
+}
+
+type UserAPIKeysRevokeResponse struct {
+	OK        bool   `json:"ok"`
+	Sub       string `json:"sub"`
+	Revoked   int    `json:"revoked"`
+	RevokedAt int64  `json:"revokedAt"`
+}
+
+type RevokedAPIKeyEntry struct {
+	JTI       string `json:"jti"`
+	Audience  string `json:"audience"`
+	ExpiresAt int64  `json:"expiresAt"`
+	RevokedAt int64  `json:"revokedAt"`
+}
+
+type RevokedAPIKeyList struct {
+	Revoked    []RevokedAPIKeyEntry `json:"revoked"`
+	NextCursor *string              `json:"nextCursor"`
+}
+
+type RevokedAPIKeyListOptions struct {
+	Limit    int
+	Cursor   string
+	Order    string
+	Since    int64
+	HasSince bool
+	Audience string
+}
+
+type AuditChainBreak struct {
+	Seq     *int64  `json:"seq"`
+	EventID *string `json:"eventId"`
+	Reason  string  `json:"reason"`
+}
+
+type AuditVerifyResult struct {
+	Status           string            `json:"status"`
+	Checked          int               `json:"checked"`
+	Unchained        int               `json:"unchained"`
+	OtherKey         int               `json:"otherKey"`
+	HeadSeq          *int64            `json:"headSeq"`
+	TailSeq          *int64            `json:"tailSeq"`
+	PrunedThroughSeq int64             `json:"prunedThroughSeq"`
+	Breaks           []AuditChainBreak `json:"breaks"`
 }

@@ -1,4 +1,4 @@
-import type { Db, SqlValue } from "./client.js";
+import { withTx, type Db, type SqlValue } from "./client.js";
 import {
   decodeCursor,
   encodeCursor,
@@ -7,6 +7,7 @@ import {
 } from "./cursor.js";
 import type {
   ApiKeyRow,
+  AuditChainStateRow,
   AuditEventRow,
   AuthRequestRow,
   AuthorizationCodeRow,
@@ -151,7 +152,7 @@ export async function deleteUser(db: Db, userId: string, at = now()): Promise<bo
   // survive via ON DELETE SET NULL for /v1/api-keys/revoked with zero residual metadata.
   await db.run(
     `UPDATE api_keys
-     SET revoked_at = COALESCE(revoked_at, ?), label = NULL, roles = '[]', scopes = '[]', ext = '{}'
+     SET revoked_at = COALESCE(revoked_at, ?), label = NULL, roles = '[]', groups = '[]', scopes = '[]', ext = '{}'
      WHERE user_id = ? AND expires_at > ?`,
     at,
     userId,
@@ -350,6 +351,14 @@ export async function listGroupsForUser(db: Db, userId: string): Promise<string[
     userId,
   );
   return rows.map((row) => row.name).sort();
+}
+
+export async function listUserIdsInGroup(db: Db, groupId: string): Promise<string[]> {
+  const rows = await db.all<{ user_id: string }>(
+    `SELECT user_id FROM user_groups WHERE group_id = ?`,
+    groupId,
+  );
+  return rows.map((row) => row.user_id);
 }
 
 export async function assignRoleToGroup(
@@ -1319,6 +1328,13 @@ export interface ApiKeyQueryOptions {
   status?: ApiKeyStatusFilter | undefined;
   audience?: string | undefined;
   signingKid?: string | undefined;
+  expiringWithinSeconds?: number | undefined;
+}
+
+export interface RevokedUserApiKeyRow {
+  id: string;
+  audience: string;
+  expires_at: number;
 }
 
 export interface RevokedApiKeyQueryOptions {
@@ -1858,7 +1874,7 @@ export async function queryAuditEvents(
   if (keyset.conditionSql) conditions.push(keyset.conditionSql);
 
   const rows = await db.all<AuditQuerySqlRow>(
-    `SELECT ae.id, ae.actor, ae.action, ae.target, ae.ip, ae.ua, ae.created_at, ae.integrity_mac, ae.integrity_key_id${keyset.selectSql}
+    `SELECT ae.id, ae.actor, ae.action, ae.target, ae.ip, ae.ua, ae.created_at, ae.integrity_mac, ae.integrity_key_id, ae.chain_seq, ae.prev_mac${keyset.selectSql}
      FROM audit_events ae
      ${whereClause(conditions)}
      ORDER BY ${keyset.orderBySql}
@@ -1879,6 +1895,8 @@ export async function queryAuditEvents(
       created_at: row.created_at,
       integrity_mac: row.integrity_mac,
       integrity_key_id: row.integrity_key_id,
+      chain_seq: row.chain_seq === null ? null : Number(row.chain_seq),
+      prev_mac: row.prev_mac,
     })),
     nextCursor: page.nextCursor,
   };
@@ -1898,11 +1916,13 @@ export async function insertAuditEvent(
     createdAt?: number;
     integrityMac?: string | null;
     integrityKeyId?: string | null;
+    chainSeq?: number | null;
+    prevMac?: string | null;
   },
 ): Promise<void> {
   await db.run(
-    `INSERT INTO audit_events (id, actor, action, target, ip, ua, created_at, integrity_mac, integrity_key_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit_events (id, actor, action, target, ip, ua, created_at, integrity_mac, integrity_key_id, chain_seq, prev_mac)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.id,
     input.actor,
     input.action,
@@ -1912,7 +1932,99 @@ export async function insertAuditEvent(
     input.createdAt ?? now(),
     input.integrityMac ?? null,
     input.integrityKeyId ?? null,
+    input.chainSeq ?? null,
+    input.prevMac ?? null,
   );
+}
+
+/**
+ * Append a hash-chained audit entry atomically. Uses a single leaf-lock row in
+ * `audit_chain_state` (`FOR UPDATE` on PostgreSQL; transaction serialization on
+ * SQLite) so sequence numbers stay gap-free and concurrent writers never fork
+ * the chain.
+ */
+export async function appendChainedAuditEvent(
+  db: Db,
+  input: {
+    id: string;
+    actor: string;
+    action: string;
+    target?: string | null;
+    ip?: string | null;
+    ua?: string | null;
+    createdAt: number;
+  },
+  sign: (chainSeq: number, prevMac: string) => { mac: string; keyId: string },
+): Promise<{ chainSeq: number; prevMac: string; mac: string }> {
+  return withTx(db, async (tx) => {
+    await tx.run(
+      `INSERT INTO audit_chain_state (id, last_seq, last_mac, pruned_through_seq, pruned_through_mac)
+       VALUES (1, 0, NULL, 0, NULL)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    const state =
+      tx.dialect === "postgres"
+        ? await tx.get<AuditChainStateRow>(
+            `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac
+             FROM audit_chain_state WHERE id = 1 FOR UPDATE`,
+          )
+        : await tx.get<AuditChainStateRow>(
+            `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac
+             FROM audit_chain_state WHERE id = 1`,
+          );
+    const chainSeq = Number(state?.last_seq ?? 0) + 1;
+    const prevMac = state?.last_mac ?? "genesis";
+    const { mac, keyId } = sign(chainSeq, prevMac);
+    await insertAuditEvent(tx, {
+      ...input,
+      integrityMac: mac,
+      integrityKeyId: keyId,
+      chainSeq,
+      prevMac,
+    });
+    await tx.run(
+      `UPDATE audit_chain_state SET last_seq = ?, last_mac = ? WHERE id = 1`,
+      chainSeq,
+      mac,
+    );
+    return { chainSeq, prevMac, mac };
+  });
+}
+
+export async function getAuditChainState(db: Db): Promise<AuditChainStateRow | undefined> {
+  const row = await db.get<AuditChainStateRow>(
+    `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac
+     FROM audit_chain_state WHERE id = 1`,
+  );
+  if (!row) return undefined;
+  return {
+    id: Number(row.id),
+    last_seq: Number(row.last_seq),
+    last_mac: row.last_mac,
+    pruned_through_seq: Number(row.pruned_through_seq),
+    pruned_through_mac: row.pruned_through_mac,
+  };
+}
+
+export async function listChainedAuditEvents(db: Db): Promise<AuditEventRow[]> {
+  const rows = await db.all<AuditEventRow>(
+    `SELECT id, actor, action, target, ip, ua, created_at, integrity_mac, integrity_key_id, chain_seq, prev_mac
+     FROM audit_events
+     WHERE chain_seq IS NOT NULL
+     ORDER BY chain_seq ASC`,
+  );
+  return rows.map((row) => ({
+    ...row,
+    created_at: Number(row.created_at),
+    chain_seq: row.chain_seq === null ? null : Number(row.chain_seq),
+  }));
+}
+
+export async function countUnchainedAuditEvents(db: Db): Promise<number> {
+  const row = await db.get<{ count: number }>(
+    `SELECT CAST(count(*) AS integer) AS count FROM audit_events WHERE chain_seq IS NULL`,
+  );
+  return Number(row?.count ?? 0);
 }
 
 export async function tableCounts(db: Db, at = now()): Promise<TableCounts> {
@@ -1948,6 +2060,12 @@ export async function tableCounts(db: Db, at = now()): Promise<TableCounts> {
        WHERE revoked_at IS NULL AND expires_at > ? AND user_id IS NOT NULL`,
       at,
     ),
+    api_keys_expiring_7d: await one(
+      `SELECT CAST(count(*) AS integer) AS count FROM api_keys
+       WHERE revoked_at IS NULL AND expires_at > ? AND expires_at <= ? AND user_id IS NOT NULL`,
+      at,
+      at + 7 * 24 * 60 * 60 * 1000,
+    ),
     audit_events: await one(`SELECT CAST(count(*) AS integer) AS count FROM audit_events`),
   };
 }
@@ -1963,6 +2081,7 @@ export async function insertApiKey(
     audience: string;
     label?: string | null;
     roles?: string;
+    groups?: string;
     scopes?: string;
     ext?: string;
     createdAt?: number;
@@ -1970,14 +2089,15 @@ export async function insertApiKey(
   },
 ): Promise<void> {
   await db.run(
-    `INSERT INTO api_keys (id, user_id, signing_kid, audience, label, roles, scopes, ext, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO api_keys (id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.id,
     input.userId,
     input.signingKid,
     input.audience,
     input.label ?? null,
     input.roles ?? "[]",
+    input.groups ?? "[]",
     input.scopes ?? "[]",
     input.ext ?? "{}",
     input.createdAt ?? now(),
@@ -1987,9 +2107,32 @@ export async function insertApiKey(
 
 export async function getApiKeyById(db: Db, id: string): Promise<ApiKeyRow | undefined> {
   return db.get<ApiKeyRow>(
-    `SELECT id, user_id, signing_kid, audience, label, roles, scopes, ext, created_at, expires_at, revoked_at
+    `SELECT id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
      FROM api_keys WHERE id = ?`,
     id,
+  );
+}
+
+export async function listActiveApiKeysForUser(
+  db: Db,
+  userId: string,
+  at = now(),
+): Promise<ApiKeyRow[]> {
+  return db.all<ApiKeyRow>(
+    `SELECT id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
+     FROM api_keys
+     WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+    userId,
+    at,
+  );
+}
+
+export async function listAllActiveApiKeys(db: Db, at = now()): Promise<ApiKeyRow[]> {
+  return db.all<ApiKeyRow>(
+    `SELECT id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
+     FROM api_keys
+     WHERE user_id IS NOT NULL AND revoked_at IS NULL AND expires_at > ?`,
+    at,
   );
 }
 
@@ -2007,15 +2150,23 @@ export async function revokeActiveApiKeysForUser(
   db: Db,
   userId: string,
   at = now(),
-): Promise<number> {
-  const result = await db.run(
-    `UPDATE api_keys SET revoked_at = ?
+): Promise<RevokedUserApiKeyRow[]> {
+  const rows = await db.all<RevokedUserApiKeyRow>(
+    `SELECT id, audience, expires_at FROM api_keys
      WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
-    at,
     userId,
     at,
   );
-  return Number(result.changes);
+  if (rows.length > 0) {
+    await db.run(
+      `UPDATE api_keys SET revoked_at = ?
+       WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+      at,
+      userId,
+      at,
+    );
+  }
+  return rows;
 }
 
 export async function countActiveApiKeysForUser(
@@ -2116,10 +2267,15 @@ export async function queryApiKeys(
       conditions.push("ak.revoked_at IS NOT NULL");
     }
   }
+  if (options.expiringWithinSeconds !== undefined) {
+    const at = now();
+    conditions.push("ak.revoked_at IS NULL AND ak.expires_at > ? AND ak.expires_at <= ?");
+    params.push(at, at + options.expiringWithinSeconds * 1000);
+  }
   if (keyset.conditionSql) conditions.push(keyset.conditionSql);
 
   const rows = await db.all<ApiKeyQuerySqlRow>(
-    `SELECT ak.id, ak.user_id, ak.signing_kid, ak.audience, ak.label, ak.roles, ak.scopes, ak.ext,
+    `SELECT ak.id, ak.user_id, ak.signing_kid, ak.audience, ak.label, ak.roles, ak.groups, ak.scopes, ak.ext,
             ak.created_at, ak.expires_at, ak.revoked_at${keyset.selectSql}
      FROM api_keys ak
      ${whereClause(conditions)}

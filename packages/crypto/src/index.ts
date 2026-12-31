@@ -86,6 +86,10 @@ export interface AuditEventMacInput {
   ip: string | null;
   ua: string | null;
   createdAt: number;
+  /** Present on chained (v2) entries. Omitted on legacy pre-chaining rows. */
+  chainSeq?: number | null | undefined;
+  /** Previous entry's MAC or "genesis" when chainSeq is set. */
+  prevMac?: string | null | undefined;
 }
 
 function deriveAuditMacKey(secret: string): Buffer {
@@ -100,19 +104,32 @@ function deriveAuditMacKey(secret: string): Buffer {
   );
 }
 
-/** Compute an HMAC-SHA256 integrity tag over all fields of an audit event row. */
+/** Compute an HMAC-SHA256 integrity tag over an audit event row (chained when chainSeq is present). */
 export function computeAuditEventMac(secret: string, event: AuditEventMacInput): string {
   const key = deriveAuditMacKey(secret);
-  const payload = JSON.stringify([
-    event.id,
-    event.actor,
-    event.action,
-    event.target,
-    event.ip,
-    event.ua,
-    event.createdAt,
-  ]);
-  return createHmac("sha256", key).update(payload).digest("hex");
+  const fields =
+    event.chainSeq !== undefined && event.chainSeq !== null
+      ? [
+          event.id,
+          event.actor,
+          event.action,
+          event.target,
+          event.ip,
+          event.ua,
+          event.createdAt,
+          event.chainSeq,
+          event.prevMac ?? "genesis",
+        ]
+      : [
+          event.id,
+          event.actor,
+          event.action,
+          event.target,
+          event.ip,
+          event.ua,
+          event.createdAt,
+        ];
+  return createHmac("sha256", key).update(JSON.stringify(fields)).digest("hex");
 }
 
 /** A short name for the key behind an audit MAC. It says nothing about the key itself. */

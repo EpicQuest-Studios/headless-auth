@@ -7,9 +7,13 @@ import {
   verifyAuditEventMac,
 } from "@headless-auth/crypto";
 import {
+  countUnchainedAuditEvents,
+  getAuditChainState,
+  listChainedAuditEvents,
   queryAuditEvents,
   queryUsers,
   tableCounts,
+  withTx,
   type AuditEventRow,
   type UserQueryRow,
 } from "@headless-auth/db";
@@ -77,6 +81,8 @@ function auditIntegrity(row: AuditEventRow, macKey: string, keyId: string) {
     ip: row.ip,
     ua: row.ua,
     createdAt: row.created_at,
+    chainSeq: row.chain_seq,
+    prevMac: row.prev_mac,
   };
   return verifyAuditEventMac(macKey, event, row.integrity_mac)
     ? ("valid" as const)
@@ -139,6 +145,110 @@ export function adminRoutes(deps: AppDeps) {
     return c.json({
       events: page.rows.map((row) => auditDescriptor(row, macKey, keyId)),
       nextCursor: page.nextCursor,
+    });
+  });
+
+  app.get("/v1/audit/verify", async (c) => {
+    if (!authenticateOperator(c, deps).authorized) {
+      return c.json(err("unauthorized", "invalid operator token"), 401);
+    }
+    const { state, rows, unchained } = await withTx(deps.db, async (tx) => {
+      if (tx.dialect === "postgres") {
+        await tx.exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      }
+      const chainState = await getAuditChainState(tx);
+      const chainedRows = await listChainedAuditEvents(tx);
+      const unchainedCount = await countUnchainedAuditEvents(tx);
+      return { state: chainState, rows: chainedRows, unchained: unchainedCount };
+    });
+    const prunedThroughSeq = state?.pruned_through_seq ?? 0;
+    const expectedLastSeq = state?.last_seq ?? 0;
+    const expectedLastMac = state?.last_mac ?? null;
+
+    if (rows.length === 0 && expectedLastSeq === 0) {
+      return c.json({
+        status: "empty" as const,
+        checked: 0,
+        unchained,
+        otherKey: 0,
+        headSeq: null,
+        tailSeq: null,
+        prunedThroughSeq,
+        breaks: [],
+      });
+    }
+
+    const macKey = deps.env.JWKS_ENCRYPTION_KEY;
+    const keyId = auditMacKeyId(macKey);
+    const breaks: {
+      seq: number | null;
+      eventId: string | null;
+      reason:
+        | "invalid_mac"
+        | "missing_mac"
+        | "seq_gap"
+        | "prev_mac_mismatch"
+        | "head_mismatch"
+        | "tail_mismatch";
+    }[] = [];
+    let otherKey = 0;
+
+    if (rows.length === 0) {
+      if (expectedLastSeq > prunedThroughSeq) {
+        breaks.push({ seq: expectedLastSeq, eventId: null, reason: "tail_mismatch" });
+      }
+    } else {
+      const first = rows[0]!;
+      const expectedFirstSeq = prunedThroughSeq + 1;
+      const expectedFirstPrevMac =
+        prunedThroughSeq === 0 ? "genesis" : state?.pruned_through_mac ?? null;
+      if (first.chain_seq !== expectedFirstSeq || first.prev_mac !== expectedFirstPrevMac) {
+        breaks.push({ seq: first.chain_seq, eventId: first.id, reason: "head_mismatch" });
+      }
+
+      let prev: AuditEventRow | null = null;
+      for (const row of rows) {
+        if (prev !== null) {
+          if (row.chain_seq !== (prev.chain_seq ?? 0) + 1) {
+            breaks.push({ seq: row.chain_seq, eventId: row.id, reason: "seq_gap" });
+          }
+          if (row.prev_mac !== prev.integrity_mac) {
+            breaks.push({ seq: row.chain_seq, eventId: row.id, reason: "prev_mac_mismatch" });
+          }
+        }
+        const check = auditIntegrity(row, macKey, keyId);
+        if (check === "unauthenticated") {
+          breaks.push({ seq: row.chain_seq, eventId: row.id, reason: "missing_mac" });
+        } else if (check === "invalid") {
+          breaks.push({ seq: row.chain_seq, eventId: row.id, reason: "invalid_mac" });
+        } else if (check === "other_key") {
+          otherKey += 1;
+        }
+        prev = row;
+      }
+
+      const last = rows[rows.length - 1]!;
+      if (last.chain_seq !== expectedLastSeq || last.integrity_mac !== expectedLastMac) {
+        breaks.push({ seq: last.chain_seq, eventId: last.id, reason: "tail_mismatch" });
+      }
+    }
+
+    const status =
+      breaks.length > 0
+        ? ("broken" as const)
+        : otherKey > 0
+          ? ("other_key" as const)
+          : ("valid" as const);
+
+    return c.json({
+      status,
+      checked: rows.length,
+      unchained,
+      otherKey,
+      headSeq: rows[0]?.chain_seq ?? null,
+      tailSeq: rows[rows.length - 1]?.chain_seq ?? null,
+      prunedThroughSeq,
+      breaks,
     });
   });
 

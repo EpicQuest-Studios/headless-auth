@@ -210,3 +210,111 @@ export async function deleteAccount(
   }
   return json;
 }
+
+export interface AccountApiKeyDescriptor {
+  id: string;
+  sub: string;
+  audience: string;
+  signingKid: string;
+  label: string | null;
+  roles: string[];
+  groups: string[];
+  scopes: string[];
+  ext: Record<string, unknown>;
+  status: "active" | "expired" | "revoked";
+  createdAt: number;
+  expiresAt: number;
+  revokedAt: number | null;
+}
+
+export interface AccountApiKeyListResponse {
+  apiKeys: AccountApiKeyDescriptor[];
+  nextCursor: string | null;
+}
+
+export interface CreateAccountApiKeyOptions extends AccountRequestOptions {
+  label?: string | undefined;
+  roles?: string[] | undefined;
+  groups?: string[] | undefined;
+  inheritRoles?: boolean | undefined;
+  inheritGroups?: boolean | undefined;
+  expiresInSeconds?: number | undefined;
+}
+
+export interface AccountApiKeyCreatedResponse extends AccountApiKeyDescriptor {
+  token: string;
+  token_type: "Bearer";
+}
+
+export interface RevokeAccountApiKeyResponse {
+  ok: true;
+  id: string;
+  revokedAt: number;
+}
+
+/** List the signed-in account's own stateless API keys (requires `API_KEY_SELF_SERVICE_ENABLED`). */
+export async function listAccountApiKeys(
+  opts: AccountRequestOptions & {
+    limit?: number | undefined;
+    cursor?: string | undefined;
+    status?: "active" | "expired" | "revoked" | undefined;
+  },
+): Promise<AccountApiKeyListResponse> {
+  const params = new URLSearchParams();
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts.cursor !== undefined) params.set("cursor", opts.cursor);
+  if (opts.status !== undefined) params.set("status", opts.status);
+  const query = params.toString();
+  const res = await accountFetch(
+    opts,
+    "GET",
+    `/v1/inline/account/api-keys${query ? `?${query}` : ""}`,
+  );
+  const json = (await res.json().catch(() => ({}))) as AccountApiKeyListResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || !Array.isArray(json.apiKeys)) {
+    throw apiError(json, "Failed to list API keys");
+  }
+  return json;
+}
+
+/** Mint a stateless API key for the signed-in account. The token is returned once. */
+export async function createAccountApiKey(
+  opts: CreateAccountApiKeyOptions,
+): Promise<AccountApiKeyCreatedResponse> {
+  const body = {
+    ...(opts.label !== undefined ? { label: opts.label } : {}),
+    ...(opts.roles !== undefined ? { roles: opts.roles } : {}),
+    ...(opts.groups !== undefined ? { groups: opts.groups } : {}),
+    ...(opts.inheritRoles !== undefined ? { inherit_roles: opts.inheritRoles } : {}),
+    ...(opts.inheritGroups !== undefined ? { inherit_groups: opts.inheritGroups } : {}),
+    ...(opts.expiresInSeconds !== undefined ? { expires_in_seconds: opts.expiresInSeconds } : {}),
+  };
+  const res = await accountFetch(opts, "POST", "/v1/inline/account/api-keys", body);
+  const json = (await res.json().catch(() => ({}))) as AccountApiKeyCreatedResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || typeof json.token !== "string") {
+    throw apiError(json, "Failed to create API key");
+  }
+  return json;
+}
+
+/** Revoke one of the signed-in account's own API keys. */
+export async function revokeAccountApiKey(
+  opts: AccountRequestOptions & { keyId: string },
+): Promise<RevokeAccountApiKeyResponse> {
+  const res = await accountFetch(
+    opts,
+    "DELETE",
+    `/v1/inline/account/api-keys/${encodeURIComponent(opts.keyId)}`,
+  );
+  const json = (await res.json().catch(() => ({}))) as RevokeAccountApiKeyResponse & {
+    error?: { message?: string; code?: string };
+  };
+  if (!res.ok || json.ok !== true) {
+    throw apiError(json, "Failed to revoke API key");
+  }
+  return json;
+}

@@ -75,6 +75,10 @@ apiKeys:
   enabled: true
   defaultTtlSeconds: 86400
   maxTtlSeconds: 604800
+  maxPerUser: 10
+  selfServiceEnabled: true
+  selfServiceAudience: aegis:api
+  selfServiceMaxTtlSeconds: 86400
   audiences:
     - aegis:api
     - llm0:inference
@@ -139,6 +143,10 @@ telemetry:
       API_KEYS_ENABLED: true,
       API_KEY_DEFAULT_TTL_SECONDS: 86400,
       API_KEY_MAX_TTL_SECONDS: 604800,
+      API_KEY_MAX_PER_USER: 10,
+      API_KEY_SELF_SERVICE_ENABLED: true,
+      API_KEY_SELF_SERVICE_AUDIENCE: "aegis:api",
+      API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 86400,
       API_KEY_AUDIENCES: "aegis:api,llm0:inference",
       POW_ENABLED: true,
       POW_DIFFICULTY: 16,

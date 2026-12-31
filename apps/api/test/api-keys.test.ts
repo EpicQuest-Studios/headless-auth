@@ -1,20 +1,26 @@
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify, type JSONWebKeySet } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ACR_PASSWORD,
   ApiKeyCreateResponseSchema,
   ApiKeyDescriptorSchema,
   ApiKeyListResponseSchema,
+  ApiKeyRotateResponseSchema,
   JwksKeyListResponseSchema,
   RevokedApiKeyListResponseSchema,
   StatsResponseSchema,
   UserDescriptorSchema,
   UserListResponseSchema,
 } from "@headless-auth/contracts";
-import { API_KEY_TOKEN_TYP, signAssertion, uuidv7 } from "@headless-auth/crypto";
+import { API_KEY_TOKEN_TYP, newTotpSecret, sealSecret, signAssertion, uuidv7 } from "@headless-auth/crypto";
 import {
+  confirmTotpCredential,
   getApiKeyById,
+  getUserByPairwiseSub,
+  insertCredential,
   insertUser,
   pruneExpired,
+  upsertPendingTotpCredential,
 } from "@headless-auth/db";
 import { loadSigningKey } from "../src/lib/jwks.js";
 import { pairwiseSubForUser } from "../src/lib/user-resolution.js";
@@ -303,6 +309,7 @@ describe("stateless API keys and service accounts", () => {
           audience: "llm0:inference",
           label: "prod-secret-label-do-not-emit",
           roles: ["billing:read"],
+          groups: ["tenant:acme"],
           scopes: ["inference:chat", "inference:models", "inference:chat"],
           ext: { tenant: "acme", allowed_models: ["spanish-tutor"], rpm_limit: 60 },
         },
@@ -312,6 +319,7 @@ describe("stateless API keys and service accounts", () => {
       const minted = ApiKeyCreateResponseSchema.parse(await mintRes.json());
       expect(minted.id).toMatch(UUID_RE);
       expect(minted.roles).toEqual(["billing:read"]);
+      expect(minted.groups).toEqual(["tenant:acme"]);
       expect(minted.scopes).toEqual(["inference:chat", "inference:models"]);
       expect(minted.label).toBe("prod-secret-label-do-not-emit");
 
@@ -327,8 +335,9 @@ describe("stateless API keys and service accounts", () => {
         typ: API_KEY_TOKEN_TYP,
         issuer: h.env.API_ORIGIN,
         audience: "llm0:inference",
-        requiredClaims: ["exp", "iat", "sub", "jti"],
+        requiredClaims: ["exp", "iat", "nbf", "sub", "jti"],
       });
+      expect(payload.nbf).toBe(payload.iat);
       expect(payload.jti).toBe(minted.id);
       expect(payload.sub).toBe(sub);
       expect(payload.preferred_username).toBe("llm0-worker");
@@ -540,6 +549,23 @@ describe("stateless API keys and service accounts", () => {
         "user_suspended",
       );
 
+      // Reactivating sub1 does NOT restore k2, though new mints succeed.
+      const react = await h.app.request(`http://test.local/v1/users/${sub1}/reactivate`, {
+        method: "POST",
+        headers: opHeaders(h),
+      });
+      expect(react.status).toBe(200);
+      const k2AfterReact = ApiKeyDescriptorSchema.parse(
+        await (
+          await h.app.request(`http://test.local/v1/api-keys/${k2.id}`, {
+            headers: opHeaders(h),
+          })
+        ).json(),
+      );
+      expect(k2AfterReact.status).toBe("revoked");
+      const kAfterReact = await mint(sub1, "post-reactivate");
+      expect(kAfterReact.status).toBe("active");
+
       // Erasing sub2 scrubs k3 metadata, clears user_id, keeps tombstone in /v1/api-keys/revoked.
       const erase = await h.app.request(`http://test.local/v1/users/${sub2}`, {
         method: "DELETE",
@@ -552,6 +578,7 @@ describe("stateless API keys and service accounts", () => {
       expect(tombstone!.user_id).toBeNull();
       expect(tombstone!.label).toBeNull();
       expect(tombstone!.roles).toBe("[]");
+      expect(tombstone!.groups).toBe("[]");
       expect(tombstone!.scopes).toBe("[]");
       expect(tombstone!.ext).toBe("{}");
       expect(tombstone!.revoked_at).not.toBeNull();
@@ -675,6 +702,647 @@ describe("stateless API keys and service accounts", () => {
           audience: `${h.env.CLIENT_ID}:api`,
         }),
       ).resolves.toBeTruthy();
+    } finally {
+      await h.db.close();
+    }
+  });
+
+  it("defaults to least privilege, supports groups attenuation and inherit_*, and enforces API_KEY_MAX_PER_USER", async () => {
+    const h = await createTestHarness({
+      API_KEYS_ENABLED: true,
+      API_KEY_MAX_PER_USER: 2,
+    });
+    try {
+      const sub = await createServiceUser(h, "least-priv-worker");
+      await jsonRequest(h.app, "/v1/roles", { name: "reader" }, { headers: opHeaders(h) });
+      await jsonRequest(h.app, "/v1/roles", { name: "grp-role" }, { headers: opHeaders(h) });
+      await jsonRequest(h.app, "/v1/groups", { name: "team-a" }, { headers: opHeaders(h) });
+      await h.app.request("http://test.local/v1/groups/team-a/roles/grp-role", {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+      await h.app.request(`http://test.local/v1/users/${sub}/roles/reader`, {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+      await h.app.request(`http://test.local/v1/users/${sub}/groups/team-a`, {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+
+      const jwks = await loadJwks(h);
+
+      // Omitting roles and groups yields empty claims (least privilege).
+      const plain = ApiKeyCreateResponseSchema.parse(
+        await (
+          await jsonRequest(h.app, "/v1/api-keys", { sub }, { headers: opHeaders(h) })
+        ).json(),
+      );
+      expect(plain.roles).toEqual([]);
+      expect(plain.groups).toEqual([]);
+      const plainVerified = await jwtVerify(plain.token, jwks, {
+        typ: API_KEY_TOKEN_TYP,
+        issuer: h.env.API_ORIGIN,
+        audience: `${h.env.CLIENT_ID}:api`,
+        requiredClaims: ["exp", "iat", "nbf", "sub", "jti"],
+      });
+      expect(plainVerified.payload.nbf).toBe(plainVerified.payload.iat);
+      expect(plainVerified.payload.roles).toBeUndefined();
+      expect(plainVerified.payload.groups).toBeUndefined();
+
+      // Unassigned group is rejected with group_not_assigned.
+      const badGroup = await jsonRequest(
+        h.app,
+        "/v1/api-keys",
+        { sub, groups: ["team-nope"] },
+        { headers: opHeaders(h) },
+      );
+      expect(badGroup.status).toBe(400);
+      expect(((await badGroup.json()) as { error: { code: string } }).error.code).toBe(
+        "group_not_assigned",
+      );
+
+      // Mutual exclusion between explicit lists and inherit_* flags.
+      for (const payload of [
+        { sub, roles: ["reader"], inherit_roles: true },
+        { sub, groups: ["team-a"], inherit_groups: true },
+      ]) {
+        const res = await jsonRequest(h.app, "/v1/api-keys", payload, { headers: opHeaders(h) });
+        expect(res.status).toBe(400);
+      }
+
+      // inherit_roles + inherit_groups opt in to full effective snapshot.
+      const full = ApiKeyCreateResponseSchema.parse(
+        await (
+          await jsonRequest(
+            h.app,
+            "/v1/api-keys",
+            { sub, inherit_roles: true, inherit_groups: true },
+            { headers: opHeaders(h) },
+          )
+        ).json(),
+      );
+      expect(full.roles).toEqual(["grp-role", "reader"]);
+      expect(full.groups).toEqual(["team-a"]);
+
+      // Cap of 2 active keys enforced.
+      const overCap = await jsonRequest(h.app, "/v1/api-keys", { sub }, { headers: opHeaders(h) });
+      expect(overCap.status).toBe(409);
+      expect(((await overCap.json()) as { error: { code: string } }).error.code).toBe(
+        "api_key_limit_reached",
+      );
+
+      // Revoking one frees a slot.
+      const rev = await h.app.request(`http://test.local/v1/api-keys/${plain.id}`, {
+        method: "DELETE",
+        headers: opHeaders(h),
+      });
+      expect(rev.status).toBe(200);
+      const retry = await jsonRequest(h.app, "/v1/api-keys", { sub }, { headers: opHeaders(h) });
+      expect(retry.status).toBe(201);
+    } finally {
+      await h.db.close();
+    }
+  });
+
+  it("surgically auto-revokes API keys on RBAC removal across all 5 delete routes and supports bulk kill-switch", async () => {
+    const h = await createTestHarness({
+      API_KEYS_ENABLED: true,
+      EVENT_WEBHOOK_URL: HOOK_URL,
+      EVENT_WEBHOOK_SECRET: HOOK_SECRET,
+    });
+    const delivered: { type: string; sub: string | null; data?: Record<string, unknown> }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      delivered.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 200 });
+    });
+
+    try {
+      const sub1 = await createServiceUser(h, "rbac-svc-1");
+      const sub2 = await createServiceUser(h, "rbac-svc-2");
+
+      for (const r of ["r_direct", "r_a_inh", "r_b_inh", "r_del", "r_gdel_inh"]) {
+        await jsonRequest(h.app, "/v1/roles", { name: r }, { headers: opHeaders(h) });
+      }
+      for (const g of ["grp_a", "grp_b", "grp_del"]) {
+        await jsonRequest(h.app, "/v1/groups", { name: g }, { headers: opHeaders(h) });
+      }
+      await h.app.request("http://test.local/v1/groups/grp_a/roles/r_a_inh", {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+      await h.app.request("http://test.local/v1/groups/grp_b/roles/r_b_inh", {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+      await h.app.request("http://test.local/v1/groups/grp_del/roles/r_gdel_inh", {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+      for (const r of ["r_direct", "r_del"]) {
+        await h.app.request(`http://test.local/v1/users/${sub1}/roles/${r}`, {
+          method: "PUT",
+          headers: opHeaders(h),
+        });
+      }
+      for (const g of ["grp_a", "grp_b", "grp_del"]) {
+        await h.app.request(`http://test.local/v1/users/${sub1}/groups/${g}`, {
+          method: "PUT",
+          headers: opHeaders(h),
+        });
+      }
+      await h.app.request(`http://test.local/v1/users/${sub2}/groups/grp_b`, {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+
+      const mint = async (sub: string, body: Record<string, unknown>) => {
+        const res = await jsonRequest(h.app, "/v1/api-keys", { sub, ...body }, { headers: opHeaders(h) });
+        expect(res.status).toBe(201);
+        return ApiKeyCreateResponseSchema.parse(await res.json());
+      };
+      const statusOf = async (id: string) =>
+        ApiKeyDescriptorSchema.parse(
+          await (
+            await h.app.request(`http://test.local/v1/api-keys/${id}`, { headers: opHeaders(h) })
+          ).json(),
+        ).status;
+
+      const kPlain = await mint(sub1, {});
+      const kDirect = await mint(sub1, { roles: ["r_direct"] });
+      const kGrpA = await mint(sub1, { groups: ["grp_a"] });
+      const kInhA = await mint(sub1, { roles: ["r_a_inh"] });
+      const kInhB1 = await mint(sub1, { roles: ["r_b_inh"] });
+      const kInhB2 = await mint(sub2, { roles: ["r_b_inh"] });
+      const kGrpB1 = await mint(sub1, { groups: ["grp_b"] });
+      const kDelRole = await mint(sub1, { roles: ["r_del"] });
+      const kDelGrp = await mint(sub1, { groups: ["grp_del"] });
+      const kDelGrpInh = await mint(sub1, { roles: ["r_gdel_inh"] });
+
+      // 1. DELETE /v1/users/:sub/roles/:name
+      expect(
+        (
+          await h.app.request(`http://test.local/v1/users/${sub1}/roles/r_direct`, {
+            method: "DELETE",
+            headers: opHeaders(h),
+          })
+        ).status,
+      ).toBe(200);
+      expect(await statusOf(kDirect.id)).toBe("revoked");
+      expect(await statusOf(kPlain.id)).toBe("active");
+
+      // 2. DELETE /v1/users/:sub/groups/:name
+      expect(
+        (
+          await h.app.request(`http://test.local/v1/users/${sub1}/groups/grp_a`, {
+            method: "DELETE",
+            headers: opHeaders(h),
+          })
+        ).status,
+      ).toBe(200);
+      expect(await statusOf(kGrpA.id)).toBe("revoked");
+      expect(await statusOf(kInhA.id)).toBe("revoked");
+      expect(await statusOf(kGrpB1.id)).toBe("active");
+
+      // 3. DELETE /v1/groups/:name/roles/:role
+      expect(
+        (
+          await h.app.request("http://test.local/v1/groups/grp_b/roles/r_b_inh", {
+            method: "DELETE",
+            headers: opHeaders(h),
+          })
+        ).status,
+      ).toBe(200);
+      expect(await statusOf(kInhB1.id)).toBe("revoked");
+      expect(await statusOf(kInhB2.id)).toBe("revoked");
+      expect(await statusOf(kGrpB1.id)).toBe("active");
+
+      // 4. DELETE /v1/roles/:name
+      expect(
+        (
+          await h.app.request("http://test.local/v1/roles/r_del", {
+            method: "DELETE",
+            headers: opHeaders(h),
+          })
+        ).status,
+      ).toBe(200);
+      expect(await statusOf(kDelRole.id)).toBe("revoked");
+      expect(await statusOf(kPlain.id)).toBe("active");
+
+      // 5. DELETE /v1/groups/:name
+      expect(
+        (
+          await h.app.request("http://test.local/v1/groups/grp_del", {
+            method: "DELETE",
+            headers: opHeaders(h),
+          })
+        ).status,
+      ).toBe(200);
+      expect(await statusOf(kDelGrp.id)).toBe("revoked");
+      expect(await statusOf(kDelGrpInh.id)).toBe("revoked");
+      expect(await statusOf(kPlain.id)).toBe("active");
+
+      // Verify webhooks carry reason: "rbac_changed" and revoked feed includes all 8.
+      await vi.waitFor(() =>
+        expect(
+          delivered.filter(
+            (e) => e.type === "api_key.revoked" && e.data?.reason === "rbac_changed",
+          ).length,
+        ).toBe(8),
+      );
+      const revFeed = RevokedApiKeyListResponseSchema.parse(
+        await (
+          await h.app.request("http://test.local/v1/api-keys/revoked", { headers: opHeaders(h) })
+        ).json(),
+      );
+      expect(new Set(revFeed.revoked.map((r) => r.jti))).toEqual(
+        new Set([
+          kDirect.id,
+          kGrpA.id,
+          kInhA.id,
+          kInhB1.id,
+          kInhB2.id,
+          kDelRole.id,
+          kDelGrp.id,
+          kDelGrpInh.id,
+        ]),
+      );
+
+      // Bulk kill-switch revokes only sub1's remaining active keys (kPlain, kGrpB1).
+      const sub2Extra = await mint(sub2, {});
+      const killRes = await h.app.request(`http://test.local/v1/users/${sub1}/api-keys`, {
+        method: "DELETE",
+        headers: opHeaders(h),
+      });
+      expect(killRes.status).toBe(200);
+      expect((await killRes.json()) as { revoked: number }).toMatchObject({ ok: true, revoked: 2 });
+      expect(await statusOf(kPlain.id)).toBe("revoked");
+      expect(await statusOf(kGrpB1.id)).toBe("revoked");
+      expect(await statusOf(sub2Extra.id)).toBe("active");
+    } finally {
+      await h.db.close();
+    }
+  });
+
+  it("rotates API keys with overlap or revoke_old at cap, guards stale RBAC, and reports expiry warnings", async () => {
+    const h = await createTestHarness({
+      API_KEYS_ENABLED: true,
+      API_KEY_MAX_PER_USER: 2,
+      API_KEY_MAX_TTL_SECONDS: 30 * 24 * 60 * 60,
+    });
+    try {
+      const sub = await createServiceUser(h, "rotate-svc");
+      await jsonRequest(h.app, "/v1/roles", { name: "reader" }, { headers: opHeaders(h) });
+      await jsonRequest(h.app, "/v1/groups", { name: "team" }, { headers: opHeaders(h) });
+      await h.app.request(`http://test.local/v1/users/${sub}/roles/reader`, {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+      await h.app.request(`http://test.local/v1/users/${sub}/groups/team`, {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+
+      const k1 = ApiKeyCreateResponseSchema.parse(
+        await (
+          await jsonRequest(
+            h.app,
+            "/v1/api-keys",
+            {
+              sub,
+              label: "k1",
+              roles: ["reader"],
+              groups: ["team"],
+              scopes: ["read"],
+              ext: { env: "prod" },
+              expires_in_seconds: 3_600,
+            },
+            { headers: opHeaders(h) },
+          )
+        ).json(),
+      );
+      const k2 = ApiKeyCreateResponseSchema.parse(
+        await (
+          await jsonRequest(
+            h.app,
+            "/v1/api-keys",
+            { sub, label: "k2", expires_in_seconds: 15 * 24 * 60 * 60 },
+            { headers: opHeaders(h) },
+          )
+        ).json(),
+      );
+
+      // Overlap rotation hits cap.
+      const overlapAtCap = await jsonRequest(
+        h.app,
+        `/v1/api-keys/${k1.id}/rotate`,
+        {},
+        { headers: opHeaders(h) },
+      );
+      expect(overlapAtCap.status).toBe(409);
+      expect(((await overlapAtCap.json()) as { error: { code: string } }).error.code).toBe(
+        "api_key_limit_reached",
+      );
+
+      // revoke_old: true succeeds even at cap and preserves attributes.
+      const rotSwapRes = await jsonRequest(
+        h.app,
+        `/v1/api-keys/${k1.id}/rotate`,
+        { revoke_old: true, expires_in_seconds: 7_200 },
+        { headers: opHeaders(h) },
+      );
+      expect(rotSwapRes.status).toBe(201);
+      const rotSwap = ApiKeyRotateResponseSchema.parse(await rotSwapRes.json());
+      expect(rotSwap.previousKey.id).toBe(k1.id);
+      expect(rotSwap.previousKey.status).toBe("revoked");
+      expect(rotSwap.key.roles).toEqual(["reader"]);
+      expect(rotSwap.key.groups).toEqual(["team"]);
+      expect(rotSwap.key.scopes).toEqual(["read"]);
+      expect(rotSwap.key.ext).toEqual({ env: "prod" });
+      expect(rotSwap.key.label).toBe("k1");
+
+      // Rotating a revoked key returns 409; non-UUID returns 404.
+      expect(
+        (
+          await jsonRequest(h.app, `/v1/api-keys/${k1.id}/rotate`, {}, { headers: opHeaders(h) })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await jsonRequest(h.app, "/v1/api-keys/not-a-uuid/rotate", {}, { headers: opHeaders(h) })
+        ).status,
+      ).toBe(404);
+
+      // expiring_within_seconds filter + stats + metrics gauge.
+      const expiring = ApiKeyListResponseSchema.parse(
+        await (
+          await h.app.request("http://test.local/v1/api-keys?expiring_within_seconds=10800", {
+            headers: opHeaders(h),
+          })
+        ).json(),
+      );
+      expect(expiring.apiKeys.map((k) => k.id)).toEqual([rotSwap.key.id]);
+      const stats = StatsResponseSchema.parse(
+        await (
+          await h.app.request("http://test.local/v1/stats", { headers: opHeaders(h) })
+        ).json(),
+      );
+      expect(stats.counts.api_keys_expiring_7d).toBe(1);
+      const metrics = await (
+        await h.app.request("http://test.local/metrics", { headers: opHeaders(h) })
+      ).text();
+      expect(metrics).toContain("headless_auth_api_keys_expiring_7d_total 1");
+
+      // Revoke k2 and verify overlap rotation works under cap.
+      await h.app.request(`http://test.local/v1/api-keys/${k2.id}`, {
+        method: "DELETE",
+        headers: opHeaders(h),
+      });
+      const overlapRes = await jsonRequest(
+        h.app,
+        `/v1/api-keys/${rotSwap.key.id}/rotate`,
+        { label: "k1-next" },
+        { headers: opHeaders(h) },
+      );
+      expect(overlapRes.status).toBe(201);
+      const overlap = ApiKeyRotateResponseSchema.parse(await overlapRes.json());
+      expect(overlap.previousKey.status).toBe("active");
+      expect(overlap.key.label).toBe("k1-next");
+
+      // Defensive stale-RBAC check during rotate.
+      await h.db.run(
+        "UPDATE api_keys SET roles = ? WHERE id = ?",
+        JSON.stringify(["ghost-role"]),
+        overlap.key.id,
+      );
+      const staleRole = await jsonRequest(
+        h.app,
+        `/v1/api-keys/${overlap.key.id}/rotate`,
+        {},
+        { headers: opHeaders(h) },
+      );
+      expect(staleRole.status).toBe(400);
+      expect(((await staleRole.json()) as { error: { code: string } }).error.code).toBe(
+        "role_not_assigned",
+      );
+
+      await h.db.run(
+        "UPDATE api_keys SET roles = '[]', groups = ? WHERE id = ?",
+        JSON.stringify(["ghost-group"]),
+        overlap.key.id,
+      );
+      const staleGroup = await jsonRequest(
+        h.app,
+        `/v1/api-keys/${overlap.key.id}/rotate`,
+        {},
+        { headers: opHeaders(h) },
+      );
+      expect(staleGroup.status).toBe(400);
+      expect(((await staleGroup.json()) as { error: { code: string } }).error.code).toBe(
+        "group_not_assigned",
+      );
+    } finally {
+      await h.db.close();
+    }
+  });
+
+  it("supports opt-in self-service human API keys behind account_token, MFA, and strong sign-in checks", async () => {
+    // 1. Feature gate when API_KEY_SELF_SERVICE_ENABLED is false.
+    const hOff = await createTestHarness({
+      API_KEYS_ENABLED: true,
+      API_KEY_SELF_SERVICE_ENABLED: false,
+    });
+    try {
+      const userId = uuidv7();
+      const sub = pairwiseSubForUser(hOff, userId);
+      await insertUser(hOff.db, { id: userId, pairwiseSub: sub, kind: "human", username: "alice" });
+      const tok = await mintAccountToken(hOff, { sub });
+      for (const [method, path] of [
+        ["GET", "/v1/inline/account/api-keys"],
+        ["POST", "/v1/inline/account/api-keys"],
+        ["DELETE", "/v1/inline/account/api-keys/00000000-0000-0000-0000-000000000000"],
+      ] as const) {
+        const unauth = await hOff.app.request(`http://test.local${path}`, { method });
+        expect(unauth.status).toBe(401);
+        const disabled = await hOff.app.request(`http://test.local${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${tok}`,
+            ...(method === "POST" ? { "content-type": "application/json" } : {}),
+          },
+          ...(method === "POST" ? { body: JSON.stringify({}) } : {}),
+        });
+        expect(disabled.status).toBe(404);
+        expect(((await disabled.json()) as { error: { code: string } }).error.code).toBe(
+          "feature_disabled",
+        );
+      }
+    } finally {
+      await hOff.db.close();
+    }
+
+    // 2. Full self-service lifecycle.
+    const h = await createTestHarness({
+      API_KEYS_ENABLED: true,
+      API_KEY_AUDIENCES: "app:user",
+      API_KEY_SELF_SERVICE_ENABLED: true,
+      API_KEY_SELF_SERVICE_AUDIENCE: "app:user",
+      API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 7_200,
+    });
+    try {
+      const discovery = (await (
+        await h.app.request("http://test.local/.well-known/openid-configuration")
+      ).json()) as { api_key_self_service_enabled?: boolean };
+      expect(discovery.api_key_self_service_enabled).toBe(true);
+
+      const aliceId = uuidv7();
+      const aliceSub = pairwiseSubForUser(h, aliceId);
+      await insertUser(h.db, { id: aliceId, pairwiseSub: aliceSub, kind: "human", username: "alice" });
+      const bobId = uuidv7();
+      const bobSub = pairwiseSubForUser(h, bobId);
+      await insertUser(h.db, { id: bobId, pairwiseSub: bobSub, kind: "human", username: "bob" });
+
+      await jsonRequest(h.app, "/v1/groups", { name: "team" }, { headers: opHeaders(h) });
+      await h.app.request(`http://test.local/v1/users/${aliceSub}/groups/team`, {
+        method: "PUT",
+        headers: opHeaders(h),
+      });
+
+      const aliceTok = await mintAccountToken(h, { sub: aliceSub });
+      const bobTok = await mintAccountToken(h, { sub: bobSub });
+
+      // Forbidden fields rejected with 400.
+      for (const badBody of [
+        { sub: bobSub },
+        { audience: "admin:all" },
+        { scopes: ["write:all"] },
+        { ext: { plan: "enterprise" } },
+        { expires_in_seconds: 7_201 },
+      ]) {
+        const res = await jsonRequest(h.app, "/v1/inline/account/api-keys", badBody, {
+          headers: { authorization: `Bearer ${aliceTok}` },
+        });
+        expect(res.status, JSON.stringify(badBody)).toBe(400);
+      }
+
+      // Alice mints with explicit group attenuation.
+      const mintRes = await jsonRequest(
+        h.app,
+        "/v1/inline/account/api-keys",
+        { label: "laptop-cli", groups: ["team"], expires_in_seconds: 3_600 },
+        { headers: { authorization: `Bearer ${aliceTok}` } },
+      );
+      expect(mintRes.status).toBe(201);
+      const created = ApiKeyCreateResponseSchema.parse(await mintRes.json());
+      expect(created.audience).toBe("app:user");
+      expect(created.roles).toEqual([]);
+      expect(created.groups).toEqual(["team"]);
+      expect(created.scopes).toEqual([]);
+      expect(created.ext).toEqual({});
+
+      const jwks = await loadJwks(h);
+      const verified = await jwtVerify(created.token, jwks, {
+        typ: API_KEY_TOKEN_TYP,
+        issuer: h.env.API_ORIGIN,
+        audience: "app:user",
+        requiredClaims: ["exp", "iat", "nbf", "sub", "jti"],
+      });
+      expect(verified.payload.nbf).toBe(verified.payload.iat);
+      expect(verified.payload.groups).toEqual(["team"]);
+      expect(verified.payload.scope).toBeUndefined();
+      expect(verified.payload.ext).toBeUndefined();
+
+      // Cross-user isolation: Bob cannot list or delete Alice's key.
+      const bobList = ApiKeyListResponseSchema.parse(
+        await (
+          await h.app.request("http://test.local/v1/inline/account/api-keys", {
+            headers: { authorization: `Bearer ${bobTok}` },
+          })
+        ).json(),
+      );
+      expect(bobList.apiKeys).toEqual([]);
+      expect(
+        (
+          await h.app.request(`http://test.local/v1/inline/account/api-keys/${created.id}`, {
+            method: "DELETE",
+            headers: { authorization: `Bearer ${bobTok}` },
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await h.app.request("http://test.local/v1/inline/account/api-keys/not-a-uuid", {
+            method: "DELETE",
+            headers: { authorization: `Bearer ${aliceTok}` },
+          })
+        ).status,
+      ).toBe(404);
+
+      // Strong sign-in check: password-only token refused when passkey exists.
+      await insertCredential(h.db, {
+        id: uuidv7(),
+        userId: aliceId,
+        credentialId: "cred-alice-1",
+        publicKey: new Uint8Array([1, 2, 3]),
+        counter: 0,
+      });
+      const alicePwdTok = await mintAccountToken(h, {
+        sub: aliceSub,
+        acr: ACR_PASSWORD,
+        amr: ["pwd"],
+      });
+      const weakMint = await jsonRequest(
+        h.app,
+        "/v1/inline/account/api-keys",
+        { label: "weak" },
+        { headers: { authorization: `Bearer ${alicePwdTok}` } },
+      );
+      expect(weakMint.status).toBe(403);
+      expect(((await weakMint.json()) as { error: { code: string } }).error.code).toBe(
+        "reauth_required",
+      );
+
+      // MFA check: password-only token refused when TOTP is confirmed; pwd+mfa succeeds.
+      const aliceUser = await getUserByPairwiseSub(h.db, aliceSub);
+      expect(aliceUser).toBeDefined();
+      const bobTotpSecret = sealSecret(newTotpSecret(), h.env.JWKS_ENCRYPTION_KEY);
+      await upsertPendingTotpCredential(h.db, { userId: bobId, secret: bobTotpSecret });
+      await confirmTotpCredential(h.db, bobId, bobTotpSecret, 1);
+      const bobPwdTok = await mintAccountToken(h, {
+        sub: bobSub,
+        acr: ACR_PASSWORD,
+        amr: ["pwd"],
+      });
+      const noMfa = await jsonRequest(
+        h.app,
+        "/v1/inline/account/api-keys",
+        { label: "no-mfa" },
+        { headers: { authorization: `Bearer ${bobPwdTok}` } },
+      );
+      expect(noMfa.status).toBe(403);
+      expect(((await noMfa.json()) as { error: { code: string } }).error.code).toBe(
+        "reauth_required",
+      );
+
+      const bobMfaTok = await mintAccountToken(h, {
+        sub: bobSub,
+        acr: ACR_PASSWORD,
+        amr: ["pwd", "mfa"],
+      });
+      const withMfa = await jsonRequest(
+        h.app,
+        "/v1/inline/account/api-keys",
+        { label: "with-mfa" },
+        { headers: { authorization: `Bearer ${bobMfaTok}` } },
+      );
+      expect(withMfa.status).toBe(201);
+
+      // Alice deletes her own key.
+      const delOwn = await h.app.request(
+        `http://test.local/v1/inline/account/api-keys/${created.id}`,
+        { method: "DELETE", headers: { authorization: `Bearer ${aliceTok}` } },
+      );
+      expect(delOwn.status).toBe(200);
     } finally {
       await h.db.close();
     }

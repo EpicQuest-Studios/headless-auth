@@ -773,7 +773,10 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
       const defaults = envSchema.parse(base);
       expect(defaults.API_KEYS_ENABLED).toBe(false);
       expect(defaults.API_KEY_DEFAULT_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
-      expect(defaults.API_KEY_MAX_TTL_SECONDS).toBe(365 * 24 * 60 * 60);
+      expect(defaults.API_KEY_MAX_TTL_SECONDS).toBe(90 * 24 * 60 * 60);
+      expect(defaults.API_KEY_MAX_PER_USER).toBe(25);
+      expect(defaults.API_KEY_SELF_SERVICE_ENABLED).toBe(false);
+      expect(defaults.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
       expect(parseApiKeyAudiences(defaults.API_KEY_AUDIENCES, defaults.CLIENT_ID)).toEqual([
         "default:api",
       ]);
@@ -790,10 +793,51 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
       expect(
         envSchema.safeParse({
           ...base,
+          API_KEY_MAX_TTL_SECONDS: 31_536_001,
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
           API_KEY_DEFAULT_TTL_SECONDS: 7200,
           API_KEY_MAX_TTL_SECONDS: 3600,
         }).success,
       ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEY_SELF_SERVICE_ENABLED: true,
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEYS_ENABLED: true,
+          API_KEY_SELF_SERVICE_ENABLED: true,
+          API_KEY_AUDIENCES: "aegis:api",
+          API_KEY_SELF_SERVICE_AUDIENCE: "other:api",
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEYS_ENABLED: true,
+          API_KEY_SELF_SERVICE_ENABLED: true,
+          API_KEY_MAX_TTL_SECONDS: 7200,
+          API_KEY_DEFAULT_TTL_SECONDS: 3600,
+          API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 86400,
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEYS_ENABLED: true,
+          API_KEY_SELF_SERVICE_ENABLED: true,
+          API_KEY_AUDIENCES: "aegis:api",
+          API_KEY_SELF_SERVICE_AUDIENCE: "aegis:api",
+          API_KEY_MAX_PER_USER: 5,
+        }).success,
+      ).toBe(true);
       expect(
         envSchema.safeParse({ ...base, CLIENT_ID: "my-app", API_KEY_AUDIENCES: "my-app" }).success,
       ).toBe(false);

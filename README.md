@@ -1,8 +1,9 @@
 # headless-auth
 
-headless-auth is a sign-in service that you host yourself. It gives your web app passkeys
-and, if you turn them on, passwords, emailed codes and TOTP. Your users sign in on your own
-pages: there are no redirects to another site.
+headless-auth is a sign-in and service-identity service that you host yourself. It gives
+your web app passkeys and, if you turn them on, passwords, emailed codes and TOTP — and
+gives API-only services [stateless ES256 API keys and service accounts](docs/api-keys.md).
+Your users sign in on your own pages: there are no redirects to another site.
 
 It is one container for one application, open source under [Apache-2.0](LICENSE). It stores
 its data in SQLite, or in PostgreSQL when you run several instances, and needs nothing else.

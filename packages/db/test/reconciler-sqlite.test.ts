@@ -170,6 +170,18 @@ describe("SQLite schema reconciliation", () => {
       const tables = await tableNames(db);
       expect(tables).toContain("webauthn_credentials");
       expect(tables).toContain("api_keys");
+      expect(tables).toContain("audit_chain_state");
+
+      const apiKeyColumns = await db.all<{ name: string }>(
+        "SELECT name FROM pragma_table_info('api_keys')",
+      );
+      expect(apiKeyColumns.map((column) => column.name)).toContain("groups");
+
+      const auditColumns = await db.all<{ name: string }>(
+        "SELECT name FROM pragma_table_info('audit_events')",
+      );
+      expect(auditColumns.map((column) => column.name)).toContain("chain_seq");
+      expect(auditColumns.map((column) => column.name)).toContain("prev_mac");
 
       const user = await db.get<{
         username: string;
@@ -186,9 +198,15 @@ describe("SQLite schema reconciliation", () => {
         account_token_epoch: 0,
       });
       const audit = await db.get(
-        "SELECT action, integrity_mac, integrity_key_id FROM audit_events WHERE id = 'e1'",
+        "SELECT action, integrity_mac, integrity_key_id, chain_seq, prev_mac FROM audit_events WHERE id = 'e1'",
       );
-      expect(audit).toEqual({ action: "boot", integrity_mac: null, integrity_key_id: null });
+      expect(audit).toEqual({
+        action: "boot",
+        integrity_mac: null,
+        integrity_key_id: null,
+        chain_seq: null,
+        prev_mac: null,
+      });
     } finally {
       await db.close();
     }

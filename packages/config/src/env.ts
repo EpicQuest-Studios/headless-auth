@@ -207,14 +207,26 @@ export const envSchema = z
       .number()
       .int()
       .min(60)
-      .max(157_680_000)
+      .max(31_536_000)
       .default(30 * 24 * 60 * 60),
     API_KEY_MAX_TTL_SECONDS: z.coerce
       .number()
       .int()
       .min(60)
-      .max(157_680_000)
-      .default(365 * 24 * 60 * 60),
+      .max(31_536_000)
+      .default(90 * 24 * 60 * 60),
+    API_KEY_MAX_PER_USER: z.coerce.number().int().min(1).max(1000).default(25),
+    API_KEY_SELF_SERVICE_ENABLED: envBoolean(false),
+    API_KEY_SELF_SERVICE_AUDIENCE: z.preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.string().min(1).max(256).optional(),
+    ),
+    API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(31_536_000)
+      .default(30 * 24 * 60 * 60),
     API_KEY_AUDIENCES: z.preprocess(
       (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
       z.string().min(1).max(2048).optional(),
@@ -389,11 +401,40 @@ export const envSchema = z
           });
         }
       }
+      if (
+        val.API_KEY_SELF_SERVICE_AUDIENCE !== undefined &&
+        !apiKeyAudiences.includes(val.API_KEY_SELF_SERVICE_AUDIENCE)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["API_KEY_SELF_SERVICE_AUDIENCE"],
+          message: "API_KEY_SELF_SERVICE_AUDIENCE must be included in API_KEY_AUDIENCES",
+        });
+      }
     } catch (err) {
       ctx.addIssue({
         code: "custom",
         path: ["API_KEY_AUDIENCES"],
         message: err instanceof Error ? err.message : "invalid API_KEY_AUDIENCES",
+      });
+    }
+
+    if (val.API_KEY_SELF_SERVICE_ENABLED && !val.API_KEYS_ENABLED) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["API_KEY_SELF_SERVICE_ENABLED"],
+        message: "API_KEY_SELF_SERVICE_ENABLED requires API_KEYS_ENABLED=true",
+      });
+    }
+    if (
+      val.API_KEY_SELF_SERVICE_ENABLED &&
+      val.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS > val.API_KEY_MAX_TTL_SECONDS
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["API_KEY_SELF_SERVICE_MAX_TTL_SECONDS"],
+        message:
+          "API_KEY_SELF_SERVICE_MAX_TTL_SECONDS must be less than or equal to API_KEY_MAX_TTL_SECONDS",
       });
     }
 

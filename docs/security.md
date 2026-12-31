@@ -13,10 +13,15 @@ Found a vulnerability? [Report it privately](../SECURITY.md).
 - Inline ceremony completion requires the opaque `bindToken` returned by the options call.
 - Rotate `APP_SUB_PEPPER` only with a migration plan: it changes pairwise subjects. Changing `JWKS_ENCRYPTION_KEY` makes the stored private JWKS key undecryptable; rotating it requires regenerating the signing keypair. [docs/secret-rotation.md](secret-rotation.md) has the step-by-step procedures.
 - The service is single-tenant by design. Use one deployment per relying-party application: SQLite for a single pod, PostgreSQL when scaling horizontally across multiple pods.
+- Stateless API keys (`typ: "api_key+jwt"`) are bearer JWTs with no sender-constraining (no DPoP or mTLS `cnf` binding). Keep `API_KEY_AUDIENCES` distinct from `CLIENT_ID`, enforce `typ`/`aud`/`nbf`/`exp` at the verifying API, use least-privilege `roles`/`groups` defaults, and subscribe to `api_key.revoked` webhooks or poll `GET /v1/api-keys/revoked`.
 
 ## What the audit log can prove
 
-Every entry is signed with a key derived from `JWKS_ENCRYPTION_KEY`. `GET /v1/audit` checks the signature and reports it as `integrity`:
+Every entry is signed with a key derived from `JWKS_ENCRYPTION_KEY` and chained to the
+previous entry (`chain_seq`, `prev_mac`). `GET /v1/audit` checks each entry's signature
+and reports it as `integrity`, while `GET /v1/audit/verify` walks the chain from genesis
+(or the janitor's `pruned_through_seq`) to the tail to detect **tampering, mid-log
+deletions, reordering, and head/tail truncation**:
 
 | `integrity` | Meaning |
 | --- | --- |

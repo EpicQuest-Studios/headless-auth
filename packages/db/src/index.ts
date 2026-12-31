@@ -19,6 +19,7 @@ export * from "./queries.js";
 export type {
   ApiKeyRow,
   AssertionRow,
+  AuditChainStateRow,
   AuditEventRow,
   AuthRequestRow,
   AuthorizationCodeRow,

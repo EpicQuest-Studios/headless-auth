@@ -190,8 +190,21 @@ headlessauthctl invites create --label "launch cohort" --expires-in 86400
 headlessauthctl invites list --status active --order asc
 headlessauthctl invites revoke INVITE_ID
 headlessauthctl audit list --action role.created --actor operator --target role:admin --from 1700000000000 --to 1700001000000 --order desc
+headlessauthctl audit verify
+
+# Stateless API keys and service accounts (when API_KEYS_ENABLED=true)
+headlessauthctl users create --kind service --username billing-worker
+headlessauthctl users list --kind service
+headlessauthctl api-keys create billing-worker --audience my-api:inference --roles reader --groups tenant-acme --scopes inference:chat --ext '{"tenant":"acme"}'
+headlessauthctl api-keys list --expiring-within 604800
+headlessauthctl api-keys get KEY_ID
+headlessauthctl api-keys rotate KEY_ID --revoke-old
+headlessauthctl api-keys revoke KEY_ID
+headlessauthctl api-keys revoke-user billing-worker
+headlessauthctl api-keys revoked --since 1700000000000
+headlessauthctl jwks retire OLD_KID --force
 ```
 
-**What can't be undone needs a yes.** `users erase`, `users revoke-credential`, `users reset-totp`, `account delete`, `account revoke`, `roles delete`, `groups delete`, `invites revoke` and `jwks retire` name what they are about to delete, and on which service, and wait for `y`. In a script there is nobody to ask, so add `--yes`. Without it they change nothing and end with exit code 2.
+**What can't be undone needs a yes.** `users erase`, `users revoke-credential`, `users reset-totp`, `api-keys revoke`, `api-keys revoke-user`, `account delete`, `account revoke`, `roles delete`, `groups delete`, `invites revoke` and `jwks retire` name what they are about to delete, and on which service, and wait for `y`. In a script there is nobody to ask, so add `--yes`. Without it they change nothing and end with exit code 2.
 
 User arguments may be a pairwise sub, username, or verified email (`users get` and `users verify-email --sub` take the literal pairwise sub). The Go client covers the complete operator/RP-management surface: health, readiness, OIDC discovery, public JWKS, Prometheus metrics, stats, paginated users, user resolution and per-sub descriptors, credential list/revoke, RP-authenticated password set and email verification start, GDPR erasure, all role/group/user assignment endpoints, invites, audit search, and the `/v1/inline/account/*` self-service endpoints via `account` (bearer account token).

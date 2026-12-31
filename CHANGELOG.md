@@ -26,14 +26,33 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 ### Added
 
 - **Stateless ES256 API keys and service accounts (opt-in):** set `API_KEYS_ENABLED=true`
-  (plus optional `API_KEY_DEFAULT_TTL_SECONDS`, `API_KEY_MAX_TTL_SECONDS`, and
-  `API_KEY_AUDIENCES`, default `<CLIENT_ID>:api`) to mint bare compact `api_key+jwt`
-  tokens via operator-authenticated `POST /v1/api-keys`, inspect metadata with
-  `GET /v1/api-keys` and `GET /v1/api-keys/:id`, revoke with `DELETE /v1/api-keys/:id`,
-  and poll unexpired revocations (including suspended and erased-user tombstones) at
-  `GET /v1/api-keys/revoked`. Each key uses a unified UUIDv7 `id === jti`, supports
-  attenuated RBAC `roles`, RFC 9068 space-delimited `scope`, and bounded `ext` claims,
-  and never stores or logs raw tokens.
+  (defaults: `API_KEY_DEFAULT_TTL_SECONDS=2592000` [30 d], `API_KEY_MAX_TTL_SECONDS=7776000`
+  [90 d, hard ceiling 365 d], `API_KEY_MAX_PER_USER=25`, `API_KEY_AUDIENCES=<CLIENT_ID>:api`)
+  to mint bare compact `api_key+jwt` tokens (`nbf`/`iat`/`exp`) via operator-authenticated
+  `POST /v1/api-keys`, inspect metadata with `GET /v1/api-keys` (supports
+  `?expiring_within_seconds=<n>`) and `GET /v1/api-keys/:id`, rotate with
+  `POST /v1/api-keys/:id/rotate` (`revoke_old` optional), revoke with
+  `DELETE /v1/api-keys/:id` or bulk `DELETE /v1/users/:sub/api-keys`, and poll unexpired
+  revocations (including suspended and erased-user tombstones) at `GET /v1/api-keys/revoked`.
+  Each key uses a unified UUIDv7 `id === jti`, defaults to least-privilege empty `roles`
+  and `groups` (pass explicit subsets or opt into `inherit_roles: true` /
+  `inherit_groups: true`), supports RFC 9068 space-delimited `scope` and bounded `ext`
+  policy claims, and never stores or logs raw tokens. Removing a role or group
+  surgically auto-revokes affected keys in the same transaction (`reason: "rbac_changed"`).
+  Suspending a user permanently revokes active API keys; reactivation does not restore
+  them.
+- **Self-service human API keys (opt-in):** set `API_KEY_SELF_SERVICE_ENABLED=true`
+  (requires `API_KEYS_ENABLED=true`; optional `API_KEY_SELF_SERVICE_AUDIENCE` and
+  `API_KEY_SELF_SERVICE_MAX_TTL_SECONDS`) to expose `/v1/inline/account/api-keys`
+  (`GET`, `POST`, `DELETE /:id`) behind `account_token` + MFA/strong-sign-in checks,
+  plus matching helpers in `@headless-auth/sdk-web`.
+- **Hash-chained audit log verification:** new audit entries are linked with monotonic
+  `chain_seq` and `prev_mac` via `audit_chain_state`, preserving retention pruning across
+  janitor sweeps. `GET /v1/audit/verify` (and `headlessauthctl audit verify`) detects
+  tampering, mid-log deletions, reordering, and head/tail truncation.
+- **CLI coverage:** `headlessauthctl` adds `api-keys list|get|create|rotate|revoke|revoke-user|revoked`,
+  `users create --kind`, `users list --kind`, `jwks retire --force`, `activeApiKeyCount`
+  in `jwks list`, and `audit verify`.
 - **Service accounts:** `POST /v1/users` accepts `kind: "service"` when
   `API_KEYS_ENABLED=true` (no password, email, or passkey allowed; protected from orphan
   reaping and isolated from human sign-in endpoints). `GET /v1/users` accepts
@@ -44,8 +63,9 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
   active API keys reference that `kid` unless `?force=true` is supplied.
 - **Additive response fields and metrics:** `kind` on `POST /v1/users`,
   `GET /v1/users/resolve`, `GET /v1/users`, and `GET /v1/users/:sub`; `apiKeyCount` on
-  `GET /v1/users` and `GET /v1/users/:sub`; `api_keys_active` on `GET /v1/stats` and the
-  `headless_auth_api_keys_active_total` Prometheus gauge.
+  `GET /v1/users` and `GET /v1/users/:sub`; `api_keys_active` and
+  `api_keys_expiring_7d` on `GET /v1/stats` with Prometheus gauges
+  `headless_auth_api_keys_active_total` and `headless_auth_api_keys_expiring_7d_total`.
 
 ## 0.7.3 — 2026-12-24
 

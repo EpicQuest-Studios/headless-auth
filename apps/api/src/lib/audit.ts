@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import type { Env } from "@headless-auth/config";
 import { auditMacKeyId, computeAuditEventMac, uuidv7 } from "@headless-auth/crypto";
-import { insertAuditEvent, type Db } from "@headless-auth/db";
+import { appendChainedAuditEvent, insertAuditEvent, type Db } from "@headless-auth/db";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 
@@ -58,17 +58,29 @@ export async function audit(
   const normalizedTarget = target ?? null;
   const ip = meta?.ip ? meta.ip.slice(0, 128) : null;
   const ua = meta?.ua ? meta.ua.slice(0, 512) : null;
-  const integrityMac = meta?._macKey
-    ? computeAuditEventMac(meta._macKey, {
-        id,
-        actor,
-        action,
-        target: normalizedTarget,
-        ip,
-        ua,
-        createdAt,
-      })
-    : null;
+  if (meta?._macKey) {
+    const macKey = meta._macKey;
+    const keyId = auditMacKeyId(macKey);
+    await appendChainedAuditEvent(
+      db,
+      { id, actor, action, target: normalizedTarget, ip, ua, createdAt },
+      (chainSeq, prevMac) => ({
+        mac: computeAuditEventMac(macKey, {
+          id,
+          actor,
+          action,
+          target: normalizedTarget,
+          ip,
+          ua,
+          createdAt,
+          chainSeq,
+          prevMac,
+        }),
+        keyId,
+      }),
+    );
+    return;
+  }
   await insertAuditEvent(db, {
     id,
     actor,
@@ -77,8 +89,8 @@ export async function audit(
     ip,
     ua,
     createdAt,
-    integrityMac,
-    integrityKeyId: meta?._macKey ? auditMacKeyId(meta._macKey) : null,
+    integrityMac: null,
+    integrityKeyId: null,
   });
 }
 

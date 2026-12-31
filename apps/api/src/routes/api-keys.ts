@@ -1,22 +1,27 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { parseApiKeyAudiences } from "@headless-auth/config";
-import { ApiKeyCreateRequestSchema } from "@headless-auth/contracts";
-import { signApiKeyToken, uuidv7 } from "@headless-auth/crypto";
+import { ApiKeyCreateRequestSchema, ApiKeyRotateRequestSchema } from "@headless-auth/contracts";
 import {
   getApiKeyById,
   getUserById,
-  insertApiKey,
   listEffectiveRolesForUser,
   listGroupsForUser,
   queryApiKeys,
   queryRevokedActiveApiKeys,
+  revokeActiveApiKeysForUser,
   revokeApiKey,
-  type ApiKeyRow,
 } from "@headless-auth/db";
 import type { AppDeps } from "../app.js";
+import {
+  API_KEY_UUID_RE,
+  apiKeyDescriptor,
+  mintApiKeyInTx,
+  parseJsonObject,
+  parseJsonStringArray,
+} from "../lib/api-key-lifecycle.js";
 import { audit, reqMeta } from "../lib/audit.js";
-import { ensureSigningKey, loadActiveSigningKeyInTx } from "../lib/jwks.js";
+import { ensureSigningKey } from "../lib/jwks.js";
 import { kickOutboxes } from "../lib/kick-outboxes.js";
 import { cursorQueryParam, limitQueryParam, orderQueryParam } from "../lib/list-query.js";
 import { authenticateOperator } from "../lib/operator-auth.js";
@@ -28,8 +33,6 @@ const err = (code: string, message: string) => ({
   error_description: message,
 });
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const ApiKeyListQuerySchema = z.object({
   limit: limitQueryParam,
   cursor: cursorQueryParam,
@@ -39,6 +42,7 @@ const ApiKeyListQuerySchema = z.object({
   status: z.enum(["active", "expired", "revoked"]).optional(),
   audience: z.string().min(1).max(256).optional(),
   signing_kid: z.string().min(1).max(256).optional(),
+  expiring_within_seconds: z.coerce.number().int().min(1).max(31_536_000).optional(),
 });
 
 const RevokedApiKeyListQuerySchema = z.object({
@@ -49,53 +53,39 @@ const RevokedApiKeyListQuerySchema = z.object({
   audience: z.string().min(1).max(256).optional(),
 });
 
-function parseJsonStringArray(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-  } catch {
-    return [];
+function mintErrorResponse(error: string) {
+  if (error === "not_found") return { status: 404 as const, body: err("not_found", "user not found") };
+  if (error === "user_suspended") {
+    return {
+      status: 409 as const,
+      body: err("user_suspended", "cannot mint an API key for a suspended user"),
+    };
   }
-}
-
-function parseJsonObject(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
+  if (error === "api_key_limit_reached") {
+    return {
+      status: 409 as const,
+      body: err("api_key_limit_reached", "user has reached the maximum number of active API keys"),
+    };
   }
-}
-
-function apiKeyDescriptor(deps: AppDeps, row: ApiKeyRow, at = Date.now()) {
-  const status =
-    row.revoked_at !== null
-      ? ("revoked" as const)
-      : row.expires_at <= at
-        ? ("expired" as const)
-        : ("active" as const);
-  return {
-    id: row.id,
-    sub: pairwiseSubForUser(deps, row.user_id!),
-    audience: row.audience,
-    signingKid: row.signing_kid,
-    label: row.label,
-    roles: parseJsonStringArray(row.roles),
-    scopes: parseJsonStringArray(row.scopes),
-    ext: parseJsonObject(row.ext),
-    status,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    revokedAt: row.revoked_at,
-  };
+  if (error === "role_not_assigned") {
+    return {
+      status: 400 as const,
+      body: err("role_not_assigned", "requested roles must be assigned to the user"),
+    };
+  }
+  if (error === "group_not_assigned") {
+    return {
+      status: 400 as const,
+      body: err("group_not_assigned", "requested groups must be assigned to the user"),
+    };
+  }
+  return null;
 }
 
 /**
  * Operator-authenticated stateless API key management surface.
- * Raw ES256 `api_key+jwt` tokens are returned exactly once on creation and are
- * never stored, logged, or echoed by any other endpoint or event.
+ * Raw ES256 `api_key+jwt` tokens are returned exactly once on creation or
+ * rotation and are never stored, logged, or echoed by any other endpoint or event.
  */
 export function apiKeyRoutes(deps: AppDeps) {
   const app = new Hono();
@@ -132,7 +122,6 @@ export function apiKeyRoutes(deps: AppDeps) {
       return c.json(err("invalid_audience", "audience is not in API_KEY_AUDIENCES"), 400);
     }
 
-    const scopes = [...new Set(body.scopes ?? [])].sort();
     const user = await resolveUserBySub(deps, body.sub);
     if (!user) return c.json(err("not_found", "user not found"), 404);
 
@@ -143,80 +132,20 @@ export function apiKeyRoutes(deps: AppDeps) {
         const fresh = await getUserById(tx, user.id);
         if (!fresh) abortTx("not_found");
         if (fresh.status !== "active") abortTx("user_suspended");
-
-        const effectiveRoles = await listEffectiveRolesForUser(tx, fresh.id);
-        const groups = await listGroupsForUser(tx, fresh.id);
-        let mintedRoles: string[];
-        if (body.roles !== undefined) {
-          const requested = [...new Set(body.roles)].sort();
-          const effectiveSet = new Set(effectiveRoles);
-          if (requested.some((role) => !effectiveSet.has(role))) {
-            abortTx("role_not_assigned");
-          }
-          mintedRoles = requested;
-        } else {
-          mintedRoles = effectiveRoles;
-        }
-
-        const signingKey = await loadActiveSigningKeyInTx(tx, deps.env.JWKS_ENCRYPTION_KEY);
-        if (!signingKey) abortTx("no_signing_key");
-
-        const createdAt = Date.now();
-        const expiresAtSec = Math.floor(createdAt / 1000) + ttlSeconds;
-        const expiresAt = expiresAtSec * 1000;
-        const id = uuidv7();
-        const sub = pairwiseSubForUser(deps, fresh.id);
-
-        const token = await signApiKeyToken(signingKey, {
-          iss: deps.env.API_ORIGIN,
-          aud: audience,
-          sub,
-          jti: id,
-          preferredUsername: fresh.username ?? undefined,
-          roles: mintedRoles,
-          groups,
-          scope: scopes.length > 0 ? scopes.join(" ") : undefined,
-          ext: body.ext,
-          expiresAt: expiresAtSec,
-        });
-
-        await insertApiKey(tx, {
-          id,
-          userId: fresh.id,
-          signingKid: signingKey.kid,
+        return mintApiKeyInTx(deps, tx, {
+          user: fresh,
           audience,
-          label: body.label ?? null,
-          roles: JSON.stringify(mintedRoles),
-          scopes: JSON.stringify(scopes),
-          ext: JSON.stringify(body.ext ?? {}),
-          createdAt,
-          expiresAt,
-        });
-        await audit(tx, "api_key.created", `user:${sub} key:${id}`, "operator", meta);
-        await deps.eventOutbox!.enqueue(tx, {
-          type: "api_key.created",
-          sub,
+          label: body.label,
+          roles: body.roles,
+          groups: body.groups,
+          inheritRoles: body.inherit_roles,
+          inheritGroups: body.inherit_groups,
+          scopes: body.scopes,
+          ext: body.ext,
+          ttlSeconds,
           actor: "operator",
-          data: { keyId: id, audience, expiresAt },
+          meta,
         });
-
-        return {
-          descriptor: {
-            id,
-            sub,
-            audience,
-            signingKid: signingKey.kid,
-            label: body.label ?? null,
-            roles: mintedRoles,
-            scopes,
-            ext: body.ext ?? {},
-            status: "active" as const,
-            createdAt,
-            expiresAt,
-            revokedAt: null,
-          },
-          token,
-        };
       });
 
     let result = await attemptMint();
@@ -226,16 +155,8 @@ export function apiKeyRoutes(deps: AppDeps) {
     }
 
     if ("error" in result) {
-      if (result.error === "not_found") return c.json(err("not_found", "user not found"), 404);
-      if (result.error === "user_suspended") {
-        return c.json(err("user_suspended", "cannot mint an API key for a suspended user"), 409);
-      }
-      if (result.error === "role_not_assigned") {
-        return c.json(
-          err("role_not_assigned", "requested roles must be assigned to the user"),
-          400,
-        );
-      }
+      const mapped = mintErrorResponse(result.error);
+      if (mapped) return c.json(mapped.body, mapped.status);
       throw new Error(`unexpected API key mint failure: ${result.error}`);
     }
 
@@ -259,6 +180,7 @@ export function apiKeyRoutes(deps: AppDeps) {
       status: c.req.query("status"),
       audience: c.req.query("audience"),
       signing_kid: c.req.query("signing_kid"),
+      expiring_within_seconds: c.req.query("expiring_within_seconds"),
     });
 
     let userId: string | undefined;
@@ -277,6 +199,7 @@ export function apiKeyRoutes(deps: AppDeps) {
       status: query.status,
       audience: query.audience,
       signingKid: query.signing_kid,
+      expiringWithinSeconds: query.expiring_within_seconds,
     });
     const at = Date.now();
     return c.json({
@@ -314,7 +237,7 @@ export function apiKeyRoutes(deps: AppDeps) {
     if (gate) return c.json(gate.body, gate.status);
 
     const id = c.req.param("id");
-    if (!UUID_RE.test(id)) {
+    if (!API_KEY_UUID_RE.test(id)) {
       return c.json(err("not_found", "API key not found"), 404);
     }
     const row = await getApiKeyById(deps.db, id);
@@ -324,12 +247,118 @@ export function apiKeyRoutes(deps: AppDeps) {
     return c.json(apiKeyDescriptor(deps, row));
   });
 
+  app.post("/v1/api-keys/:id/rotate", async (c) => {
+    const gate = authorizeAndCheckEnabled(c);
+    if (gate) return c.json(gate.body, gate.status);
+
+    const id = c.req.param("id");
+    if (!API_KEY_UUID_RE.test(id)) {
+      return c.json(err("not_found", "API key not found"), 404);
+    }
+    const body = ApiKeyRotateRequestSchema.parse(await c.req.json().catch(() => ({})));
+    const ttlSeconds = body.expires_in_seconds ?? deps.env.API_KEY_DEFAULT_TTL_SECONDS;
+    if (ttlSeconds > deps.env.API_KEY_MAX_TTL_SECONDS) {
+      return c.json(
+        err(
+          "bad_request",
+          `expires_in_seconds exceeds configured maximum of ${deps.env.API_KEY_MAX_TTL_SECONDS}`,
+        ),
+        400,
+      );
+    }
+
+    const meta = reqMeta(c, deps.env);
+    const attemptRotate = () =>
+      transact(deps.db, async (tx) => {
+        const old = await getApiKeyById(tx, id);
+        if (!old || old.user_id === null) abortTx("not_found");
+        await lockUser(tx, old.user_id);
+        const freshOld = await getApiKeyById(tx, id);
+        if (!freshOld || freshOld.user_id === null) abortTx("not_found");
+        const nowMs = Date.now();
+        if (freshOld.revoked_at !== null || freshOld.expires_at <= nowMs) {
+          abortTx("conflict");
+        }
+        const user = await getUserById(tx, freshOld.user_id);
+        if (!user) abortTx("not_found");
+        if (user.status !== "active") abortTx("user_suspended");
+
+        const roles = parseJsonStringArray(freshOld.roles);
+        const groups = parseJsonStringArray(freshOld.groups);
+        const effectiveRoles = new Set(await listEffectiveRolesForUser(tx, user.id));
+        const userGroups = new Set(await listGroupsForUser(tx, user.id));
+        if (roles.some((role) => !effectiveRoles.has(role))) abortTx("role_not_assigned");
+        if (groups.some((group) => !userGroups.has(group))) abortTx("group_not_assigned");
+
+        let previousRevokedAt: number | null = null;
+        if (body.revoke_old === true) {
+          if (!(await revokeApiKey(tx, freshOld.id, nowMs))) abortTx("conflict");
+          previousRevokedAt = nowMs;
+          const sub = pairwiseSubForUser(deps, user.id);
+          await audit(tx, "api_key.revoked", `user:${sub} key:${freshOld.id}`, "operator", meta);
+          await deps.eventOutbox!.enqueue(tx, {
+            type: "api_key.revoked",
+            sub,
+            actor: "operator",
+            data: {
+              keyId: freshOld.id,
+              audience: freshOld.audience,
+              expiresAt: freshOld.expires_at,
+              reason: "rotated",
+            },
+          });
+        }
+
+        const minted = await mintApiKeyInTx(deps, tx, {
+          user,
+          audience: freshOld.audience,
+          label: body.label ?? freshOld.label,
+          roles,
+          groups,
+          scopes: parseJsonStringArray(freshOld.scopes),
+          ext: parseJsonObject(freshOld.ext),
+          ttlSeconds,
+          actor: "operator",
+          meta,
+          skipCapCheck: body.revoke_old === true,
+        });
+
+        return {
+          key: { ...minted.descriptor, token: minted.token, token_type: "Bearer" as const },
+          previousKey: {
+            id: freshOld.id,
+            status: previousRevokedAt !== null ? ("revoked" as const) : ("active" as const),
+            expiresAt: freshOld.expires_at,
+            revokedAt: previousRevokedAt,
+          },
+        };
+      });
+
+    let result = await attemptRotate();
+    if ("error" in result && result.error === "no_signing_key") {
+      await ensureSigningKey(deps.db, deps.env.JWKS_ENCRYPTION_KEY);
+      result = await attemptRotate();
+    }
+
+    if ("error" in result) {
+      if (result.error === "conflict") {
+        return c.json(err("conflict", "only active unexpired API keys can be rotated"), 409);
+      }
+      const mapped = mintErrorResponse(result.error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw new Error(`unexpected API key rotate failure: ${result.error}`);
+    }
+
+    kickOutboxes(deps);
+    return c.json(result, 201);
+  });
+
   app.delete("/v1/api-keys/:id", async (c) => {
     const gate = authorizeAndCheckEnabled(c);
     if (gate) return c.json(gate.body, gate.status);
 
     const id = c.req.param("id");
-    if (!UUID_RE.test(id)) {
+    if (!API_KEY_UUID_RE.test(id)) {
       return c.json(err("not_found", "API key not found"), 404);
     }
     const meta = reqMeta(c, deps.env);
@@ -356,6 +385,50 @@ export function apiKeyRoutes(deps: AppDeps) {
     }
     kickOutboxes(deps);
     return c.json({ ok: true, id: result.id, revokedAt: result.revokedAt });
+  });
+
+  // Bulk kill-switch for one user's active API keys.
+  app.delete("/v1/users/:sub/api-keys", async (c) => {
+    const gate = authorizeAndCheckEnabled(c);
+    if (gate) return c.json(gate.body, gate.status);
+
+    const sub = c.req.param("sub");
+    const user = await resolveUserBySub(deps, sub);
+    if (!user) return c.json(err("not_found", "user not found"), 404);
+
+    const meta = reqMeta(c, deps.env);
+    const result = await transact(deps.db, async (tx) => {
+      await lockUser(tx, user.id);
+      if (!(await getUserById(tx, user.id))) abortTx("not_found");
+      const revokedAt = Date.now();
+      const rows = await revokeActiveApiKeysForUser(tx, user.id, revokedAt);
+      if (rows.length > 0) {
+        await audit(
+          tx,
+          "api_key.revoked_all",
+          `user:${sub} count:${rows.length}`,
+          "operator",
+          meta,
+        );
+        for (const row of rows) {
+          await deps.eventOutbox!.enqueue(tx, {
+            type: "api_key.revoked",
+            sub,
+            actor: "operator",
+            data: {
+              keyId: row.id,
+              audience: row.audience,
+              expiresAt: row.expires_at,
+              reason: "revoked_all",
+            },
+          });
+        }
+      }
+      return { revoked: rows.length, revokedAt };
+    });
+    if ("error" in result) return c.json(err("not_found", "user not found"), 404);
+    if (result.revoked > 0) kickOutboxes(deps);
+    return c.json({ ok: true, sub, revoked: result.revoked, revokedAt: result.revokedAt });
   });
 
   return app;

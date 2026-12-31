@@ -36,11 +36,11 @@ System and discovery:
   headlessauthctl jwks
   headlessauthctl jwks list
   headlessauthctl jwks rotate
-  headlessauthctl jwks retire <kid>
+  headlessauthctl jwks retire <kid> [--force]
   headlessauthctl metrics
 
 Users:
-  headlessauthctl users list [--limit n] [--cursor cursor] [--sort created_at|username|email] [--order asc|desc] [--status status] [--q query]
+  headlessauthctl users list [--limit n] [--cursor cursor] [--sort created_at|username|email] [--order asc|desc] [--status status] [--kind human|service] [--q query]
   headlessauthctl users resolve <user>
   headlessauthctl users get <sub>
   headlessauthctl users credentials <user>
@@ -48,11 +48,20 @@ Users:
   headlessauthctl users reset-totp <user>
   headlessauthctl users set-password <user> --password <password> [--username <username>]
   headlessauthctl users verify-email --sub <sub> [--email <email>]
-  headlessauthctl users create [--username <username>] [--email <email> --email-verified] [--password <password>]
+  headlessauthctl users create [--kind human|service] [--username <username>] [--email <email> --email-verified] [--password <password>]
   headlessauthctl users import <file.jsonl>
   headlessauthctl users suspend <user>
   headlessauthctl users reactivate <user>
   headlessauthctl users erase <user>
+
+API keys (when API_KEYS_ENABLED=true):
+  headlessauthctl api-keys list [--sub user] [--status active|expired|revoked] [--audience aud] [--signing-kid kid] [--expiring-within seconds] [--limit n] [--cursor cursor] [--sort created_at|expires_at] [--order asc|desc]
+  headlessauthctl api-keys get <id>
+  headlessauthctl api-keys create <user> [--audience aud] [--label text] [--roles a,b | --inherit-roles] [--groups a,b | --inherit-groups] [--scopes a,b] [--ext json] [--expires-in seconds]
+  headlessauthctl api-keys rotate <id> [--revoke-old] [--label text] [--expires-in seconds]
+  headlessauthctl api-keys revoke <id>
+  headlessauthctl api-keys revoke-user <user>
+  headlessauthctl api-keys revoked [--since epoch-ms] [--audience aud] [--limit n] [--cursor cursor] [--order asc|desc]
 
 Account (end-user self-service, authenticated by the user's account token):
   headlessauthctl account credentials --account-token <token>
@@ -92,6 +101,7 @@ Invites and audit:
   headlessauthctl invites create [--label text] [--expires-in seconds]
   headlessauthctl invites revoke <inviteId>
   headlessauthctl audit list [--limit n] [--cursor cursor] [--action action] [--actor actor] [--target target] [--from epoch-ms] [--to epoch-ms] [--order asc|desc]
+  headlessauthctl audit verify
 
 Configuration:
   headlessauthctl config init [--name local] [--url URL] [--client-id id] [--client-secret-env ENV] [--operator-token-env ENV]
@@ -197,6 +207,15 @@ var valueFlags = map[string]bool{
 	"sub":                true,
 	"email":              true,
 	"account-token":      true,
+	"kind":               true,
+	"audience":           true,
+	"roles":              true,
+	"groups":             true,
+	"scopes":             true,
+	"ext":                true,
+	"signing-kid":        true,
+	"since":              true,
+	"expiring-within":    true,
 }
 
 var boolFlags = map[string]bool{
@@ -207,6 +226,10 @@ var boolFlags = map[string]bool{
 	"allow-http":     true,
 	"all":            true,
 	"yes":            true,
+	"force":          true,
+	"inherit-roles":  true,
+	"inherit-groups": true,
+	"revoke-old":     true,
 }
 
 func parse(argv []string) (parsedArgs, error) {

@@ -37,6 +37,8 @@ describe("the login element's texts", () => {
         "email_taken",
         "totp_already_enabled",
         "reauth_required",
+        "api_key_limit_reached",
+        "group_not_assigned",
         "invalid_audience",
         "key_in_use",
         "role_not_assigned",
