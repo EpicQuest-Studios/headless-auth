@@ -7,7 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
-- [Unreleased](#unreleased)
+- [0.8.0](#080--2026-12-31)
 - [0.7.3](#073--2026-12-24)
 - [0.7.2](#072--2026-12-24)
 - [0.7.1](#071--2026-12-24)
@@ -21,7 +21,19 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
 
-## Unreleased
+## 0.8.0 — 2026-12-31
+
+Adds opt-in stateless ES256 JWT API keys (`api_key+jwt`), credential-less service accounts,
+optional self-service human API keys with recovery auto-revocation, signed hash-chained audit
+log verification, and full `headlessauthctl` CLI coverage.
+
+### Upgrade notes
+
+- **Audit log chaining:** upgrades from `0.7.3` are additive; `GET /v1/audit/verify` reports
+  `status: "partial"` while authentic pre-`0.8.0` unchained rows remain (until the janitor
+  prunes them after 90 days). On multi-pod PostgreSQL deployments, finish rolling all pods
+  onto `0.8.0` before treating `partial` or `head_mismatch` as tampering.
+- **No breaking changes:** API keys and self-service keys remain opt-in (`false` by default).
 
 ### Added
 
