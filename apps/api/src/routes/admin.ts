@@ -28,6 +28,7 @@ const UsersQuerySchema = z.object({
   sort: z.enum(["created_at", "username", "email"]).optional(),
   order: orderQueryParam,
   status: z.string().min(1).max(64).optional(),
+  kind: z.enum(["human", "service"]).optional(),
   q: z.string().min(1).max(256).optional(),
 });
 
@@ -52,6 +53,7 @@ function userDescriptor(deps: AppDeps, row: UserQueryRow) {
       deps.env.CLIENT_ID,
       userIdBytes(row.id),
     ),
+    kind: row.kind,
     username: row.username,
     email: row.email,
     emailVerified: row.email !== null && row.email_verified_at !== null,
@@ -60,6 +62,7 @@ function userDescriptor(deps: AppDeps, row: UserQueryRow) {
     hasPassword: row.hasPassword,
     passkeyCount: row.passkeyCount,
     totpEnabled: row.totpEnabled,
+    apiKeyCount: row.apiKeyCount,
   };
 }
 
@@ -106,6 +109,7 @@ export function adminRoutes(deps: AppDeps) {
       sort: c.req.query("sort"),
       order: c.req.query("order"),
       status: c.req.query("status"),
+      kind: c.req.query("kind"),
       q: c.req.query("q"),
     });
     const page = await queryUsers(deps.db, query);

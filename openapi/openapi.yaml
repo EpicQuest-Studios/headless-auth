@@ -1073,6 +1073,7 @@ paths:
         - { name: sort, in: query, required: false, schema: { type: string, enum: [created_at, username, email], default: created_at } }
         - { $ref: '#/components/parameters/OrderQuery' }
         - { name: status, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 64 } }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [human, service] } }
         - { name: q, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 }, description: case-insensitive substring over username and email }
       responses:
         '200':
@@ -1505,6 +1506,128 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/LastCredential' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/api-keys:
+    post:
+      tags: [operator]
+      summary: mint a stateless ES256 API key JWT (typ api_key+jwt) — server side only
+      description: >
+        Requires API_KEYS_ENABLED=true (404 feature_disabled when off). Signs a
+        bare compact ES256 JWT bound to the active user's pairwise sub, with
+        unified UUIDv7 id === jti, optional attenuated RBAC roles, space-delimited
+        RFC 9068 scope, and bounded ext claims. The raw token is returned exactly
+        once and is never stored, logged, or echoed elsewhere.
+      security: [{ operatorBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApiKeyCreateRequest' }
+      responses:
+        '201':
+          description: minted API key metadata plus one-time token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyCreateResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: user_suspended — cannot mint an API key for a suspended user
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      tags: [operator]
+      summary: list API key metadata with keyset pagination — server side only
+      description: Excludes erased-user tombstones. Never returns raw tokens.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/LimitQuery' }
+        - { $ref: '#/components/parameters/CursorQuery' }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [created_at, expires_at], default: created_at } }
+        - { $ref: '#/components/parameters/OrderQuery' }
+        - { name: sub, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [active, expired, revoked] } }
+        - { name: audience, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
+        - { name: signing_kid, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
+      responses:
+        '200':
+          description: API key metadata page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/api-keys/revoked:
+    get:
+      tags: [operator]
+      summary: list unexpired revoked API key JTIs with keyset pagination — server side only
+      description: >
+        Returns revoked API keys whose expiresAt is still in the future,
+        including keys revoked by user suspension and scrubbed tombstones from
+        erased users. Ordered by (revoked_at, id).
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/LimitQuery' }
+        - { $ref: '#/components/parameters/CursorQuery' }
+        - { $ref: '#/components/parameters/OrderQuery' }
+        - { name: since, in: query, required: false, schema: { type: integer, minimum: 0 }, description: inclusive epoch ms lower bound on revokedAt }
+        - { name: audience, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
+      responses:
+        '200':
+          description: revoked unexpired API key feed page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevokedApiKeyListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /v1/api-keys/{id}:
+    get:
+      tags: [operator]
+      summary: get metadata for one API key — server side only
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: API key metadata (never contains raw token)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyDescriptor' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      tags: [operator]
+      summary: revoke an API key — server side only
+      description: >
+        Marks the key revoked, writes an api_key.revoked audit event, and queues
+        a signed api_key.revoked webhook event. Appears in GET /v1/api-keys/revoked
+        until expiresAt.
+      security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: API key revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, id, revokedAt]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  id: { type: string }
+                  revokedAt: { type: integer, description: epoch milliseconds }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: conflict — API key is already revoked
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /v1/jwks/keys:
     get:
       tags: [operator]
@@ -1538,11 +1661,13 @@ paths:
       security: [{ operatorBearerAuth: [] }]
       parameters:
         - { name: kid, in: path, required: true, schema: { type: string } }
+        - { name: force, in: query, required: false, schema: { type: string, enum: ['true', 'false', '1', '0'] }, description: retire even when active API keys reference this kid }
       responses:
         '200': { description: key retired }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: active_key — rotate before retiring the active signing key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: active_key or key_in_use — rotate first, or revoke active API keys / pass ?force=true, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /.well-known/jwks.json:
     get:
@@ -2029,9 +2154,10 @@ components:
           description: sorted direct group memberships
     UserResolve:
       type: object
-      required: [sub, username, email, emailVerified]
+      required: [sub, kind, username, email, emailVerified]
       properties:
         sub: { type: string, description: pairwise subject suitable for assignment endpoints }
+        kind: { type: string, enum: [human, service] }
         username: { type: string, nullable: true }
         email: { type: string, nullable: true }
         emailVerified: { type: boolean }
@@ -2039,6 +2165,7 @@ components:
       type: object
       additionalProperties: false
       properties:
+        kind: { type: string, enum: [human, service], default: human, description: service requires API_KEYS_ENABLED and rejects password/email fields }
         username: { type: string, pattern: '^[a-z0-9_.-]{3,32}$' }
         email: { type: string, format: email, maxLength: 320 }
         email_verified: { type: boolean, description: must be true when email is set }
@@ -2046,9 +2173,10 @@ components:
         password_hash: { type: string, maxLength: 512, description: 'bcrypt ($2a$, $2b$, $2y$; cost 4-14) or argon2id PHC string (memory up to 256 MiB, memory x passes up to 768 MiB, parallelism up to 8); not together with password' }
     UserCreated:
       type: object
-      required: [sub, username, email, emailVerified, status]
+      required: [sub, kind, username, email, emailVerified, status]
       properties:
         sub: { type: string }
+        kind: { type: string, enum: [human, service] }
         username: { type: [string, 'null'] }
         email: { type: [string, 'null'], format: email }
         emailVerified: { type: boolean }
@@ -2090,9 +2218,10 @@ components:
         status: { type: string, enum: [active, suspended] }
     UserDescriptor:
       type: object
-      required: [sub, username, email, emailVerified, status, createdAt, hasPassword, passkeyCount, totpEnabled]
+      required: [sub, kind, username, email, emailVerified, status, createdAt, hasPassword, passkeyCount, totpEnabled, apiKeyCount]
       properties:
         sub: { type: string, description: pairwise subject computed for this relying party }
+        kind: { type: string, enum: [human, service] }
         username: { type: string, nullable: true }
         email: { type: string, nullable: true }
         emailVerified: { type: boolean }
@@ -2101,6 +2230,7 @@ components:
         hasPassword: { type: boolean, description: whether a password credential exists; hashes are never exposed }
         passkeyCount: { type: integer, minimum: 0 }
         totpEnabled: { type: boolean }
+        apiKeyCount: { type: integer, minimum: 0, description: active unexpired non-revoked API keys for this user }
     UserList:
       type: object
       required: [users, nextCursor]
@@ -2154,12 +2284,84 @@ components:
         recovery_code: { type: string, minLength: 8, maxLength: 128 }
     JwksKeyDescriptor:
       type: object
-      required: [kid, status, alg, createdAt]
+      required: [kid, status, alg, createdAt, activeApiKeyCount]
       properties:
         kid: { type: string }
         status: { type: string }
         alg: { type: string, nullable: true }
         createdAt: { type: integer, description: epoch milliseconds }
+        activeApiKeyCount: { type: integer, minimum: 0, description: unexpired non-revoked API keys signed with this kid }
+    ApiKeyCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [sub]
+      properties:
+        sub: { type: string, minLength: 1, maxLength: 256 }
+        audience: { type: string, minLength: 1, maxLength: 256, description: must be in API_KEY_AUDIENCES; defaults to first entry }
+        label: { type: string, minLength: 1, maxLength: 128, description: metadata only; never emitted in the JWT }
+        roles:
+          type: array
+          maxItems: 64
+          items: { $ref: '#/components/schemas/RbacName' }
+          description: optional subset of the user's effective roles; omitted mints all effective roles
+        scopes:
+          type: array
+          maxItems: 32
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9_.:-]{0,63}$' }
+          description: emitted as space-delimited RFC 9068 scope claim
+        ext:
+          type: object
+          additionalProperties: true
+          description: bounded non-secret app claims (max 16 top-level keys, depth 2, 2048 UTF-8 bytes)
+        expires_in_seconds: { type: integer, minimum: 60, maximum: 157680000 }
+    ApiKeyDescriptor:
+      type: object
+      required: [id, sub, audience, signingKid, label, roles, scopes, ext, status, createdAt, expiresAt, revokedAt]
+      properties:
+        id: { type: string, format: uuid, description: unified key ID and JWT jti claim }
+        sub: { type: string }
+        audience: { type: string }
+        signingKid: { type: string }
+        label: { type: [string, 'null'] }
+        roles: { type: array, items: { type: string } }
+        scopes: { type: array, items: { type: string } }
+        ext: { type: object, additionalProperties: true }
+        status: { type: string, enum: [active, expired, revoked] }
+        createdAt: { type: integer, description: epoch milliseconds }
+        expiresAt: { type: integer, description: epoch milliseconds }
+        revokedAt: { type: [integer, 'null'], description: epoch milliseconds }
+    ApiKeyCreateResponse:
+      allOf:
+        - { $ref: '#/components/schemas/ApiKeyDescriptor' }
+        - type: object
+          required: [token, token_type]
+          properties:
+            token: { type: string, description: bare ES256 api_key+jwt returned once }
+            token_type: { type: string, enum: [Bearer] }
+    ApiKeyListResponse:
+      type: object
+      required: [apiKeys, nextCursor]
+      properties:
+        apiKeys:
+          type: array
+          items: { $ref: '#/components/schemas/ApiKeyDescriptor' }
+        nextCursor: { type: [string, 'null'] }
+    RevokedApiKeyEntry:
+      type: object
+      required: [jti, audience, expiresAt, revokedAt]
+      properties:
+        jti: { type: string, format: uuid }
+        audience: { type: string }
+        expiresAt: { type: integer, description: epoch milliseconds }
+        revokedAt: { type: integer, description: epoch milliseconds }
+    RevokedApiKeyListResponse:
+      type: object
+      required: [revoked, nextCursor]
+      properties:
+        revoked:
+          type: array
+          items: { $ref: '#/components/schemas/RevokedApiKeyEntry' }
+        nextCursor: { type: [string, 'null'] }
     JwksKeyListResponse:
       type: object
       required: [keys]
@@ -2184,7 +2386,7 @@ components:
         nextCursor: { type: string, nullable: true }
     TableCounts:
       type: object
-      required: [users, credentials, auth_requests_24h, authorization_codes_active, assertions_24h, active_jwks_keys, email_verifications_pending, audit_events]
+      required: [users, credentials, auth_requests_24h, authorization_codes_active, assertions_24h, active_jwks_keys, email_verifications_pending, api_keys_active, audit_events]
       properties:
         users: { type: integer, minimum: 0 }
         credentials: { type: integer, minimum: 0 }
@@ -2193,6 +2395,7 @@ components:
         assertions_24h: { type: integer, minimum: 0 }
         active_jwks_keys: { type: integer, minimum: 0 }
         email_verifications_pending: { type: integer, minimum: 0 }
+        api_keys_active: { type: integer, minimum: 0 }
         audit_events: { type: integer, minimum: 0 }
     StatsResponse:
       type: object

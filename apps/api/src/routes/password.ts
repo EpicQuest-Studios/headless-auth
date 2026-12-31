@@ -364,11 +364,18 @@ export function passwordRoutes(deps: AppDeps) {
     let user: UserRow | undefined;
     if (identifier.includes("@")) {
       const candidate = await getUserByEmail(deps.db, normalizeEmail(identifier));
-      if (candidate?.email_verified_at !== null && candidate?.email_verified_at !== undefined) {
+      if (
+        candidate?.kind === "human" &&
+        candidate.email_verified_at !== null &&
+        candidate.email_verified_at !== undefined
+      ) {
         user = candidate;
       }
     } else {
-      user = await getUserByUsername(deps.db, identifier);
+      const candidate = await getUserByUsername(deps.db, identifier);
+      if (candidate?.kind === "human") {
+        user = candidate;
+      }
     }
     const credential = user ? await getPasswordCredentialByUserId(deps.db, user.id) : undefined;
 
@@ -516,6 +523,9 @@ export function passwordRoutes(deps: AppDeps) {
       user = await resolveUserBySub(deps, body.sub);
       if (!user || user.status !== "active") {
         return c.json(err("not_found", "user not found"), 404);
+      }
+      if (user.kind === "service") {
+        return c.json(err("service_account", "service accounts cannot have a password"), 409);
       }
     }
 

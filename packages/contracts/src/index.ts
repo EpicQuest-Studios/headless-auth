@@ -38,6 +38,11 @@ export const ErrorCodeSchema = z.enum([
   "credential_exists",
   "last_credential",
   "active_key",
+  "key_in_use",
+  "service_account",
+  "user_suspended",
+  "role_not_assigned",
+  "invalid_audience",
   "registration_closed",
   "invite_required",
   "invalid_invite",
@@ -218,8 +223,12 @@ export const UserGroupsResponseSchema = z.object({
 });
 export type UserGroupsResponse = z.infer<typeof UserGroupsResponseSchema>;
 
+export const UserKindSchema = z.enum(["human", "service"]);
+export type UserKind = z.infer<typeof UserKindSchema>;
+
 export const UserResolveResponseSchema = z.object({
   sub: z.string(),
+  kind: UserKindSchema,
   username: z.string().nullable(),
   email: z.string().nullable(),
   emailVerified: z.boolean(),
@@ -229,6 +238,7 @@ export type UserResolveResponse = z.infer<typeof UserResolveResponseSchema>;
 /** Safe RP-facing user metadata; internal ids and password hashes are never exposed. */
 export const UserDescriptorSchema = z.object({
   sub: z.string(),
+  kind: UserKindSchema,
   username: z.string().nullable(),
   email: z.string().nullable(),
   emailVerified: z.boolean(),
@@ -237,6 +247,7 @@ export const UserDescriptorSchema = z.object({
   hasPassword: z.boolean(),
   passkeyCount: z.number().int().nonnegative(),
   totpEnabled: z.boolean(),
+  apiKeyCount: z.number().int().nonnegative(),
 });
 export type UserDescriptor = z.infer<typeof UserDescriptorSchema>;
 
@@ -295,6 +306,7 @@ export const TableCountsSchema = z.object({
   assertions_24h: z.number().int().nonnegative(),
   active_jwks_keys: z.number().int().nonnegative(),
   email_verifications_pending: z.number().int().nonnegative(),
+  api_keys_active: z.number().int().nonnegative(),
   audit_events: z.number().int().nonnegative(),
 });
 export type TableCountsSnapshot = z.infer<typeof TableCountsSchema>;
@@ -400,7 +412,11 @@ const userCreateFields = {
 
 /** Operator user creation. */
 export const UserCreateRequestSchema = z
-  .strictObject({ ...userCreateFields, password: PasswordSecretSchema.optional() })
+  .strictObject({
+    ...userCreateFields,
+    kind: UserKindSchema.optional(),
+    password: PasswordSecretSchema.optional(),
+  })
   .refine((value) => value.password === undefined || value.password_hash === undefined, {
     message: "send password or password_hash, not both",
     path: ["password_hash"],
@@ -600,6 +616,9 @@ export const DiscoveryDocumentSchema = z.object({
   scopes_supported: z.array(z.string()),
   acr_values_supported: z.array(z.string()),
   claims_supported: z.array(z.string()),
+  api_key_typ: z.string().optional(),
+  api_key_audiences: z.array(z.string()).optional(),
+  api_key_signing_alg_values_supported: z.array(z.string()).optional(),
 });
 export type DiscoveryDocument = z.infer<typeof DiscoveryDocumentSchema>;
 
@@ -660,6 +679,7 @@ export const JwksKeyDescriptorSchema = z.object({
   status: z.string(),
   alg: z.string().nullable(),
   createdAt: z.number().int(),
+  activeApiKeyCount: z.number().int().nonnegative(),
 });
 export type JwksKeyDescriptor = z.infer<typeof JwksKeyDescriptorSchema>;
 
@@ -674,4 +694,138 @@ export const JwksRotateResponseSchema = z.object({
   verifyingKids: z.array(z.string()),
 });
 export type JwksRotateResponse = z.infer<typeof JwksRotateResponseSchema>;
+
+// ── stateless API keys (opt-in surface) ────────────────────────────────────
+
+export const ApiKeyStatusSchema = z.enum(["active", "expired", "revoked"]);
+export type ApiKeyStatus = z.infer<typeof ApiKeyStatusSchema>;
+
+export const ApiKeyScopeSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9_.:-]{0,63}$/, "scope must be a canonical lowercase slug");
+export type ApiKeyScope = z.infer<typeof ApiKeyScopeSchema>;
+
+const EXT_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
+const EXT_MAX_TOP_LEVEL_KEYS = 16;
+const EXT_MAX_BYTES = 2048;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isExtPrimitive(value: unknown): boolean {
+  return (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+function isValidExtValue(value: unknown, depth: number): boolean {
+  if (isExtPrimitive(value)) return true;
+  if (depth >= 2) return false;
+  if (Array.isArray(value)) {
+    return value.every((item) => isValidExtValue(item, depth + 1));
+  }
+  if (isPlainObject(value)) {
+    return Object.entries(value).every(
+      ([key, item]) => EXT_KEY_RE.test(key) && isValidExtValue(item, depth + 1),
+    );
+  }
+  return false;
+}
+
+/** Bounded non-secret app claims embedded under the JWT `ext` claim (max 16 keys, depth 2, 2048 bytes). */
+export const ApiKeyExtSchema = z
+  .record(z.string().regex(EXT_KEY_RE, "ext key contains unsupported characters"), z.unknown())
+  .superRefine((value, ctx) => {
+    const keys = Object.keys(value);
+    if (keys.length > EXT_MAX_TOP_LEVEL_KEYS) {
+      ctx.addIssue({
+        code: "custom",
+        message: `ext may contain at most ${EXT_MAX_TOP_LEVEL_KEYS} top-level keys`,
+      });
+      return;
+    }
+    for (const [key, item] of Object.entries(value)) {
+      if (!isValidExtValue(item, 1)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: "ext values must be finite JSON primitives, or arrays/objects of primitives (max depth 2)",
+        });
+        return;
+      }
+    }
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(value);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "ext must be JSON-serializable" });
+      return;
+    }
+    if (new TextEncoder().encode(serialized).length > EXT_MAX_BYTES) {
+      ctx.addIssue({
+        code: "custom",
+        message: `ext exceeds ${EXT_MAX_BYTES} UTF-8 bytes when serialized`,
+      });
+    }
+  });
+export type ApiKeyExt = z.infer<typeof ApiKeyExtSchema>;
+
+export const ApiKeyCreateRequestSchema = z.strictObject({
+  sub: z.string().min(1).max(256),
+  audience: z.string().min(1).max(256).optional(),
+  label: z.string().trim().min(1).max(128).optional(),
+  roles: z.array(RbacNameSchema).max(64).optional(),
+  scopes: z.array(ApiKeyScopeSchema).max(32).optional(),
+  ext: ApiKeyExtSchema.optional(),
+  expires_in_seconds: z.number().int().min(60).max(157_680_000).optional(),
+});
+export type ApiKeyCreateRequest = z.infer<typeof ApiKeyCreateRequestSchema>;
+
+export const ApiKeyDescriptorSchema = z.object({
+  id: z.string(),
+  sub: z.string(),
+  audience: z.string(),
+  signingKid: z.string(),
+  label: z.string().nullable(),
+  roles: z.array(z.string()),
+  scopes: z.array(z.string()),
+  ext: z.record(z.string(), z.unknown()),
+  status: ApiKeyStatusSchema,
+  createdAt: z.number().int(),
+  expiresAt: z.number().int(),
+  revokedAt: z.number().int().nullable(),
+});
+export type ApiKeyDescriptor = z.infer<typeof ApiKeyDescriptorSchema>;
+
+export const ApiKeyCreateResponseSchema = ApiKeyDescriptorSchema.extend({
+  token: z.string(),
+  token_type: z.literal("Bearer"),
+});
+export type ApiKeyCreateResponse = z.infer<typeof ApiKeyCreateResponseSchema>;
+
+export const ApiKeyListResponseSchema = z.object({
+  apiKeys: z.array(ApiKeyDescriptorSchema),
+  nextCursor: z.string().nullable(),
+});
+export type ApiKeyListResponse = z.infer<typeof ApiKeyListResponseSchema>;
+
+export const RevokedApiKeyEntrySchema = z.object({
+  jti: z.string(),
+  audience: z.string(),
+  expiresAt: z.number().int(),
+  revokedAt: z.number().int(),
+});
+export type RevokedApiKeyEntry = z.infer<typeof RevokedApiKeyEntrySchema>;
+
+export const RevokedApiKeyListResponseSchema = z.object({
+  revoked: z.array(RevokedApiKeyEntrySchema),
+  nextCursor: z.string().nullable(),
+});
+export type RevokedApiKeyListResponse = z.infer<typeof RevokedApiKeyListResponseSchema>;
 

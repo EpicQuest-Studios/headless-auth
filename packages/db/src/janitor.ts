@@ -11,6 +11,7 @@ export interface PruneReport {
   powChallenges: number;
   registrationInvites: number;
   pendingTotpCredentials: number;
+  apiKeys: number;
   orphanUsers: number;
   auditEvents: number;
   rateLimitCounters: number;
@@ -27,6 +28,7 @@ const emptyReport = (): PruneReport => ({
   powChallenges: 0,
   registrationInvites: 0,
   pendingTotpCredentials: 0,
+  apiKeys: 0,
   orphanUsers: 0,
   auditEvents: 0,
   rateLimitCounters: 0,
@@ -148,19 +150,37 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         ).changes,
       );
 
+      // Erased-user tombstones leave once expired; normal expired keys stay 30 days.
+      const apiKeys = Number(
+        (
+          await tx.run(
+            `DELETE FROM api_keys
+             WHERE (user_id IS NULL AND expires_at <= ?)
+                OR expires_at < ?`,
+            at,
+            thirtyDaysAgo,
+          )
+        ).changes,
+      );
+
       // A verified email is a sign-in method (email codes), so its owner is never an
       // orphan: users may revoke their last passkey while they still have one.
+      // Service accounts and API-key-bearing users are also never orphans.
       const orphanUsers = Number(
         (
           await tx.run(
             `DELETE FROM users
              WHERE created_at < ?
+               AND kind = 'human'
                AND email_verified_at IS NULL
                AND NOT EXISTS (
                  SELECT 1 FROM webauthn_credentials c WHERE c.user_id = users.id
                )
                AND NOT EXISTS (
                  SELECT 1 FROM password_credentials p WHERE p.user_id = users.id
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM api_keys k WHERE k.user_id = users.id
                )`,
             dayAgo,
           )
@@ -194,6 +214,7 @@ export async function pruneExpired(db: Db, at = Date.now()): Promise<PruneReport
         powChallenges,
         registrationInvites,
         pendingTotpCredentials,
+        apiKeys,
         orphanUsers,
         auditEvents,
         rateLimitCounters,

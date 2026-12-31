@@ -6,6 +6,7 @@ import {
   type KeysetSortOrder,
 } from "./cursor.js";
 import type {
+  ApiKeyRow,
   AuditEventRow,
   AuthRequestRow,
   AuthorizationCodeRow,
@@ -37,53 +38,55 @@ export async function insertUser(
     email?: string | null;
     emailVerifiedAt?: number | null;
     status?: string;
+    kind?: string;
     createdAt?: number;
   },
 ): Promise<void> {
   await db.run(
-    `INSERT INTO users (id, username, pairwise_sub, email, email_verified_at, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO users (id, username, pairwise_sub, email, email_verified_at, status, kind, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     input.id,
     input.username ?? null,
     input.pairwiseSub ?? null,
     input.email ?? null,
     input.emailVerifiedAt ?? null,
     input.status ?? "active",
+    input.kind ?? "human",
     input.createdAt ?? now(),
   );
 }
 
 export async function getUserById(db: Db, id: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE id = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, kind, account_token_epoch, created_at FROM users WHERE id = ?`,
     id,
   );
 }
 
 export async function getUserByEmail(db: Db, email: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE email = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, kind, account_token_epoch, created_at FROM users WHERE email = ?`,
     email,
   );
 }
 
 export async function getUserByUsername(db: Db, username: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE username = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, kind, account_token_epoch, created_at FROM users WHERE username = ?`,
     username,
   );
 }
 
 export async function getUserByPairwiseSub(db: Db, pairwiseSub: string): Promise<UserRow | undefined> {
   return db.get<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users WHERE pairwise_sub = ?`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, kind, account_token_epoch, created_at FROM users WHERE pairwise_sub = ?`,
     pairwiseSub,
   );
 }
 
 export async function listUsers(db: Db): Promise<UserRow[]> {
   return db.all<UserRow>(
-    `SELECT id, username, pairwise_sub, email, email_verified_at, status, account_token_epoch, created_at FROM users ORDER BY created_at`,
+    `SELECT id, username, pairwise_sub, email, email_verified_at, status, kind, account_token_epoch, created_at FROM users ORDER BY created_at`,
   );
 }
 
@@ -143,7 +146,18 @@ export async function updateUserStatus(
   return result.changes === 1;
 }
 
-export async function deleteUser(db: Db, userId: string): Promise<boolean> {
+export async function deleteUser(db: Db, userId: string, at = now()): Promise<boolean> {
+  // Scrub and revoke unexpired API keys before deleting the user so their jti tombstones
+  // survive via ON DELETE SET NULL for /v1/api-keys/revoked with zero residual metadata.
+  await db.run(
+    `UPDATE api_keys
+     SET revoked_at = COALESCE(revoked_at, ?), label = NULL, roles = '[]', scopes = '[]', ext = '{}'
+     WHERE user_id = ? AND expires_at > ?`,
+    at,
+    userId,
+    at,
+  );
+  await db.run(`DELETE FROM api_keys WHERE user_id = ? AND expires_at <= ?`, userId, at);
   return (await db.run(`DELETE FROM users WHERE id = ?`, userId)).changes === 1;
 }
 
@@ -1283,6 +1297,8 @@ export type UserQuerySort = "created_at" | "username" | "email";
 export type RbacQuerySort = "name" | "created_at";
 export type RegistrationInviteQuerySort = "created_at" | "expires_at";
 export type RegistrationInviteStatusFilter = "active" | "expired" | "consumed";
+export type ApiKeyQuerySort = "created_at" | "expires_at";
+export type ApiKeyStatusFilter = "active" | "expired" | "revoked";
 
 export interface UserQueryOptions {
   limit?: number | undefined;
@@ -1290,7 +1306,34 @@ export interface UserQueryOptions {
   sort?: UserQuerySort | undefined;
   order?: KeysetSortOrder | undefined;
   status?: string | undefined;
+  kind?: string | undefined;
   q?: string | undefined;
+}
+
+export interface ApiKeyQueryOptions {
+  limit?: number | undefined;
+  cursor?: string | undefined;
+  sort?: ApiKeyQuerySort | undefined;
+  order?: KeysetSortOrder | undefined;
+  userId?: string | undefined;
+  status?: ApiKeyStatusFilter | undefined;
+  audience?: string | undefined;
+  signingKid?: string | undefined;
+}
+
+export interface RevokedApiKeyQueryOptions {
+  limit?: number | undefined;
+  cursor?: string | undefined;
+  order?: KeysetSortOrder | undefined;
+  since?: number | undefined;
+  audience?: string | undefined;
+}
+
+export interface RevokedApiKeyRow {
+  id: string;
+  audience: string;
+  expires_at: number;
+  revoked_at: number;
 }
 
 export interface RbacQueryOptions {
@@ -1335,6 +1378,7 @@ export interface UserQueryRow extends Omit<UserRow, "account_token_epoch"> {
   passkeyCount: number;
   hasPassword: boolean;
   totpEnabled: boolean;
+  apiKeyCount: number;
 }
 
 export type RegistrationInviteQueryRow = Pick<
@@ -1537,6 +1581,7 @@ interface UserQuerySqlRow extends Omit<UserRow, "account_token_epoch"> {
   passkey_count: number | bigint;
   has_password: number | boolean;
   totp_enabled: number | boolean;
+  api_key_count: number | bigint;
   __sortKey: unknown;
 }
 
@@ -1561,19 +1606,30 @@ export async function queryUsers(
     conditions.push("u.status = ?");
     params.push(status);
   }
+  const kind = normalizeOptionalString(options.kind, "kind", 32);
+  if (kind !== undefined) {
+    if (kind !== "human" && kind !== "service") {
+      throw new InvalidQueryError("kind must be human or service");
+    }
+    conditions.push("u.kind = ?");
+    params.push(kind);
+  }
   const q = normalizeOptionalString(options.q, "q", 256);
   if (q !== undefined) addContainsFilter(conditions, params, ["u.username", "u.email"], q);
   if (keyset.conditionSql) conditions.push(keyset.conditionSql);
 
+  const at = now();
   const rows = await db.all<UserQuerySqlRow>(
-    `SELECT u.id, u.username, u.pairwise_sub, u.email, u.email_verified_at, u.status, u.created_at,
+    `SELECT u.id, u.username, u.pairwise_sub, u.email, u.email_verified_at, u.status, u.kind, u.created_at,
             (SELECT CAST(count(*) AS integer) FROM webauthn_credentials wc WHERE wc.user_id = u.id) AS passkey_count,
             CASE WHEN EXISTS (SELECT 1 FROM password_credentials pc WHERE pc.user_id = u.id) THEN 1 ELSE 0 END AS has_password,
-            CASE WHEN EXISTS (SELECT 1 FROM totp_credentials tc WHERE tc.user_id = u.id AND tc.confirmed_at IS NOT NULL) THEN 1 ELSE 0 END AS totp_enabled${keyset.selectSql}
+            CASE WHEN EXISTS (SELECT 1 FROM totp_credentials tc WHERE tc.user_id = u.id AND tc.confirmed_at IS NOT NULL) THEN 1 ELSE 0 END AS totp_enabled,
+            (SELECT CAST(count(*) AS integer) FROM api_keys ak WHERE ak.user_id = u.id AND ak.revoked_at IS NULL AND ak.expires_at > ?) AS api_key_count${keyset.selectSql}
      FROM users u
      ${whereClause([...conditions])}
      ORDER BY ${keyset.orderBySql}
      LIMIT ?`,
+    at,
     ...params,
     ...keyset.params,
     keyset.limit + 1,
@@ -1587,10 +1643,12 @@ export async function queryUsers(
       email: row.email,
       email_verified_at: row.email_verified_at,
       status: row.status,
+      kind: row.kind,
       created_at: row.created_at,
       passkeyCount: Number(row.passkey_count),
       hasPassword: row.has_password === true || Number(row.has_password) === 1,
       totpEnabled: row.totp_enabled === true || Number(row.totp_enabled) === 1,
+      apiKeyCount: Number(row.api_key_count),
     })),
     nextCursor: page.nextCursor,
   };
@@ -1885,8 +1943,239 @@ export async function tableCounts(db: Db, at = now()): Promise<TableCounts> {
        WHERE consumed_at IS NULL AND expires_at > ?`,
       at,
     ),
+    api_keys_active: await one(
+      `SELECT CAST(count(*) AS integer) AS count FROM api_keys
+       WHERE revoked_at IS NULL AND expires_at > ? AND user_id IS NOT NULL`,
+      at,
+    ),
     audit_events: await one(`SELECT CAST(count(*) AS integer) AS count FROM audit_events`),
   };
+}
+
+// ── stateless API keys (metadata only — never stores raw tokens) ────────────
+
+export async function insertApiKey(
+  db: Db,
+  input: {
+    id: string;
+    userId: string;
+    signingKid: string;
+    audience: string;
+    label?: string | null;
+    roles?: string;
+    scopes?: string;
+    ext?: string;
+    createdAt?: number;
+    expiresAt: number;
+  },
+): Promise<void> {
+  await db.run(
+    `INSERT INTO api_keys (id, user_id, signing_kid, audience, label, roles, scopes, ext, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    input.id,
+    input.userId,
+    input.signingKid,
+    input.audience,
+    input.label ?? null,
+    input.roles ?? "[]",
+    input.scopes ?? "[]",
+    input.ext ?? "{}",
+    input.createdAt ?? now(),
+    input.expiresAt,
+  );
+}
+
+export async function getApiKeyById(db: Db, id: string): Promise<ApiKeyRow | undefined> {
+  return db.get<ApiKeyRow>(
+    `SELECT id, user_id, signing_kid, audience, label, roles, scopes, ext, created_at, expires_at, revoked_at
+     FROM api_keys WHERE id = ?`,
+    id,
+  );
+}
+
+export async function revokeApiKey(db: Db, id: string, at = now()): Promise<boolean> {
+  const result = await db.run(
+    `UPDATE api_keys SET revoked_at = ?
+     WHERE id = ? AND revoked_at IS NULL AND user_id IS NOT NULL`,
+    at,
+    id,
+  );
+  return result.changes === 1;
+}
+
+export async function revokeActiveApiKeysForUser(
+  db: Db,
+  userId: string,
+  at = now(),
+): Promise<number> {
+  const result = await db.run(
+    `UPDATE api_keys SET revoked_at = ?
+     WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+    at,
+    userId,
+    at,
+  );
+  return Number(result.changes);
+}
+
+export async function countActiveApiKeysForUser(
+  db: Db,
+  userId: string,
+  at = now(),
+): Promise<number> {
+  const row = await db.get<{ count: number }>(
+    `SELECT CAST(count(*) AS integer) AS count FROM api_keys
+     WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+    userId,
+    at,
+  );
+  return Number(row?.count ?? 0);
+}
+
+export async function countActiveApiKeysForKid(
+  db: Db,
+  kid: string,
+  at = now(),
+): Promise<number> {
+  const row = await db.get<{ count: number }>(
+    `SELECT CAST(count(*) AS integer) AS count FROM api_keys
+     WHERE signing_kid = ? AND revoked_at IS NULL AND expires_at > ? AND user_id IS NOT NULL`,
+    kid,
+    at,
+  );
+  return Number(row?.count ?? 0);
+}
+
+export async function countActiveApiKeysByKid(
+  db: Db,
+  at = now(),
+): Promise<Map<string, number>> {
+  const rows = await db.all<{ signing_kid: string; count: number }>(
+    `SELECT signing_kid, CAST(count(*) AS integer) AS count FROM api_keys
+     WHERE revoked_at IS NULL AND expires_at > ? AND user_id IS NOT NULL
+     GROUP BY signing_kid`,
+    at,
+  );
+  const map = new Map<string, number>();
+  for (const row of rows) map.set(row.signing_kid, Number(row.count));
+  return map;
+}
+
+const API_KEY_SORT_SPECS: Record<ApiKeyQuerySort, SortSpec> = {
+  created_at: { expression: "ak.created_at", type: "number" },
+  expires_at: { expression: "ak.expires_at", type: "number" },
+};
+
+interface ApiKeyQuerySqlRow extends ApiKeyRow {
+  __sortKey: unknown;
+}
+
+/** Keyset-paginated API key inventory (excludes erased-user tombstones). */
+export async function queryApiKeys(
+  db: Db,
+  options: ApiKeyQueryOptions = {},
+): Promise<KeysetPage<ApiKeyRow>> {
+  const keyset = prepareKeyset<ApiKeyQuerySort>(
+    options,
+    API_KEY_SORT_SPECS,
+    { sort: "created_at", order: "desc" },
+    "CAST(ak.id AS text)",
+  );
+  const conditions: string[] = ["ak.user_id IS NOT NULL"];
+  const params: SqlValue[] = [];
+  if (options.userId !== undefined) {
+    conditions.push("ak.user_id = ?");
+    params.push(options.userId);
+  }
+  const audience = normalizeOptionalString(options.audience, "audience", 256);
+  if (audience !== undefined) {
+    conditions.push("ak.audience = ?");
+    params.push(audience);
+  }
+  const signingKid = normalizeOptionalString(options.signingKid, "signing_kid", 256);
+  if (signingKid !== undefined) {
+    conditions.push("ak.signing_kid = ?");
+    params.push(signingKid);
+  }
+  if (options.status !== undefined) {
+    if (
+      options.status !== "active" &&
+      options.status !== "expired" &&
+      options.status !== "revoked"
+    ) {
+      throw new InvalidQueryError("status must be active, expired, or revoked");
+    }
+    const at = now();
+    if (options.status === "active") {
+      conditions.push("ak.revoked_at IS NULL AND ak.expires_at > ?");
+      params.push(at);
+    } else if (options.status === "expired") {
+      conditions.push("ak.revoked_at IS NULL AND ak.expires_at <= ?");
+      params.push(at);
+    } else {
+      conditions.push("ak.revoked_at IS NOT NULL");
+    }
+  }
+  if (keyset.conditionSql) conditions.push(keyset.conditionSql);
+
+  const rows = await db.all<ApiKeyQuerySqlRow>(
+    `SELECT ak.id, ak.user_id, ak.signing_kid, ak.audience, ak.label, ak.roles, ak.scopes, ak.ext,
+            ak.created_at, ak.expires_at, ak.revoked_at${keyset.selectSql}
+     FROM api_keys ak
+     ${whereClause(conditions)}
+     ORDER BY ${keyset.orderBySql}
+     LIMIT ?`,
+    ...params,
+    ...keyset.params,
+    keyset.limit + 1,
+  );
+  return finalizeKeysetPage(rows, keyset.limit, keyset.sort, keyset.order);
+}
+
+const REVOKED_API_KEY_SORT_SPECS: Record<"revoked_at", SortSpec> = {
+  revoked_at: { expression: "ak.revoked_at", type: "number" },
+};
+
+interface RevokedApiKeyQuerySqlRow extends RevokedApiKeyRow {
+  __sortKey: unknown;
+}
+
+/** Keyset-paginated feed of unexpired revoked API keys (incl. suspended and erased-user tombstones). */
+export async function queryRevokedActiveApiKeys(
+  db: Db,
+  options: RevokedApiKeyQueryOptions = {},
+): Promise<KeysetPage<RevokedApiKeyRow>> {
+  const keyset = prepareKeyset<"revoked_at">(
+    { limit: options.limit, cursor: options.cursor, sort: "revoked_at", order: options.order },
+    REVOKED_API_KEY_SORT_SPECS,
+    { sort: "revoked_at", order: "desc" },
+    "CAST(ak.id AS text)",
+  );
+  const at = now();
+  const conditions: string[] = ["ak.revoked_at IS NOT NULL", "ak.expires_at > ?"];
+  const params: SqlValue[] = [at];
+  if (options.since !== undefined) {
+    conditions.push("ak.revoked_at >= ?");
+    params.push(options.since);
+  }
+  const audience = normalizeOptionalString(options.audience, "audience", 256);
+  if (audience !== undefined) {
+    conditions.push("ak.audience = ?");
+    params.push(audience);
+  }
+  if (keyset.conditionSql) conditions.push(keyset.conditionSql);
+
+  const rows = await db.all<RevokedApiKeyQuerySqlRow>(
+    `SELECT ak.id, ak.audience, ak.expires_at, ak.revoked_at${keyset.selectSql}
+     FROM api_keys ak
+     ${whereClause(conditions)}
+     ORDER BY ${keyset.orderBySql}
+     LIMIT ?`,
+    ...params,
+    ...keyset.params,
+    keyset.limit + 1,
+  );
+  return finalizeKeysetPage(rows, keyset.limit, keyset.sort, keyset.order);
 }
 
 export type { AuditEventRow };

@@ -168,6 +168,14 @@ export function emailRoutes(deps: AppDeps) {
     if (!user || user.status !== "active") {
       return { failure: c.json(err("not_found", "user not found"), 404) };
     }
+    if (user.kind === "service") {
+      return {
+        failure: c.json(
+          err("service_account", "service accounts cannot attach an email address"),
+          409,
+        ),
+      };
+    }
     return { user };
   }
 

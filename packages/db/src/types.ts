@@ -5,6 +5,7 @@ export interface UserRow {
   email: string | null;
   email_verified_at: number | null;
   status: string;
+  kind: string;
   /** Account tokens carry it; raising it ends every token issued before. */
   account_token_epoch: number;
   created_at: number;
@@ -159,6 +160,20 @@ export interface AuditEventRow {
   integrity_key_id: string | null;
 }
 
+export interface ApiKeyRow {
+  id: string;
+  user_id: string | null;
+  signing_kid: string;
+  audience: string;
+  label: string | null;
+  roles: string;
+  scopes: string;
+  ext: string;
+  created_at: number;
+  expires_at: number;
+  revoked_at: number | null;
+}
+
 export interface TableCounts {
   users: number;
   credentials: number;
@@ -167,5 +182,6 @@ export interface TableCounts {
   assertions_24h: number;
   active_jwks_keys: number;
   email_verifications_pending: number;
+  api_keys_active: number;
   audit_events: number;
 }

@@ -212,3 +212,43 @@ export async function signAccountToken(
     .setExpirationTime(claims.expiresAt)
     .sign(privateKey);
 }
+
+export const API_KEY_TOKEN_TYP = "api_key+jwt";
+
+export interface ApiKeyTokenClaims {
+  iss: string;
+  aud: string;
+  sub: string;
+  jti: string;
+  preferredUsername?: string | undefined;
+  roles?: string[] | undefined;
+  groups?: string[] | undefined;
+  scope?: string | undefined;
+  ext?: Record<string, unknown> | undefined;
+  /** Epoch seconds. */
+  expiresAt: number;
+}
+
+/** A stateless ES256 API key token. Distinct `typ` and `aud` keep it apart from id_token and account_token. */
+export async function signApiKeyToken(
+  key: SigningKey,
+  claims: ApiKeyTokenClaims,
+): Promise<string> {
+  const privateKey = await importJWK(key.privateJwk, "ES256");
+  const nowSec = Math.floor(Date.now() / 1000);
+  return new SignJWT({
+    ...(claims.preferredUsername ? { preferred_username: claims.preferredUsername } : {}),
+    ...(claims.roles?.length ? { roles: claims.roles } : {}),
+    ...(claims.groups?.length ? { groups: claims.groups } : {}),
+    ...(claims.scope ? { scope: claims.scope } : {}),
+    ...(claims.ext && Object.keys(claims.ext).length > 0 ? { ext: claims.ext } : {}),
+  })
+    .setProtectedHeader({ alg: "ES256", kid: key.kid, typ: API_KEY_TOKEN_TYP })
+    .setIssuer(claims.iss)
+    .setAudience(claims.aud)
+    .setSubject(claims.sub)
+    .setJti(claims.jti)
+    .setIssuedAt(nowSec)
+    .setExpirationTime(claims.expiresAt)
+    .sign(privateKey);
+}

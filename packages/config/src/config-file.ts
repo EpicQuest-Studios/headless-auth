@@ -42,6 +42,10 @@ const NESTED_KEY_MAP: Readonly<Record<string, keyof Env>> = {
   "auth.emailVerificationTtlSeconds": "EMAIL_VERIFICATION_TTL_SECONDS",
   "auth.totpEnabled": "TOTP_ENABLED",
   "auth.clientId": "CLIENT_ID",
+  "apiKeys.enabled": "API_KEYS_ENABLED",
+  "apiKeys.defaultTtlSeconds": "API_KEY_DEFAULT_TTL_SECONDS",
+  "apiKeys.maxTtlSeconds": "API_KEY_MAX_TTL_SECONDS",
+  "apiKeys.audiences": "API_KEY_AUDIENCES",
   "pow.enabled": "POW_ENABLED",
   "pow.difficulty": "POW_DIFFICULTY",
   "pow.challengeTtlSeconds": "POW_CHALLENGE_TTL_SECONDS",
@@ -90,7 +94,7 @@ const FORBIDDEN_NESTED_SECRET_PATHS: Readonly<Record<string, string>> = {
   eventWebhookSecret: "EVENT_WEBHOOK_SECRET",
 };
 
-const LIST_KEYS = new Set<keyof Env>(["ALLOWED_ORIGINS", "POW_PROTECT"]);
+const LIST_KEYS = new Set<keyof Env>(["ALLOWED_ORIGINS", "POW_PROTECT", "API_KEY_AUDIENCES"]);
 const MAP_KEYS = new Set<string>(["telemetry.resourceAttributes"]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

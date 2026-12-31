@@ -71,6 +71,13 @@ auth:
   emailVerificationTtlSeconds: 600
   totpEnabled: true
   clientId: web-app
+apiKeys:
+  enabled: true
+  defaultTtlSeconds: 86400
+  maxTtlSeconds: 604800
+  audiences:
+    - aegis:api
+    - llm0:inference
 pow:
   enabled: true
   difficulty: 16
@@ -129,6 +136,10 @@ telemetry:
       EMAIL_VERIFICATION_TTL_SECONDS: 600,
       TOTP_ENABLED: true,
       CLIENT_ID: "web-app",
+      API_KEYS_ENABLED: true,
+      API_KEY_DEFAULT_TTL_SECONDS: 86400,
+      API_KEY_MAX_TTL_SECONDS: 604800,
+      API_KEY_AUDIENCES: "aegis:api,llm0:inference",
       POW_ENABLED: true,
       POW_DIFFICULTY: 16,
       POW_CHALLENGE_TTL_SECONDS: 180,

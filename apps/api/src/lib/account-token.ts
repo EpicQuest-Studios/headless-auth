@@ -94,7 +94,7 @@ export async function authenticateAccountToken(
       requiredClaims: ["exp", "sub"],
     });
     const user = await resolveUserBySub(deps, payload.sub!);
-    if (!user || user.status !== "active") return { status: "invalid" };
+    if (!user || user.status !== "active" || user.kind !== "human") return { status: "invalid" };
     if (payload.epoch !== user.account_token_epoch) return { status: "invalid" };
     return { status: "authenticated", user, claims: payload };
   } catch {

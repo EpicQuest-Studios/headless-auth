@@ -26,6 +26,7 @@ import { totpRoutes } from "./routes/totp.js";
 import { powRoutes } from "./routes/pow.js";
 import { rbacRoutes } from "./routes/rbac.js";
 import { adminRoutes } from "./routes/admin.js";
+import { apiKeyRoutes } from "./routes/api-keys.js";
 import { USER_IMPORT_PATH, userRoutes } from "./routes/users.js";
 import { webhookRoutes } from "./routes/webhooks.js";
 import { metricsMiddleware, renderPrometheusMetrics } from "./lib/metrics.js";
@@ -227,6 +228,19 @@ amr includes "mfa". Disabling TOTP at DELETE /v1/inline/account/totp requires a
 TOTP code or recovery_code in the JSON body. Operators reset with DELETE
 /v1/users/:sub/totp, and manage signing-key rotation with GET /v1/jwks/keys,
 POST /v1/jwks/rotate, and DELETE /v1/jwks/keys/:kid.
+
+## Optional stateless API keys and service accounts
+API_KEYS_ENABLED=true exposes operator-authenticated POST/GET /v1/api-keys,
+GET /v1/api-keys/revoked, GET/DELETE /v1/api-keys/:id, and POST /v1/users with
+kind: "service" (credential-less accounts for API-only callers; they cannot hold
+passwords, emails, or passkeys). Minted tokens are bare ES256 JWTs with header
+typ: "api_key+jwt", unified UUIDv7 id === jti, distinct audiences from
+API_KEY_AUDIENCES (default "<CLIENT_ID>:api"), optional attenuated RBAC roles,
+space-delimited RFC 9068 scope, and bounded ext claims (raw token shown once,
+never stored or logged). Suspending a user revokes active keys; erasing a user
+leaves scrubbed unexpired jti tombstones in GET /v1/api-keys/revoked.
+DELETE /v1/jwks/keys/:kid refuses with 409 key_in_use while unexpired API keys
+reference that kid unless ?force=true is passed.
 
 ## Backend exchange
 \`\`\`ts
@@ -472,6 +486,8 @@ export function buildApp(
       c.req.path === "/v1/users" ||
       c.req.path === "/v1/audit" ||
       c.req.path === "/v1/stats" ||
+      c.req.path === "/v1/api-keys" ||
+      c.req.path.startsWith("/v1/api-keys/") ||
       c.req.path.startsWith("/v1/users/") ||
       c.req.path.startsWith("/v1/invites") ||
       c.req.path.startsWith("/v1/webhooks") ||
@@ -641,6 +657,7 @@ export function buildApp(
   app.route("/", inviteRoutes(runtimeDeps));
   app.route("/", emailTestRoutes(runtimeDeps));
   app.route("/", adminRoutes(runtimeDeps));
+  app.route("/", apiKeyRoutes(runtimeDeps));
   app.route("/", webhookRoutes(runtimeDeps));
   app.route("/", accountRoutes(runtimeDeps));
   app.route("/", inlineRoutes(runtimeDeps));

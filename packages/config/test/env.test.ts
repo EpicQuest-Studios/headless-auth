@@ -4,6 +4,7 @@ import {
   defaultSecretEnvNames,
   envSchema,
   isLoopbackHost,
+  parseApiKeyAudiences,
   parsePowProtect,
   powProtectsGroup,
 } from "../src/index.js";
@@ -766,6 +767,45 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
       expect(envSchema.parse({ ...base, BIND_HOST: "  0.0.0.0  " }).BIND_HOST).toBe("0.0.0.0");
       expect(envSchema.parse({ ...base, BIND_HOST: "127.0.0.1" }).BIND_HOST).toBe("127.0.0.1");
       expect(envSchema.safeParse({ ...base, BIND_HOST: "bad host!" }).success).toBe(false);
+    });
+
+    it("validates stateless API key settings and audience separation", () => {
+      const defaults = envSchema.parse(base);
+      expect(defaults.API_KEYS_ENABLED).toBe(false);
+      expect(defaults.API_KEY_DEFAULT_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
+      expect(defaults.API_KEY_MAX_TTL_SECONDS).toBe(365 * 24 * 60 * 60);
+      expect(parseApiKeyAudiences(defaults.API_KEY_AUDIENCES, defaults.CLIENT_ID)).toEqual([
+        "default:api",
+      ]);
+      expect(parseApiKeyAudiences(" aegis:api , llm0:inference, aegis:api ", "default")).toEqual([
+        "aegis:api",
+        "llm0:inference",
+      ]);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEY_AUDIENCES: "aegis:api,llm0:inference,llm0:admin",
+        }).success,
+      ).toBe(true);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEY_DEFAULT_TTL_SECONDS: 7200,
+          API_KEY_MAX_TTL_SECONDS: 3600,
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({ ...base, CLIENT_ID: "my-app", API_KEY_AUDIENCES: "my-app" }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEY_AUDIENCES: `${base.API_ORIGIN}/v1/inline/account`,
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({ ...base, API_KEY_AUDIENCES: "bad audience" }).success,
+      ).toBe(false);
     });
   });
 });

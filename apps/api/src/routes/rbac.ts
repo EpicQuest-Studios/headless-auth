@@ -94,6 +94,7 @@ function subParam(c: { req: { param: (name: string) => string } }): string {
 function userMetadata(deps: AppDeps, user: UserRow) {
   return {
     sub: pairwiseSubForUser(deps, user.id),
+    kind: user.kind,
     username: user.username,
     email: user.email,
     emailVerified: user.email !== null && user.email_verified_at !== null,

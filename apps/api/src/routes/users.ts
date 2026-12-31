@@ -46,6 +46,7 @@ const failureBody = (code: Failure) => ({
 });
 
 interface NewUser {
+  kind?: "human" | "service" | undefined;
   username?: string | undefined;
   email?: string | undefined;
   email_verified?: boolean | undefined;
@@ -70,6 +71,7 @@ async function createUser(
   input: NewUser,
   meta: AuditMeta,
 ): Promise<{ sub: string } | { error: Failure }> {
+  const kind = input.kind ?? "human";
   // Storing an unverified address would keep its real owner from registering.
   if (input.email && input.email_verified !== true) return { error: "email_not_verified" };
 
@@ -83,11 +85,14 @@ async function createUser(
   }
 
   // Without one, nobody could use the account and the janitor would delete it.
-  const hasPassword = input.password !== undefined || password !== null;
-  const passwordSignIn =
-    deps.env.PASSWORD_AUTH_ENABLED && hasPassword && Boolean(input.username ?? input.email);
-  const emailSignIn = deps.env.EMAIL_AUTH_ENABLED && Boolean(input.email);
-  if (!passwordSignIn && !emailSignIn) return { error: "no_sign_in_method" };
+  // Service accounts authenticate via stateless API keys instead of human credentials.
+  if (kind !== "service") {
+    const hasPassword = input.password !== undefined || password !== null;
+    const passwordSignIn =
+      deps.env.PASSWORD_AUTH_ENABLED && hasPassword && Boolean(input.username ?? input.email);
+    const emailSignIn = deps.env.EMAIL_AUTH_ENABLED && Boolean(input.email);
+    if (!passwordSignIn && !emailSignIn) return { error: "no_sign_in_method" };
+  }
 
   if (input.password !== undefined) {
     password = { hash: await hashPassword(input.password), algorithm: "argon2id" };
@@ -106,6 +111,7 @@ async function createUser(
       pairwiseSub: sub,
       email: input.email ?? null,
       emailVerifiedAt: input.email ? Date.now() : null,
+      kind,
     });
     if (password) {
       await upsertPasswordCredential(tx, {
@@ -133,13 +139,39 @@ export function userRoutes(deps: AppDeps) {
       );
     }
     const body = UserCreateRequestSchema.parse(normalizeUserFields(await c.req.json()));
-    const created = await createUser(deps, body, reqMeta(c, deps.env));
+    const kind = body.kind ?? "human";
+    if (kind === "service") {
+      if (!deps.env.API_KEYS_ENABLED) {
+        return c.json(
+          { error: { code: "feature_disabled", message: "API keys are disabled" } },
+          404,
+        );
+      }
+      if (
+        body.password !== undefined ||
+        body.password_hash !== undefined ||
+        body.email !== undefined ||
+        body.email_verified !== undefined
+      ) {
+        return c.json(
+          {
+            error: {
+              code: "bad_request",
+              message: "service accounts cannot have passwords or email addresses",
+            },
+          },
+          400,
+        );
+      }
+    }
+    const created = await createUser(deps, { ...body, kind }, reqMeta(c, deps.env));
     if ("error" in created) {
       return c.json(failureBody(created.error), isConflict(created.error) ? 409 : 400);
     }
     return c.json(
       {
         sub: created.sub,
+        kind,
         username: body.username ?? null,
         email: body.email ?? null,
         emailVerified: body.email !== undefined,

@@ -147,7 +147,9 @@ export {
   generateEs256Key,
   signAssertion,
   signAccountToken,
+  signApiKeyToken,
   ACCOUNT_TOKEN_TYP,
+  API_KEY_TOKEN_TYP,
   PASSKEY_AMR,
   encryptPrivateJwk,
   decryptPrivateJwk,
@@ -155,6 +157,7 @@ export {
 export type {
   SigningKey,
   AssertionClaims,
+  ApiKeyTokenClaims,
   JWK,
   EncryptedJwkEnvelope,
 } from "./jwt.js";

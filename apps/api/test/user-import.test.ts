@@ -67,6 +67,7 @@ describe("creating and importing users", () => {
     const body = (await res.json()) as { sub: string };
     expect(body).toEqual({
       sub: expect.any(String),
+      kind: "human",
       username: "alice",
       email: "alice@example.com",
       emailVerified: true,

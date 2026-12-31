@@ -114,6 +114,7 @@ several services.
 | [Login element texts](docs/login-element-texts.md) | Translating or rewording the login form |
 | [Backend](docs/backend.md) | Exchanging the code, verifying the token, all endpoints |
 | [Users and access](docs/users-and-access.md) | Passwords and email, invites, roles and groups, erasure |
+| [API keys](docs/api-keys.md) | Stateless ES256 API keys and service accounts for API-only services |
 | [Account management](docs/account-management.md) | Settings pages: passkeys, passwords, email, TOTP, recovery, importing users |
 | [Sessions and webhooks](docs/architecture-and-sessions.md) | What your app is responsible for, and reacting to changes |
 | [Command-line tool](docs/cli.md) | Installing, upgrading and using `headlessauthctl` |

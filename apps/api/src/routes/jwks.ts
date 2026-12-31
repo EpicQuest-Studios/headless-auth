@@ -54,13 +54,33 @@ export function jwksRoutes(deps: AppDeps) {
       return c.json(err("unauthorized", "invalid operator token"), 401);
     }
     const kid = c.req.param("kid");
-    const outcome = await retireJwksKey(deps.db, kid);
+    const rawForce = c.req.query("force");
+    if (
+      rawForce !== undefined &&
+      rawForce !== "true" &&
+      rawForce !== "false" &&
+      rawForce !== "1" &&
+      rawForce !== "0"
+    ) {
+      return c.json(err("bad_request", "force must be true, false, 1, or 0"), 400);
+    }
+    const force = rawForce === "true" || rawForce === "1";
+    const outcome = await retireJwksKey(deps.db, kid, { force });
     if (outcome === "not_found") {
       return c.json(err("not_found", "signing key not found"), 404);
     }
     if (outcome === "active_key") {
       return c.json(
         err("active_key", "cannot retire the active signing key; rotate first"),
+        409,
+      );
+    }
+    if (outcome === "key_in_use") {
+      return c.json(
+        err(
+          "key_in_use",
+          "signing key is referenced by active API keys; revoke or re-issue them first, or pass ?force=true",
+        ),
         409,
       );
     }

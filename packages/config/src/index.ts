@@ -6,6 +6,7 @@ export {
   isLoopbackHost,
   defaultSecretEnvNames,
   parsePowProtect,
+  parseApiKeyAudiences,
   powProtectsGroup,
   POW_FLOW_GROUPS,
   DEFAULT_ALLOWED_ORIGINS,

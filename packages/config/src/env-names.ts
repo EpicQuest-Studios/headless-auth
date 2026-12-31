@@ -10,7 +10,7 @@ const OTHER_NAMES = [
   "HEADLESS_AUTH_OPERATOR_TOKEN",
 ];
 /** Beginnings that few other programs use. `DB_`, `OTEL_` and `CLIENT_` are not among them. */
-const OUR_PREFIX = /^(RP|EMAIL|POW|PASSWORD|TOTP|JWKS|EVENT_WEBHOOK|REGISTRATION)_/;
+const OUR_PREFIX = /^(RP|EMAIL|POW|PASSWORD|TOTP|JWKS|EVENT_WEBHOOK|REGISTRATION|API_KEYS?)_/;
 
 /** Kubernetes adds such variables for every service in the namespace. */
 function isServiceLink(name: string, value: string | undefined): boolean {

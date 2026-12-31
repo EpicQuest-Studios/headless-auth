@@ -8,6 +8,8 @@ import {
   type SigningKey,
 } from "@headless-auth/crypto";
 import {
+  countActiveApiKeysByKid,
+  countActiveApiKeysForKid,
   deleteNonActiveJwksKey,
   demoteActiveJwksKeysToVerifying,
   getActiveJwksKey,
@@ -89,6 +91,22 @@ export async function loadSigningKey(
   return key;
 }
 
+/**
+ * Load the active signing key directly from the database inside a transaction,
+ * serialized by the JWKS bootstrap advisory lock on PostgreSQL. Bypasses the
+ * 15-second process cache so long-lived API key issuance cannot race with key
+ * rotation or retirement across pods.
+ */
+export async function loadActiveSigningKeyInTx(
+  tx: Db,
+  kekSecret: string,
+): Promise<SigningKey | null> {
+  await pgAdvisoryXactLock(tx, POSTGRES_ADVISORY_LOCKS.jwksBootstrap);
+  const row = await getActiveJwksKey(tx);
+  if (!row) return null;
+  return parseKeyRow(row, kekSecret);
+}
+
 export async function loadPublicJwks(db: Db, forceRefresh = false): Promise<JWK[]> {
   const cached = publicCache.get(db);
   if (!forceRefresh && cached && Date.now() - cached.at < PUBLIC_CACHE_TTL_MS) {
@@ -140,8 +158,17 @@ export async function rotateSigningKey(
 
 export async function listJwksKeyDescriptors(
   db: Db,
-): Promise<{ kid: string; status: string; alg: string | null; createdAt: number }[]> {
-  const rows = await listAllJwksKeyRows(db);
+): Promise<{
+  kid: string;
+  status: string;
+  alg: string | null;
+  createdAt: number;
+  activeApiKeyCount: number;
+}[]> {
+  const [rows, counts] = await Promise.all([
+    listAllJwksKeyRows(db),
+    countActiveApiKeysByKid(db, Date.now()),
+  ]);
   return rows.map((row) => {
     const pub = JSON.parse(row.public_jwk) as JWK;
     return {
@@ -149,6 +176,7 @@ export async function listJwksKeyDescriptors(
       status: row.status,
       alg: typeof pub.alg === "string" ? pub.alg : null,
       createdAt: row.created_at,
+      activeApiKeyCount: counts.get(row.kid) ?? 0,
     };
   });
 }
@@ -156,12 +184,16 @@ export async function listJwksKeyDescriptors(
 export async function retireJwksKey(
   db: Db,
   kid: string,
-): Promise<"retired" | "active_key" | "not_found"> {
+  opts: { force?: boolean } = {},
+): Promise<"retired" | "active_key" | "key_in_use" | "not_found"> {
   const outcome = await withTx(db, async (tx) => {
     await pgAdvisoryXactLock(tx, POSTGRES_ADVISORY_LOCKS.jwksBootstrap);
     const existing = await getJwksKeyByKid(tx, kid);
     if (!existing) return "not_found" as const;
     if (existing.status === "active") return "active_key" as const;
+    if (!opts.force && (await countActiveApiKeysForKid(tx, kid, Date.now())) > 0) {
+      return "key_in_use" as const;
+    }
     const deleted = await deleteNonActiveJwksKey(tx, kid);
     return deleted ? ("retired" as const) : ("not_found" as const);
   });

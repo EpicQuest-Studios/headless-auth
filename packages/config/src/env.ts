@@ -78,6 +78,39 @@ export function powProtectsGroup(
 }
 
 /**
+ * Parse a comma-separated API_KEY_AUDIENCES allowlist.
+ * Defaults to `[`${clientId}:api`]` when unset or blank.
+ */
+export function parseApiKeyAudiences(
+  raw: string | undefined,
+  clientId: string,
+): string[] {
+  if (raw === undefined || raw.trim() === "") {
+    return [`${clientId}:api`];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const value = part.trim();
+    if (!value) continue;
+    if (value.length > 256) {
+      throw new Error("each API_KEY_AUDIENCES entry must be at most 256 characters");
+    }
+    if (/[\s\p{Cc}]/u.test(value)) {
+      throw new Error("API_KEY_AUDIENCES entries must not contain whitespace or control characters");
+    }
+    if (!seen.has(value)) {
+      seen.add(value);
+      out.push(value);
+    }
+  }
+  if (out.length === 0) {
+    throw new Error("API_KEY_AUDIENCES must contain at least one audience");
+  }
+  return out;
+}
+
+/**
  * Parse a comma-separated origin allowlist into canonical normalized origins.
  * Only http/https origins are valid for browser WebAuthn ceremonies.
  */
@@ -168,6 +201,24 @@ export const envSchema = z
     EMAIL_VERIFICATION_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
     TOTP_ENABLED: envBoolean(false),
     TOTP_ENCRYPTION_KEY: z.string().min(16).default(DEFAULT_TOTP_ENCRYPTION_KEY),
+
+    API_KEYS_ENABLED: envBoolean(false),
+    API_KEY_DEFAULT_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(157_680_000)
+      .default(30 * 24 * 60 * 60),
+    API_KEY_MAX_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(157_680_000)
+      .default(365 * 24 * 60 * 60),
+    API_KEY_AUDIENCES: z.preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.string().min(1).max(2048).optional(),
+    ),
 
     POW_ENABLED: envBoolean(false),
     POW_DIFFICULTY: z.coerce.number().int().min(8).max(28).default(18),
@@ -309,6 +360,40 @@ export const envSchema = z
         code: "custom",
         path: ["POW_PROTECT"],
         message: err instanceof Error ? err.message : "invalid POW_PROTECT",
+      });
+    }
+
+    if (val.API_KEY_DEFAULT_TTL_SECONDS > val.API_KEY_MAX_TTL_SECONDS) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["API_KEY_DEFAULT_TTL_SECONDS"],
+        message: "API_KEY_DEFAULT_TTL_SECONDS must be less than or equal to API_KEY_MAX_TTL_SECONDS",
+      });
+    }
+
+    try {
+      const apiKeyAudiences = parseApiKeyAudiences(val.API_KEY_AUDIENCES, val.CLIENT_ID);
+      const accountAudience = `${val.API_ORIGIN}/v1/inline/account`;
+      for (const aud of apiKeyAudiences) {
+        if (aud === val.CLIENT_ID) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["API_KEY_AUDIENCES"],
+            message: `API_KEY_AUDIENCES must not include CLIENT_ID (${val.CLIENT_ID}); keep API key audiences distinct from id_token`,
+          });
+        } else if (aud === accountAudience) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["API_KEY_AUDIENCES"],
+            message: "API_KEY_AUDIENCES must not include the account-token audience",
+          });
+        }
+      }
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["API_KEY_AUDIENCES"],
+        message: err instanceof Error ? err.message : "invalid API_KEY_AUDIENCES",
       });
     }
 

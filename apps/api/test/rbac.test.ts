@@ -289,6 +289,7 @@ describe("RBAC management API", () => {
       expect(res.status, identifier).toBe(200);
       expect(UserResolveResponseSchema.parse(await res.json())).toEqual({
         sub,
+        kind: "human",
         username: "resolve-user",
         email: "verified@example.com",
         emailVerified: true,

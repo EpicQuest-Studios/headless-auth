@@ -1,7 +1,9 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
+import { parseApiKeyAudiences } from "@headless-auth/config";
 import {
   consumeAuthorizationCode,
+  countActiveApiKeysForUser,
   deleteCredentialForUser,
   deleteTotpCredential,
   deleteUser,
@@ -15,12 +17,14 @@ import {
   listGroupsForUser,
   parseTransports,
   endSignInsForUser,
+  revokeActiveApiKeysForUser,
   revokePendingAuthStateForUser,
   setAuthRequestStatus,
   updateUserStatus,
   withTx,
 } from "@headless-auth/db";
 import {
+  API_KEY_TOKEN_TYP,
   derivePairwiseSub,
   pkceVerify,
   sha256,
@@ -255,12 +259,14 @@ export function tokenRoutes(deps: AppDeps) {
     }
     const user = await resolveUserBySub(deps, sub);
     if (!user) return c.json(err("not_found", "user not found"), 404);
-    const [credentials, passwordCred] = await Promise.all([
+    const [credentials, passwordCred, apiKeyCount] = await Promise.all([
       listCredentialsForUser(deps.db, user.id),
       getPasswordCredentialByUserId(deps.db, user.id),
+      countActiveApiKeysForUser(deps.db, user.id),
     ]);
     return c.json({
       sub,
+      kind: user.kind,
       username: user.username,
       email: user.email,
       emailVerified: user.email !== null && user.email_verified_at !== null,
@@ -269,6 +275,7 @@ export function tokenRoutes(deps: AppDeps) {
       hasPassword: Boolean(passwordCred),
       passkeyCount: credentials.length,
       totpEnabled: await userRequiresTotp(deps.db, user.id),
+      apiKeyCount,
     });
   });
 
@@ -282,6 +289,7 @@ export function tokenRoutes(deps: AppDeps) {
     if (!user) return c.json(err("not_found", "user not found"), 404);
 
     const deleted = await withTx(deps.db, async (tx) => {
+      await lockUser(tx, user.id);
       const ok = await deleteUser(tx, user.id);
       if (ok) {
         await audit(tx, "user.erased", sub, "operator", reqMeta(c, deps.env));
@@ -311,7 +319,10 @@ export function tokenRoutes(deps: AppDeps) {
       if (!(await getUserById(tx, user.id))) abortTx("not_found");
       const changed = await updateUserStatus(tx, user.id, status);
       if (changed) {
-        if (status === "suspended") await revokePendingAuthStateForUser(tx, user.id);
+        if (status === "suspended") {
+          await revokePendingAuthStateForUser(tx, user.id);
+          await revokeActiveApiKeysForUser(tx, user.id, Date.now());
+        }
         await audit(tx, type, sub, "operator", reqMeta(c, deps.env));
         await deps.eventOutbox!.enqueue(tx, { type, sub, actor: "operator" });
       }
@@ -496,6 +507,13 @@ export function tokenRoutes(deps: AppDeps) {
       "roles",
       "groups",
     ],
+    ...(deps.env.API_KEYS_ENABLED
+      ? {
+          api_key_typ: API_KEY_TOKEN_TYP,
+          api_key_audiences: parseApiKeyAudiences(deps.env.API_KEY_AUDIENCES, deps.env.CLIENT_ID),
+          api_key_signing_alg_values_supported: ["ES256"],
+        }
+      : {}),
   });
 
   app.get("/.well-known/openid-configuration", (c) => {

@@ -10,6 +10,7 @@ export const SQLITE_SCHEMA_DDL = `CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE,
   email_verified_at INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
+  kind TEXT NOT NULL DEFAULT 'human',
   account_token_epoch INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
@@ -239,6 +240,28 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );
 CREATE INDEX IF NOT EXISTS audit_events_created_idx
   ON audit_events (created_at);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  signing_kid TEXT NOT NULL,
+  audience TEXT NOT NULL,
+  label TEXT,
+  roles TEXT NOT NULL DEFAULT '[]',
+  scopes TEXT NOT NULL DEFAULT '[]',
+  ext TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS api_keys_user_idx
+  ON api_keys (user_id, created_at);
+CREATE INDEX IF NOT EXISTS api_keys_kid_idx
+  ON api_keys (signing_kid);
+CREATE INDEX IF NOT EXISTS api_keys_expiry_idx
+  ON api_keys (expires_at);
+CREATE INDEX IF NOT EXISTS api_keys_revoked_idx
+  ON api_keys (revoked_at, id);
 `;
 
 export const POSTGRES_SCHEMA_DDL = `CREATE TABLE IF NOT EXISTS users (
@@ -248,6 +271,7 @@ export const POSTGRES_SCHEMA_DDL = `CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE,
   email_verified_at BIGINT,
   status TEXT NOT NULL DEFAULT 'active',
+  kind TEXT NOT NULL DEFAULT 'human',
   account_token_epoch BIGINT NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL
 );
@@ -477,6 +501,28 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );
 CREATE INDEX IF NOT EXISTS audit_events_created_idx
   ON audit_events (created_at);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id UUID PRIMARY KEY DEFAULT uuidv7(),
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  signing_kid TEXT NOT NULL,
+  audience TEXT NOT NULL,
+  label TEXT,
+  roles TEXT NOT NULL DEFAULT '[]',
+  scopes TEXT NOT NULL DEFAULT '[]',
+  ext TEXT NOT NULL DEFAULT '{}',
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  revoked_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS api_keys_user_idx
+  ON api_keys (user_id, created_at);
+CREATE INDEX IF NOT EXISTS api_keys_kid_idx
+  ON api_keys (signing_kid);
+CREATE INDEX IF NOT EXISTS api_keys_expiry_idx
+  ON api_keys (expires_at);
+CREATE INDEX IF NOT EXISTS api_keys_revoked_idx
+  ON api_keys (revoked_at, id);
 
 CREATE UNLOGGED TABLE IF NOT EXISTS ratelimit_counters (
   bucket TEXT PRIMARY KEY,

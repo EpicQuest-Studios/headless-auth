@@ -31,7 +31,7 @@ export async function lockActiveUser(
 ): Promise<UserRow> {
   await lockUser(tx, userId);
   const user = await getUserById(tx, userId);
-  if (!user || user.status !== "active") abortTx("unauthorized");
+  if (!user || user.status !== "active" || user.kind !== "human") abortTx("unauthorized");
   if (epoch !== undefined && user.account_token_epoch !== epoch) abortTx("unauthorized");
   return user;
 }

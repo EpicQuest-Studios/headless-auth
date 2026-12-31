@@ -17,6 +17,7 @@ export { pruneExpired } from "./janitor.js";
 export type { PruneReport } from "./janitor.js";
 export * from "./queries.js";
 export type {
+  ApiKeyRow,
   AssertionRow,
   AuditEventRow,
   AuthRequestRow,

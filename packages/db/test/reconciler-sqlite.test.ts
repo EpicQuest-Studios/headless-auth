@@ -162,16 +162,29 @@ describe("SQLite schema reconciliation", () => {
         "SELECT name FROM pragma_table_info('users')",
       );
       expect(columns.map((column) => column.name)).toContain("email_verified_at");
+      expect(columns.map((column) => column.name)).toContain("kind");
       const index = await db.get<{ name: string }>(
         "SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'audit_events_created_idx'",
       );
       expect(index?.name).toBe("audit_events_created_idx");
-      expect(await tableNames(db)).toContain("webauthn_credentials");
+      const tables = await tableNames(db);
+      expect(tables).toContain("webauthn_credentials");
+      expect(tables).toContain("api_keys");
 
-      const user = await db.get<{ username: string; email_verified_at: number | null }>(
-        "SELECT username, email_verified_at, account_token_epoch FROM users WHERE id = 'u1'",
+      const user = await db.get<{
+        username: string;
+        email_verified_at: number | null;
+        kind: string;
+        account_token_epoch: number;
+      }>(
+        "SELECT username, email_verified_at, kind, account_token_epoch FROM users WHERE id = 'u1'",
       );
-      expect(user).toEqual({ username: "alice", email_verified_at: null, account_token_epoch: 0 });
+      expect(user).toEqual({
+        username: "alice",
+        email_verified_at: null,
+        kind: "human",
+        account_token_epoch: 0,
+      });
       const audit = await db.get(
         "SELECT action, integrity_mac, integrity_key_id FROM audit_events WHERE id = 'e1'",
       );

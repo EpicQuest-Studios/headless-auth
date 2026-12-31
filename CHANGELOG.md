@@ -7,6 +7,7 @@ breaking changes, and the old way is removed rather than kept alongside.
 first. Each breaking change says what to look for in your app, what to change,
 and, where nothing would fail visibly, what goes wrong if you skip it.
 
+- [Unreleased](#unreleased)
 - [0.7.3](#073--2026-12-24)
 - [0.7.2](#072--2026-12-24)
 - [0.7.1](#071--2026-12-24)
@@ -19,6 +20,32 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
 - [0.5.0](#050--2026-12-22)
 - [0.4.0](#040--2026-12-22)
 - 0.3.2 and earlier: see the git history
+
+## Unreleased
+
+### Added
+
+- **Stateless ES256 API keys and service accounts (opt-in):** set `API_KEYS_ENABLED=true`
+  (plus optional `API_KEY_DEFAULT_TTL_SECONDS`, `API_KEY_MAX_TTL_SECONDS`, and
+  `API_KEY_AUDIENCES`, default `<CLIENT_ID>:api`) to mint bare compact `api_key+jwt`
+  tokens via operator-authenticated `POST /v1/api-keys`, inspect metadata with
+  `GET /v1/api-keys` and `GET /v1/api-keys/:id`, revoke with `DELETE /v1/api-keys/:id`,
+  and poll unexpired revocations (including suspended and erased-user tombstones) at
+  `GET /v1/api-keys/revoked`. Each key uses a unified UUIDv7 `id === jti`, supports
+  attenuated RBAC `roles`, RFC 9068 space-delimited `scope`, and bounded `ext` claims,
+  and never stores or logs raw tokens.
+- **Service accounts:** `POST /v1/users` accepts `kind: "service"` when
+  `API_KEYS_ENABLED=true` (no password, email, or passkey allowed; protected from orphan
+  reaping and isolated from human sign-in endpoints). `GET /v1/users` accepts
+  `?kind=human|service`.
+- **JWKS retirement guard:** `POST /v1/api-keys` loads the active signing key inside the
+  JWKS advisory lock (bypassing the 15 s cache), `GET /v1/jwks/keys` adds
+  `activeApiKeyCount`, and `DELETE /v1/jwks/keys/:kid` returns `409 key_in_use` while
+  active API keys reference that `kid` unless `?force=true` is supplied.
+- **Additive response fields and metrics:** `kind` on `POST /v1/users`,
+  `GET /v1/users/resolve`, `GET /v1/users`, and `GET /v1/users/:sub`; `apiKeyCount` on
+  `GET /v1/users` and `GET /v1/users/:sub`; `api_keys_active` on `GET /v1/stats` and the
+  `headless_auth_api_keys_active_total` Prometheus gauge.
 
 ## 0.7.3 — 2026-12-24
 
