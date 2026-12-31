@@ -61,6 +61,7 @@ import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
+import { revokeSelfServiceApiKeysForUser } from "../lib/api-key-lifecycle.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, lockActiveUser, lockUser, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
@@ -551,6 +552,14 @@ export function passwordRoutes(deps: AppDeps) {
       });
       const epoch = await endSignInsForUser(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
+      await revokeSelfServiceApiKeysForUser(
+        deps,
+        tx,
+        user.id,
+        sub,
+        viaToken ? `user:${sub}` : `rp:${deps.env.CLIENT_ID}`,
+        reqMeta(c, deps.env),
+      );
       await audit(tx, "password.set", sub, `user:${sub}`, reqMeta(c, deps.env));
       await deps.eventOutbox!.enqueue(tx, {
         type: "password.set",
@@ -686,6 +695,14 @@ export function passwordRoutes(deps: AppDeps) {
       });
       await revokePendingAuthStateForUser(tx, user.id);
       const sub = pairwiseSubForUser(deps, user.id);
+      await revokeSelfServiceApiKeysForUser(
+        deps,
+        tx,
+        user.id,
+        sub,
+        `user:${sub}`,
+        reqMeta(c, deps.env),
+      );
       await audit(tx, "password.reset", sub, `user:${sub}`, reqMeta(c, deps.env));
       await deps.eventOutbox!.enqueue(tx, {
         type: "password.reset",

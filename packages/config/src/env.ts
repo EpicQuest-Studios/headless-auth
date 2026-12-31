@@ -77,6 +77,45 @@ export function powProtectsGroup(
   }
 }
 
+const API_KEY_SCOPE_RE = /^[a-z0-9][a-z0-9_.:-]{0,63}$/;
+
+/** Parse a comma-separated API_KEY_SELF_SERVICE_SCOPES allowlist (empty when unset/blank). */
+export function parseApiKeySelfServiceScopes(raw: string | undefined): string[] {
+  if (raw === undefined || raw.trim() === "") return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const value = part.trim();
+    if (!value) continue;
+    if (!API_KEY_SCOPE_RE.test(value)) {
+      throw new Error(
+        `API_KEY_SELF_SERVICE_SCOPES entry "${value}" must match ${API_KEY_SCOPE_RE}`,
+      );
+    }
+    if (!seen.has(value)) {
+      seen.add(value);
+      out.push(value);
+    }
+  }
+  if (out.length > 64) {
+    throw new Error("API_KEY_SELF_SERVICE_SCOPES may contain at most 64 scopes");
+  }
+  return out;
+}
+
+/** Resolve the default TTL for self-service human API keys (7 d capped by max TTL when unset). */
+export function resolveSelfServiceDefaultTtl(
+  env: Pick<
+    Env,
+    "API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS" | "API_KEY_SELF_SERVICE_MAX_TTL_SECONDS"
+  >,
+): number {
+  return (
+    env.API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS ??
+    Math.min(7 * 24 * 60 * 60, env.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS)
+  );
+}
+
 /**
  * Parse a comma-separated API_KEY_AUDIENCES allowlist.
  * Defaults to `[`${clientId}:api`]` when unset or blank.
@@ -221,12 +260,20 @@ export const envSchema = z
       (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
       z.string().min(1).max(256).optional(),
     ),
+    API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS: z.preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.coerce.number().int().min(60).max(31_536_000).optional(),
+    ),
     API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: z.coerce
       .number()
       .int()
       .min(60)
       .max(31_536_000)
       .default(30 * 24 * 60 * 60),
+    API_KEY_SELF_SERVICE_SCOPES: z.preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.string().min(1).max(2048).optional(),
+    ),
     API_KEY_AUDIENCES: z.preprocess(
       (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
       z.string().min(1).max(2048).optional(),
@@ -426,6 +473,24 @@ export const envSchema = z
         message: "API_KEY_SELF_SERVICE_ENABLED requires API_KEYS_ENABLED=true",
       });
     }
+    if (val.API_KEY_SELF_SERVICE_ENABLED && val.API_KEY_SELF_SERVICE_AUDIENCE === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["API_KEY_SELF_SERVICE_AUDIENCE"],
+        message: "API_KEY_SELF_SERVICE_AUDIENCE is required when API_KEY_SELF_SERVICE_ENABLED=true",
+      });
+    }
+    if (
+      val.API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS !== undefined &&
+      val.API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS > val.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS"],
+        message:
+          "API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS must be less than or equal to API_KEY_SELF_SERVICE_MAX_TTL_SECONDS",
+      });
+    }
     if (
       val.API_KEY_SELF_SERVICE_ENABLED &&
       val.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS > val.API_KEY_MAX_TTL_SECONDS
@@ -435,6 +500,15 @@ export const envSchema = z
         path: ["API_KEY_SELF_SERVICE_MAX_TTL_SECONDS"],
         message:
           "API_KEY_SELF_SERVICE_MAX_TTL_SECONDS must be less than or equal to API_KEY_MAX_TTL_SECONDS",
+      });
+    }
+    try {
+      parseApiKeySelfServiceScopes(val.API_KEY_SELF_SERVICE_SCOPES);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["API_KEY_SELF_SERVICE_SCOPES"],
+        message: err instanceof Error ? err.message : "invalid API_KEY_SELF_SERVICE_SCOPES",
       });
     }
 

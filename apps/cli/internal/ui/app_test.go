@@ -221,7 +221,7 @@ func (f *fakeAPI) ListAudit(context.Context, client.AuditListOptions) (client.Au
 	f.record("audit:list")
 	return f.audit, nil
 }
-func (f *fakeAPI) VerifyAudit(context.Context) (client.AuditVerifyResult, error) {
+func (f *fakeAPI) VerifyAudit(context.Context, client.AuditVerifyOptions) (client.AuditVerifyResult, error) {
 	return client.AuditVerifyResult{Status: "empty"}, nil
 }
 func (f *fakeAPI) ListAPIKeys(context.Context, client.APIKeyListOptions) (client.APIKeyList, error) {

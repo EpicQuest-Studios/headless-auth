@@ -149,6 +149,62 @@ export function verifyAuditEventMac(
   return safeEqual(expected, actual);
 }
 
+export interface AuditChainStateMacInput {
+  lastSeq: number;
+  lastMac: string | null;
+  prunedThroughSeq: number;
+  prunedThroughMac: string | null;
+  currentKeyId: string | null;
+  currentKeyStartSeq: number;
+  legacyOtherKeyUnchained: number;
+}
+
+function deriveAuditStateMacKey(secret: string): Buffer {
+  return Buffer.from(
+    hkdfSync(
+      "sha256",
+      Buffer.from(secret, "utf8"),
+      Buffer.alloc(0),
+      Buffer.from("headless-auth-audit-state-mac-v1", "utf8"),
+      32,
+    ),
+  );
+}
+
+/**
+ * Compute an HMAC-SHA256 integrity tag over `audit_chain_state` using a
+ * separate HKDF domain from entry MACs so tags cannot be substituted across tables.
+ */
+export function computeAuditChainStateMac(
+  secret: string,
+  state: AuditChainStateMacInput,
+): string {
+  const key = deriveAuditStateMacKey(secret);
+  const fields = [
+    "v1",
+    state.lastSeq,
+    state.lastMac,
+    state.prunedThroughSeq,
+    state.prunedThroughMac,
+    state.currentKeyId,
+    state.currentKeyStartSeq,
+    state.legacyOtherKeyUnchained,
+  ];
+  return createHmac("sha256", key).update(JSON.stringify(fields)).digest("hex");
+}
+
+/** Constant-time verification of `audit_chain_state.state_mac`. */
+export function verifyAuditChainStateMac(
+  secret: string,
+  state: AuditChainStateMacInput,
+  mac: string,
+): boolean {
+  if (!/^[0-9a-f]{64}$/i.test(mac)) return false;
+  const expected = Buffer.from(computeAuditChainStateMac(secret, state), "hex");
+  const actual = Buffer.from(mac, "hex");
+  return safeEqual(expected, actual);
+}
+
 export {
   hashPassword,
   verifyPassword,

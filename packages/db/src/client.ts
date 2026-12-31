@@ -49,16 +49,60 @@ interface SqliteDbState extends Db {
   readonly txContext: AsyncLocalStorage<SqliteTxContext>;
 }
 
+interface TxBufferEntry {
+  items: unknown[];
+  flush: (tx: Db, items: unknown[]) => Promise<void>;
+}
+type TxBufferMap = Map<symbol, TxBufferEntry>;
+
+function snapshotBuffers(buffers: TxBufferMap): Map<symbol, number> {
+  const snap = new Map<symbol, number>();
+  for (const [key, entry] of buffers) snap.set(key, entry.items.length);
+  return snap;
+}
+
+function restoreBuffers(buffers: TxBufferMap, snap: Map<symbol, number>): void {
+  for (const [key, entry] of buffers) {
+    const prevLen = snap.get(key);
+    if (prevLen === undefined) {
+      buffers.delete(key);
+    } else if (entry.items.length > prevLen) {
+      entry.items.length = prevLen;
+    }
+  }
+}
+
+async function flushBuffers(tx: Db, buffers: TxBufferMap): Promise<void> {
+  for (let pass = 0; pass < 8 && buffers.size > 0; pass += 1) {
+    const batch = [...buffers.values()];
+    buffers.clear();
+    for (const entry of batch) {
+      if (entry.items.length > 0) {
+        await entry.flush(tx, entry.items);
+      }
+    }
+  }
+  if (buffers.size > 0) {
+    throw new Error("transaction pre-commit buffer flush did not converge");
+  }
+}
+
 interface SqliteTxContext {
   depth: number;
   /** False once it has ended: work it started may still carry this context. */
   open: boolean;
+  buffers: TxBufferMap;
+}
+
+interface PostgresTxContext {
+  sql: postgres.TransactionSql;
+  buffers: TxBufferMap;
 }
 
 interface PostgresDbState extends Db {
   readonly dialect: "postgres";
   readonly sql: postgres.Sql;
-  readonly txContext: AsyncLocalStorage<{ sql: postgres.TransactionSql }>;
+  readonly txContext: AsyncLocalStorage<PostgresTxContext>;
 }
 
 interface PgColumn {
@@ -392,7 +436,7 @@ async function createPostgresDb(
     sql,
     databasePath: redactPostgresUrl(databaseUrl),
     inMemory: false,
-    txContext: new AsyncLocalStorage<{ sql: postgres.TransactionSql }>(),
+    txContext: new AsyncLocalStorage<PostgresTxContext>(),
     async exec(query) {
       for (const statement of splitSqlStatements(query)) {
         await executePg(sql, statement, []);
@@ -463,6 +507,7 @@ async function withSqliteTx<T>(db: SqliteDbState, fn: (tx: Db) => T | Promise<T>
   const existing = openSqliteTx(db);
   if (existing) {
     const savepoint = `headless_auth_tx_${existing.depth}`;
+    const snap = snapshotBuffers(existing.buffers);
     await db.exec(`SAVEPOINT ${savepoint}`);
     existing.depth += 1;
     try {
@@ -470,6 +515,7 @@ async function withSqliteTx<T>(db: SqliteDbState, fn: (tx: Db) => T | Promise<T>
       await db.exec(`RELEASE SAVEPOINT ${savepoint}`);
       return result;
     } catch (error) {
+      restoreBuffers(existing.buffers, snap);
       try {
         await db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
         await db.exec(`RELEASE SAVEPOINT ${savepoint}`);
@@ -482,9 +528,13 @@ async function withSqliteTx<T>(db: SqliteDbState, fn: (tx: Db) => T | Promise<T>
 
   return enqueueSqlite(db, async () => {
     db.connection.exec("BEGIN IMMEDIATE");
-    const context: SqliteTxContext = { depth: 1, open: true };
+    const context: SqliteTxContext = { depth: 1, open: true, buffers: new Map() };
     try {
-      const result = await db.txContext.run(context, () => fn(db));
+      const result = await db.txContext.run(context, async () => {
+        const value = await fn(db);
+        await flushBuffers(db, context.buffers);
+        return value;
+      });
       context.open = false;
       db.connection.exec("COMMIT");
       return result;
@@ -498,18 +548,76 @@ async function withSqliteTx<T>(db: SqliteDbState, fn: (tx: Db) => T | Promise<T>
   });
 }
 
+function isRetryablePgError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "40P01" || code === "40001";
+}
+
 async function withPostgresTx<T>(db: PostgresDbState, fn: (tx: Db) => T | Promise<T>): Promise<T> {
   const existing = db.txContext.getStore();
   if (existing) {
-    return existing.sql.savepoint(async (savepointSql) => {
-      const tx = createPostgresFacade(db, savepointSql);
-      return db.txContext.run({ sql: savepointSql }, () => fn(tx));
-    });
+    const snap = snapshotBuffers(existing.buffers);
+    try {
+      return await existing.sql.savepoint(async (savepointSql) => {
+        const tx = createPostgresFacade(db, savepointSql);
+        return db.txContext.run({ sql: savepointSql, buffers: existing.buffers }, () => fn(tx));
+      });
+    } catch (error) {
+      restoreBuffers(existing.buffers, snap);
+      throw error;
+    }
   }
 
-  return db.sql.begin(async (transactionSql) => {
-    const tx = createPostgresFacade(db, transactionSql);
-    return db.txContext.run({ sql: transactionSql }, () => fn(tx));
+  const maxAttempts = 4;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await db.sql.begin(async (transactionSql) => {
+        const tx = createPostgresFacade(db, transactionSql);
+        const context: PostgresTxContext = { sql: transactionSql, buffers: new Map() };
+        return db.txContext.run(context, async () => {
+          const value = await fn(tx);
+          await flushBuffers(tx, context.buffers);
+          return value;
+        });
+      });
+    } catch (error) {
+      if (attempt < maxAttempts && isRetryablePgError(error)) {
+        const delayMs = attempt * (10 + Math.floor(Math.random() * 30));
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+/**
+ * Buffer work inside the active transaction so it flushes once right before
+ * top-level `COMMIT` (rolling back cleanly on savepoint abort). Outside a
+ * transaction, `flush` runs immediately with `[item]`.
+ */
+export async function bufferInTx<T>(
+  db: Db,
+  key: symbol,
+  item: T,
+  flush: (tx: Db, items: T[]) => Promise<void>,
+): Promise<void> {
+  const buffers =
+    db.dialect === "postgres"
+      ? (db as PostgresDbState).txContext.getStore()?.buffers
+      : openSqliteTx(db as SqliteDbState)?.buffers;
+  if (!buffers) {
+    await flush(db, [item]);
+    return;
+  }
+  const existing = buffers.get(key);
+  if (existing) {
+    existing.items.push(item);
+    return;
+  }
+  buffers.set(key, {
+    items: [item],
+    flush: (tx, items) => flush(tx, items as T[]),
   });
 }
 

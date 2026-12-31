@@ -45,6 +45,7 @@ export const ErrorCodeSchema = z.enum([
   "group_not_assigned",
   "api_key_limit_reached",
   "invalid_audience",
+  "invalid_scope",
   "registration_closed",
   "invite_required",
   "invalid_invite",
@@ -623,6 +624,7 @@ export const DiscoveryDocumentSchema = z.object({
   api_key_audiences: z.array(z.string()).optional(),
   api_key_signing_alg_values_supported: z.array(z.string()).optional(),
   api_key_self_service_enabled: z.boolean().optional(),
+  api_key_self_service_scopes: z.array(z.string()).optional(),
 });
 export type DiscoveryDocument = z.infer<typeof DiscoveryDocumentSchema>;
 
@@ -703,6 +705,9 @@ export type JwksRotateResponse = z.infer<typeof JwksRotateResponseSchema>;
 
 export const ApiKeyStatusSchema = z.enum(["active", "expired", "revoked"]);
 export type ApiKeyStatus = z.infer<typeof ApiKeyStatusSchema>;
+
+export const ApiKeyOriginSchema = z.enum(["operator", "self_service"]);
+export type ApiKeyOrigin = z.infer<typeof ApiKeyOriginSchema>;
 
 export const ApiKeyScopeSchema = z
   .string()
@@ -810,6 +815,7 @@ export const AccountApiKeyCreateRequestSchema = z
     groups: z.array(RbacNameSchema).max(64).optional(),
     inherit_roles: z.boolean().optional(),
     inherit_groups: z.boolean().optional(),
+    scopes: z.array(ApiKeyScopeSchema).max(32).optional(),
     expires_in_seconds: z.number().int().min(60).max(31_536_000).optional(),
   })
   .refine((v) => !(v.roles !== undefined && v.inherit_roles === true), {
@@ -833,6 +839,7 @@ export const ApiKeyDescriptorSchema = z.object({
   id: z.string(),
   sub: z.string(),
   audience: z.string(),
+  origin: ApiKeyOriginSchema,
   signingKid: z.string(),
   label: z.string().nullable(),
   roles: z.array(z.string()),
@@ -893,18 +900,28 @@ export const AuditChainBreakSchema = z.object({
     "prev_mac_mismatch",
     "head_mismatch",
     "tail_mismatch",
+    "state_mac_invalid",
+    "unexpected_key_id",
+    "unexpected_unchained",
+    "anchor_mismatch",
   ]),
 });
 export type AuditChainBreak = z.infer<typeof AuditChainBreakSchema>;
 
 export const AuditVerifyResponseSchema = z.object({
-  status: z.enum(["valid", "other_key", "broken", "empty"]),
+  status: z.enum(["valid", "other_key", "partial", "broken", "empty"]),
   checked: z.number().int().nonnegative(),
   unchained: z.number().int().nonnegative(),
   otherKey: z.number().int().nonnegative(),
   headSeq: z.number().int().nullable(),
   tailSeq: z.number().int().nullable(),
+  tailMac: z.string().nullable(),
   prunedThroughSeq: z.number().int().nonnegative(),
+  currentKeyStartSeq: z.number().int().nullable(),
+  otherKeyFromSeq: z.number().int().nullable(),
+  otherKeyToSeq: z.number().int().nullable(),
+  anchorStatus: z.enum(["matched", "pruned", "mismatch"]).nullable(),
+  breaksTruncated: z.boolean(),
   breaks: z.array(AuditChainBreakSchema),
 });
 export type AuditVerifyResponse = z.infer<typeof AuditVerifyResponseSchema>;

@@ -1347,4 +1347,125 @@ describe("stateless API keys and service accounts", () => {
       await h.db.close();
     }
   });
+
+  it("enforces self-service default TTL, scope allowlist, origin filtering, and rotation re-validation", async () => {
+    const h = await createTestHarness({
+      API_KEYS_ENABLED: true,
+      API_KEY_AUDIENCES: "app:user,app:old",
+      API_KEY_SELF_SERVICE_ENABLED: true,
+      API_KEY_SELF_SERVICE_AUDIENCE: "app:user",
+      API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 90 * 24 * 60 * 60,
+      API_KEY_SELF_SERVICE_SCOPES: "read:items,write:items",
+    });
+    try {
+      const discovery = (await (
+        await h.app.request("http://test.local/.well-known/openid-configuration")
+      ).json()) as { api_key_self_service_scopes?: string[] };
+      expect(discovery.api_key_self_service_scopes).toEqual(["read:items", "write:items"]);
+
+      const userId = uuidv7();
+      const sub = pairwiseSubForUser(h, userId);
+      await insertUser(h.db, { id: userId, pairwiseSub: sub, kind: "human", username: "carol" });
+      const tok = await mintAccountToken(h, { sub });
+
+      // Default TTL stays 7 days even when max TTL is 90 days.
+      const before = Math.floor(Date.now() / 1000);
+      const selfRes = await jsonRequest(
+        h.app,
+        "/v1/inline/account/api-keys",
+        { label: "self-scoped", scopes: ["read:items"] },
+        { headers: { authorization: `Bearer ${tok}` } },
+      );
+      expect(selfRes.status).toBe(201);
+      const selfKey = ApiKeyCreateResponseSchema.parse(await selfRes.json());
+      expect(selfKey.origin).toBe("self_service");
+      expect(selfKey.scopes).toEqual(["read:items"]);
+      const ttl = Math.round(selfKey.expiresAt / 1000) - before;
+      expect(ttl).toBeGreaterThanOrEqual(7 * 24 * 60 * 60 - 5);
+      expect(ttl).toBeLessThanOrEqual(7 * 24 * 60 * 60 + 5);
+
+      // Disallowed scope returns 400 invalid_scope.
+      const badScope = await jsonRequest(
+        h.app,
+        "/v1/inline/account/api-keys",
+        { label: "nope", scopes: ["admin:all"] },
+        { headers: { authorization: `Bearer ${tok}` } },
+      );
+      expect(badScope.status).toBe(400);
+      expect(((await badScope.json()) as { error: { code: string } }).error.code).toBe(
+        "invalid_scope",
+      );
+
+      // Operator key carries origin: "operator"; ?origin= filters cleanly.
+      const opRes = await jsonRequest(
+        h.app,
+        "/v1/api-keys",
+        { sub, audience: "app:old", label: "op-key" },
+        { headers: opHeaders(h) },
+      );
+      expect(opRes.status).toBe(201);
+      const opKey = ApiKeyCreateResponseSchema.parse(await opRes.json());
+      expect(opKey.origin).toBe("operator");
+
+      const selfList = ApiKeyListResponseSchema.parse(
+        await (
+          await h.app.request("http://test.local/v1/api-keys?origin=self_service", {
+            headers: opHeaders(h),
+          })
+        ).json(),
+      );
+      expect(selfList.apiKeys.map((k) => k.id)).toEqual([selfKey.id]);
+
+      const opList = ApiKeyListResponseSchema.parse(
+        await (
+          await h.app.request("http://test.local/v1/api-keys?origin=operator", {
+            headers: opHeaders(h),
+          })
+        ).json(),
+      );
+      expect(opList.apiKeys.map((k) => k.id)).toEqual([opKey.id]);
+
+      // Rotation preserves origin.
+      const rotSelf = ApiKeyRotateResponseSchema.parse(
+        await (
+          await jsonRequest(
+            h.app,
+            `/v1/api-keys/${selfKey.id}/rotate`,
+            {},
+            { headers: opHeaders(h) },
+          )
+        ).json(),
+      );
+      expect(rotSelf.key.origin).toBe("self_service");
+
+      // Rotation re-validates audience against current API_KEY_AUDIENCES.
+      (h.env as { API_KEY_AUDIENCES: string }).API_KEY_AUDIENCES = "app:user";
+      const removedAud = await jsonRequest(
+        h.app,
+        `/v1/api-keys/${opKey.id}/rotate`,
+        {},
+        { headers: opHeaders(h) },
+      );
+      expect(removedAud.status).toBe(400);
+      expect(((await removedAud.json()) as { error: { code: string } }).error.code).toBe(
+        "invalid_audience",
+      );
+
+      // Rotation re-validates stored scopes/ext schema.
+      await h.db.run(
+        "UPDATE api_keys SET scopes = ? WHERE id = ?",
+        JSON.stringify(["INVALID SCOPE!"]),
+        selfKey.id,
+      );
+      const badStoredScope = await jsonRequest(
+        h.app,
+        `/v1/api-keys/${selfKey.id}/rotate`,
+        {},
+        { headers: opHeaders(h) },
+      );
+      expect(badStoredScope.status).toBe(400);
+    } finally {
+      await h.db.close();
+    }
+  });
 });

@@ -1,4 +1,5 @@
 export {
+  bufferInTx,
   createDb,
   databaseDialectForUrl,
   isPostgresDatabaseUrl,
@@ -14,12 +15,13 @@ export { NonClosingSqliteDataSource } from "./reconciler-sqlite.js";
 export { decodeCursor, encodeCursor, InvalidCursorError } from "./cursor.js";
 export type { KeysetCursor, KeysetSortOrder } from "./cursor.js";
 export { pruneExpired } from "./janitor.js";
-export type { PruneReport } from "./janitor.js";
+export type { PruneOptions, PruneReport } from "./janitor.js";
 export * from "./queries.js";
 export type {
   ApiKeyRow,
   AssertionRow,
   AuditChainStateRow,
+  AuditChainStateSignInput,
   AuditEventRow,
   AuthRequestRow,
   AuthorizationCodeRow,

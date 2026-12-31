@@ -250,7 +250,11 @@ CREATE TABLE IF NOT EXISTS audit_chain_state (
   last_seq INTEGER NOT NULL DEFAULT 0,
   last_mac TEXT,
   pruned_through_seq INTEGER NOT NULL DEFAULT 0,
-  pruned_through_mac TEXT
+  pruned_through_mac TEXT,
+  current_key_id TEXT,
+  current_key_start_seq INTEGER NOT NULL DEFAULT 1,
+  legacy_other_key_unchained INTEGER NOT NULL DEFAULT 0,
+  state_mac TEXT
 );
 
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -258,6 +262,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   signing_kid TEXT NOT NULL,
   audience TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'operator',
   label TEXT,
   roles TEXT NOT NULL DEFAULT '[]',
   groups TEXT NOT NULL DEFAULT '[]',
@@ -524,7 +529,11 @@ CREATE TABLE IF NOT EXISTS audit_chain_state (
   last_seq BIGINT NOT NULL DEFAULT 0,
   last_mac TEXT,
   pruned_through_seq BIGINT NOT NULL DEFAULT 0,
-  pruned_through_mac TEXT
+  pruned_through_mac TEXT,
+  current_key_id TEXT,
+  current_key_start_seq BIGINT NOT NULL DEFAULT 1,
+  legacy_other_key_unchained BIGINT NOT NULL DEFAULT 0,
+  state_mac TEXT
 );
 
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -532,6 +541,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   signing_kid TEXT NOT NULL,
   audience TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'operator',
   label TEXT,
   roles TEXT NOT NULL DEFAULT '[]',
   groups TEXT NOT NULL DEFAULT '[]',

@@ -190,13 +190,13 @@ headlessauthctl invites create --label "launch cohort" --expires-in 86400
 headlessauthctl invites list --status active --order asc
 headlessauthctl invites revoke INVITE_ID
 headlessauthctl audit list --action role.created --actor operator --target role:admin --from 1700000000000 --to 1700001000000 --order desc
-headlessauthctl audit verify
+headlessauthctl audit verify --anchor-seq 120 --anchor-mac <64-hex-mac> --strict
 
 # Stateless API keys and service accounts (when API_KEYS_ENABLED=true)
 headlessauthctl users create --kind service --username billing-worker
 headlessauthctl users list --kind service
 headlessauthctl api-keys create billing-worker --audience my-api:inference --roles reader --groups tenant-acme --scopes inference:chat --ext '{"tenant":"acme"}'
-headlessauthctl api-keys list --expiring-within 604800
+headlessauthctl api-keys list --origin self_service --expiring-within 604800
 headlessauthctl api-keys get KEY_ID
 headlessauthctl api-keys rotate KEY_ID --revoke-old
 headlessauthctl api-keys revoke KEY_ID

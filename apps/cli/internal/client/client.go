@@ -79,7 +79,7 @@ type OperatorAPI interface {
 	ResendFailedWebhooks(ctx context.Context, eventID string) (WebhookResend, error)
 
 	ListAudit(ctx context.Context, opts AuditListOptions) (AuditList, error)
-	VerifyAudit(ctx context.Context) (AuditVerifyResult, error)
+	VerifyAudit(ctx context.Context, opts AuditVerifyOptions) (AuditVerifyResult, error)
 
 	ListAPIKeys(ctx context.Context, opts APIKeyListOptions) (APIKeyList, error)
 	GetAPIKey(ctx context.Context, id string) (APIKey, error)
@@ -772,9 +772,16 @@ func (c *Client) ListAudit(ctx context.Context, opts AuditListOptions) (AuditLis
 	return out, err
 }
 
-func (c *Client) VerifyAudit(ctx context.Context) (AuditVerifyResult, error) {
+func (c *Client) VerifyAudit(ctx context.Context, opts AuditVerifyOptions) (AuditVerifyResult, error) {
+	q := url.Values{}
+	if opts.AnchorSeq > 0 {
+		q.Set("anchor_seq", fmt.Sprintf("%d", opts.AnchorSeq))
+	}
+	if opts.AnchorMac != "" {
+		q.Set("anchor_mac", opts.AnchorMac)
+	}
 	var out AuditVerifyResult
-	err := c.doJSON(ctx, http.MethodGet, "/v1/audit/verify", nil, nil, &out)
+	err := c.doJSON(ctx, http.MethodGet, "/v1/audit/verify", q, nil, &out)
 	return out, err
 }
 
@@ -802,6 +809,9 @@ func (c *Client) ListAPIKeys(ctx context.Context, opts APIKeyListOptions) (APIKe
 	}
 	if opts.Audience != "" {
 		q.Set("audience", opts.Audience)
+	}
+	if opts.Origin != "" {
+		q.Set("origin", opts.Origin)
 	}
 	if opts.SigningKid != "" {
 		q.Set("signing_kid", opts.SigningKid)

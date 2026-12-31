@@ -170,6 +170,20 @@ export interface AuditChainStateRow {
   last_mac: string | null;
   pruned_through_seq: number;
   pruned_through_mac: string | null;
+  current_key_id: string | null;
+  current_key_start_seq: number;
+  legacy_other_key_unchained: number;
+  state_mac: string | null;
+}
+
+export interface AuditChainStateSignInput {
+  lastSeq: number;
+  lastMac: string | null;
+  prunedThroughSeq: number;
+  prunedThroughMac: string | null;
+  currentKeyId: string | null;
+  currentKeyStartSeq: number;
+  legacyOtherKeyUnchained: number;
 }
 
 export interface ApiKeyRow {
@@ -177,6 +191,7 @@ export interface ApiKeyRow {
   user_id: string | null;
   signing_kid: string;
   audience: string;
+  origin: "operator" | "self_service";
   label: string | null;
   roles: string;
   groups: string;

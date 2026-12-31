@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { parseApiKeyAudiences } from "@headless-auth/config";
+import { parseApiKeyAudiences, parseApiKeySelfServiceScopes } from "@headless-auth/config";
 import {
   consumeAuthorizationCode,
   countActiveApiKeysForUser,
@@ -36,6 +36,7 @@ import { ACR_EMAIL, ACR_PASSKEY, ACR_PASSWORD } from "@headless-auth/contracts";
 import type { AppDeps } from "../app.js";
 import { ensureSigningKey, loadPublicJwks, loadSigningKey } from "../lib/jwks.js";
 import { issueAccountToken } from "../lib/account-token.js";
+import { revokeSelfServiceApiKeysForUser } from "../lib/api-key-lifecycle.js";
 import { audit, reqMeta } from "../lib/audit.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
 import { userRequiresTotp } from "../lib/totp.js";
@@ -381,6 +382,14 @@ export function tokenRoutes(deps: AppDeps) {
         abortTx("not_found");
       }
       await endSignInsForUser(tx, user.id);
+      await revokeSelfServiceApiKeysForUser(
+        deps,
+        tx,
+        user.id,
+        sub,
+        "operator",
+        reqMeta(c, deps.env),
+      );
       await audit(
         tx,
         "credential.revoked",
@@ -427,6 +436,14 @@ export function tokenRoutes(deps: AppDeps) {
       await lockUser(tx, user.id);
       if (!(await deleteTotpCredential(tx, user.id))) return false;
       await endSignInsForUser(tx, user.id);
+      await revokeSelfServiceApiKeysForUser(
+        deps,
+        tx,
+        user.id,
+        sub,
+        "operator",
+        reqMeta(c, deps.env),
+      );
       await audit(tx, "totp.reset", sub, "operator", reqMeta(c, deps.env));
       await deps.eventOutbox!.enqueue(tx, { type: "totp.reset", sub, actor: "operator" });
       await queueSecurityNotice(deps, tx, "totp_disabled", user);
@@ -513,6 +530,13 @@ export function tokenRoutes(deps: AppDeps) {
           api_key_audiences: parseApiKeyAudiences(deps.env.API_KEY_AUDIENCES, deps.env.CLIENT_ID),
           api_key_signing_alg_values_supported: ["ES256"],
           api_key_self_service_enabled: deps.env.API_KEY_SELF_SERVICE_ENABLED,
+          ...(deps.env.API_KEY_SELF_SERVICE_ENABLED
+            ? {
+                api_key_self_service_scopes: parseApiKeySelfServiceScopes(
+                  deps.env.API_KEY_SELF_SERVICE_SCOPES,
+                ),
+              }
+            : {}),
         }
       : {}),
   });

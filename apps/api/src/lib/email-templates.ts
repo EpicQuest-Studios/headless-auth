@@ -13,6 +13,7 @@ export const NOTICE_KINDS = [
   "totp_enabled",
   "totp_disabled",
   "address_in_use",
+  "api_key_created",
 ] as const;
 export type CodeEmailKind = (typeof CODE_EMAIL_KINDS)[number];
 export type NoticeKind = (typeof NOTICE_KINDS)[number];

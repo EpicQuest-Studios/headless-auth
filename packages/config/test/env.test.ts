@@ -5,8 +5,10 @@ import {
   envSchema,
   isLoopbackHost,
   parseApiKeyAudiences,
+  parseApiKeySelfServiceScopes,
   parsePowProtect,
   powProtectsGroup,
+  resolveSelfServiceDefaultTtl,
 } from "../src/index.js";
 
 const base = {
@@ -776,7 +778,27 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
       expect(defaults.API_KEY_MAX_TTL_SECONDS).toBe(90 * 24 * 60 * 60);
       expect(defaults.API_KEY_MAX_PER_USER).toBe(25);
       expect(defaults.API_KEY_SELF_SERVICE_ENABLED).toBe(false);
+      expect(defaults.API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS).toBeUndefined();
       expect(defaults.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
+      expect(defaults.API_KEY_SELF_SERVICE_SCOPES).toBeUndefined();
+      expect(resolveSelfServiceDefaultTtl(defaults)).toBe(7 * 24 * 60 * 60);
+      expect(
+        resolveSelfServiceDefaultTtl({
+          API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS: undefined,
+          API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 3600,
+        }),
+      ).toBe(3600);
+      expect(
+        resolveSelfServiceDefaultTtl({
+          API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS: 1800,
+          API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 86_400,
+        }),
+      ).toBe(1800);
+      expect(parseApiKeySelfServiceScopes(undefined)).toEqual([]);
+      expect(parseApiKeySelfServiceScopes(" read:items , write:items, read:items ")).toEqual([
+        "read:items",
+        "write:items",
+      ]);
       expect(parseApiKeyAudiences(defaults.API_KEY_AUDIENCES, defaults.CLIENT_ID)).toEqual([
         "default:api",
       ]);
@@ -809,6 +831,15 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
           API_KEY_SELF_SERVICE_ENABLED: true,
         }).success,
       ).toBe(false);
+      // Explicit audience is required when self-service is enabled.
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEYS_ENABLED: true,
+          API_KEY_SELF_SERVICE_ENABLED: true,
+          API_KEY_AUDIENCES: "aegis:api",
+        }).success,
+      ).toBe(false);
       expect(
         envSchema.safeParse({
           ...base,
@@ -823,6 +854,8 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
           ...base,
           API_KEYS_ENABLED: true,
           API_KEY_SELF_SERVICE_ENABLED: true,
+          API_KEY_AUDIENCES: "aegis:api",
+          API_KEY_SELF_SERVICE_AUDIENCE: "aegis:api",
           API_KEY_MAX_TTL_SECONDS: 7200,
           API_KEY_DEFAULT_TTL_SECONDS: 3600,
           API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 86400,
@@ -835,6 +868,25 @@ it("accepts a valid CLIENT_IP_HEADER and treats empty as unset", () => {
           API_KEY_SELF_SERVICE_ENABLED: true,
           API_KEY_AUDIENCES: "aegis:api",
           API_KEY_SELF_SERVICE_AUDIENCE: "aegis:api",
+          API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS: 7200,
+          API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 3600,
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEY_SELF_SERVICE_SCOPES: "Bad Scope!",
+        }).success,
+      ).toBe(false);
+      expect(
+        envSchema.safeParse({
+          ...base,
+          API_KEYS_ENABLED: true,
+          API_KEY_SELF_SERVICE_ENABLED: true,
+          API_KEY_AUDIENCES: "aegis:api",
+          API_KEY_SELF_SERVICE_AUDIENCE: "aegis:api",
+          API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS: 3600,
+          API_KEY_SELF_SERVICE_SCOPES: "read:items,write:items",
           API_KEY_MAX_PER_USER: 5,
         }).success,
       ).toBe(true);

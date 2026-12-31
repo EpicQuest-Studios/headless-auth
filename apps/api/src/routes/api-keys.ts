@@ -1,7 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { parseApiKeyAudiences } from "@headless-auth/config";
-import { ApiKeyCreateRequestSchema, ApiKeyRotateRequestSchema } from "@headless-auth/contracts";
+import {
+  ApiKeyCreateRequestSchema,
+  ApiKeyExtSchema,
+  ApiKeyRotateRequestSchema,
+  ApiKeyScopeSchema,
+} from "@headless-auth/contracts";
 import {
   getApiKeyById,
   getUserById,
@@ -41,6 +46,7 @@ const ApiKeyListQuerySchema = z.object({
   sub: z.string().min(1).max(256).optional(),
   status: z.enum(["active", "expired", "revoked"]).optional(),
   audience: z.string().min(1).max(256).optional(),
+  origin: z.enum(["operator", "self_service"]).optional(),
   signing_kid: z.string().min(1).max(256).optional(),
   expiring_within_seconds: z.coerce.number().int().min(1).max(31_536_000).optional(),
 });
@@ -77,6 +83,18 @@ function mintErrorResponse(error: string) {
     return {
       status: 400 as const,
       body: err("group_not_assigned", "requested groups must be assigned to the user"),
+    };
+  }
+  if (error === "invalid_audience") {
+    return {
+      status: 400 as const,
+      body: err("invalid_audience", "audience is not in API_KEY_AUDIENCES"),
+    };
+  }
+  if (error === "bad_request") {
+    return {
+      status: 400 as const,
+      body: err("bad_request", "API key scopes or ext no longer satisfy current policy"),
     };
   }
   return null;
@@ -179,6 +197,7 @@ export function apiKeyRoutes(deps: AppDeps) {
       sub: c.req.query("sub"),
       status: c.req.query("status"),
       audience: c.req.query("audience"),
+      origin: c.req.query("origin"),
       signing_kid: c.req.query("signing_kid"),
       expiring_within_seconds: c.req.query("expiring_within_seconds"),
     });
@@ -198,6 +217,7 @@ export function apiKeyRoutes(deps: AppDeps) {
       userId,
       status: query.status,
       audience: query.audience,
+      origin: query.origin,
       signingKid: query.signing_kid,
       expiringWithinSeconds: query.expiring_within_seconds,
     });
@@ -283,6 +303,13 @@ export function apiKeyRoutes(deps: AppDeps) {
         if (!user) abortTx("not_found");
         if (user.status !== "active") abortTx("user_suspended");
 
+        const allowedAudiences = parseApiKeyAudiences(deps.env.API_KEY_AUDIENCES, deps.env.CLIENT_ID);
+        if (!allowedAudiences.includes(freshOld.audience)) abortTx("invalid_audience");
+
+        const parsedScopes = z.array(ApiKeyScopeSchema).max(32).safeParse(parseJsonStringArray(freshOld.scopes));
+        const parsedExt = ApiKeyExtSchema.safeParse(parseJsonObject(freshOld.ext));
+        if (!parsedScopes.success || !parsedExt.success) abortTx("bad_request");
+
         const roles = parseJsonStringArray(freshOld.roles);
         const groups = parseJsonStringArray(freshOld.groups);
         const effectiveRoles = new Set(await listEffectiveRolesForUser(tx, user.id));
@@ -312,11 +339,12 @@ export function apiKeyRoutes(deps: AppDeps) {
         const minted = await mintApiKeyInTx(deps, tx, {
           user,
           audience: freshOld.audience,
+          origin: freshOld.origin,
           label: body.label ?? freshOld.label,
           roles,
           groups,
-          scopes: parseJsonStringArray(freshOld.scopes),
-          ext: parseJsonObject(freshOld.ext),
+          scopes: parsedScopes.data,
+          ext: parsedExt.data,
           ttlSeconds,
           actor: "operator",
           meta,

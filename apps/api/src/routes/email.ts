@@ -43,6 +43,8 @@ import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
 import { equalizeTiming } from "../lib/timing.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
+import { revokeSelfServiceApiKeysForUser } from "../lib/api-key-lifecycle.js";
+import { kickOutboxes } from "../lib/kick-outboxes.js";
 import { startTotpChallenge, TOTP_CHALLENGE_TTL_SECONDS, userRequiresTotp } from "../lib/totp.js";
 import { abortTx, lockActiveUser, transact } from "../lib/tx.js";
 import { pairwiseSubForUser, resolveUserBySub } from "../lib/user-resolution.js";
@@ -468,6 +470,16 @@ export function emailRoutes(deps: AppDeps) {
       if (user.email !== email) await queueSecurityNotice(deps, tx, "email_changed", user);
       // The old address could sign in and reset the password; a first one replaces nothing.
       const replaced = user.email_verified_at !== null && user.email !== email;
+      if (replaced) {
+        await revokeSelfServiceApiKeysForUser(
+          deps,
+          tx,
+          user.id,
+          sub,
+          `user:${sub}`,
+          reqMeta(c, deps.env),
+        );
+      }
       return { email, epoch: replaced ? await endSignInsForUser(tx, user.id) : null };
     });
 
@@ -480,7 +492,7 @@ export function emailRoutes(deps: AppDeps) {
       }
       return c.json(err("invalid_code", "email verification code is invalid or expired"), 400);
     }
-    deps.emailOutbox!.kick();
+    kickOutboxes(deps);
     return c.json({
       ok: true,
       email: result.email,

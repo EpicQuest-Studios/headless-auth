@@ -8,6 +8,7 @@ import {
 import type {
   ApiKeyRow,
   AuditChainStateRow,
+  AuditChainStateSignInput,
   AuditEventRow,
   AuthRequestRow,
   AuthorizationCodeRow,
@@ -152,7 +153,7 @@ export async function deleteUser(db: Db, userId: string, at = now()): Promise<bo
   // survive via ON DELETE SET NULL for /v1/api-keys/revoked with zero residual metadata.
   await db.run(
     `UPDATE api_keys
-     SET revoked_at = COALESCE(revoked_at, ?), label = NULL, roles = '[]', groups = '[]', scopes = '[]', ext = '{}'
+     SET revoked_at = COALESCE(revoked_at, ?), origin = 'operator', label = NULL, roles = '[]', groups = '[]', scopes = '[]', ext = '{}'
      WHERE user_id = ? AND expires_at > ?`,
     at,
     userId,
@@ -1327,6 +1328,7 @@ export interface ApiKeyQueryOptions {
   userId?: string | undefined;
   status?: ApiKeyStatusFilter | undefined;
   audience?: string | undefined;
+  origin?: "operator" | "self_service" | undefined;
   signingKid?: string | undefined;
   expiringWithinSeconds?: number | undefined;
 }
@@ -1937,73 +1939,309 @@ export async function insertAuditEvent(
   );
 }
 
-/**
- * Append a hash-chained audit entry atomically. Uses a single leaf-lock row in
- * `audit_chain_state` (`FOR UPDATE` on PostgreSQL; transaction serialization on
- * SQLite) so sequence numbers stay gap-free and concurrent writers never fork
- * the chain.
- */
-export async function appendChainedAuditEvent(
-  db: Db,
-  input: {
-    id: string;
-    actor: string;
-    action: string;
-    target?: string | null;
-    ip?: string | null;
-    ua?: string | null;
-    createdAt: number;
-  },
-  sign: (chainSeq: number, prevMac: string) => { mac: string; keyId: string },
-): Promise<{ chainSeq: number; prevMac: string; mac: string }> {
-  return withTx(db, async (tx) => {
-    await tx.run(
-      `INSERT INTO audit_chain_state (id, last_seq, last_mac, pruned_through_seq, pruned_through_mac)
-       VALUES (1, 0, NULL, 0, NULL)
-       ON CONFLICT (id) DO NOTHING`,
-    );
-    const state =
-      tx.dialect === "postgres"
-        ? await tx.get<AuditChainStateRow>(
-            `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac
-             FROM audit_chain_state WHERE id = 1 FOR UPDATE`,
-          )
-        : await tx.get<AuditChainStateRow>(
-            `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac
-             FROM audit_chain_state WHERE id = 1`,
-          );
-    const chainSeq = Number(state?.last_seq ?? 0) + 1;
-    const prevMac = state?.last_mac ?? "genesis";
-    const { mac, keyId } = sign(chainSeq, prevMac);
-    await insertAuditEvent(tx, {
-      ...input,
-      integrityMac: mac,
-      integrityKeyId: keyId,
-      chainSeq,
-      prevMac,
-    });
-    await tx.run(
-      `UPDATE audit_chain_state SET last_seq = ?, last_mac = ? WHERE id = 1`,
-      chainSeq,
-      mac,
-    );
-    return { chainSeq, prevMac, mac };
-  });
-}
-
-export async function getAuditChainState(db: Db): Promise<AuditChainStateRow | undefined> {
-  const row = await db.get<AuditChainStateRow>(
-    `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac
-     FROM audit_chain_state WHERE id = 1`,
-  );
-  if (!row) return undefined;
+function normalizeAuditChainState(row: AuditChainStateRow): AuditChainStateRow {
   return {
     id: Number(row.id),
     last_seq: Number(row.last_seq),
     last_mac: row.last_mac,
     pruned_through_seq: Number(row.pruned_through_seq),
     pruned_through_mac: row.pruned_through_mac,
+    current_key_id: row.current_key_id ?? null,
+    current_key_start_seq: Number(row.current_key_start_seq ?? 1),
+    legacy_other_key_unchained: Number(row.legacy_other_key_unchained ?? 0),
+    state_mac: row.state_mac ?? null,
   };
+}
+
+function normalizeAuditEventRow(row: AuditEventRow): AuditEventRow {
+  return {
+    ...row,
+    created_at: Number(row.created_at),
+    chain_seq: row.chain_seq === null ? null : Number(row.chain_seq),
+  };
+}
+
+async function lockAuditChainStateRow(tx: Db): Promise<AuditChainStateRow | undefined> {
+  const row =
+    tx.dialect === "postgres"
+      ? await tx.get<AuditChainStateRow>(
+          `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac,
+                  current_key_id, current_key_start_seq, legacy_other_key_unchained, state_mac
+           FROM audit_chain_state WHERE id = 1 FOR UPDATE`,
+        )
+      : await tx.get<AuditChainStateRow>(
+          `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac,
+                  current_key_id, current_key_start_seq, legacy_other_key_unchained, state_mac
+           FROM audit_chain_state WHERE id = 1`,
+        );
+  return row ? normalizeAuditChainState(row) : undefined;
+}
+
+export interface ChainedAuditEntryInput {
+  id: string;
+  actor: string;
+  action: string;
+  target?: string | null;
+  ip?: string | null;
+  ua?: string | null;
+  createdAt: number;
+}
+
+export async function countLegacyOtherKeyUnchained(
+  db: Db,
+  currentKeyId: string,
+): Promise<number> {
+  const row = await db.get<{ count: number }>(
+    `SELECT CAST(count(*) AS integer) AS count
+     FROM audit_events
+     WHERE chain_seq IS NULL AND integrity_key_id IS NOT NULL AND integrity_key_id <> ?`,
+    currentKeyId,
+  );
+  return Number(row?.count ?? 0);
+}
+
+/**
+ * Append a batch of hash-chained audit entries atomically under one leaf lock
+ * on `audit_chain_state`, sealing the updated `state_mac` in the same step.
+ */
+export async function appendChainedAuditEventsBatch(
+  db: Db,
+  entries: ChainedAuditEntryInput[],
+  callbacks: {
+    keyId: string;
+    signEntry: (entry: ChainedAuditEntryInput, chainSeq: number, prevMac: string) => string;
+    signState: (state: AuditChainStateSignInput) => string;
+  },
+): Promise<void> {
+  if (entries.length === 0) return;
+  await withTx(db, async (tx) => {
+    let state = await lockAuditChainStateRow(tx);
+    if (!state) {
+      const legacyOtherKey = await countLegacyOtherKeyUnchained(tx, callbacks.keyId);
+      await tx.run(
+        `INSERT INTO audit_chain_state (
+           id, last_seq, last_mac, pruned_through_seq, pruned_through_mac,
+           current_key_id, current_key_start_seq, legacy_other_key_unchained, state_mac
+         ) VALUES (1, 0, NULL, 0, NULL, ?, 1, ?, NULL)
+         ON CONFLICT (id) DO NOTHING`,
+        callbacks.keyId,
+        legacyOtherKey,
+      );
+      state = (await lockAuditChainStateRow(tx))!;
+    }
+
+    let lastSeq = state.last_seq;
+    let prevMac = state.last_mac ?? "genesis";
+    let currentKeyId = state.current_key_id;
+    let currentKeyStartSeq = state.current_key_start_seq;
+    if (lastSeq === 0) {
+      currentKeyId = callbacks.keyId;
+      currentKeyStartSeq = 1;
+    } else if (currentKeyId !== callbacks.keyId) {
+      currentKeyId = callbacks.keyId;
+      currentKeyStartSeq = lastSeq + 1;
+    }
+
+    for (const entry of entries) {
+      lastSeq += 1;
+      const mac = callbacks.signEntry(entry, lastSeq, prevMac);
+      await insertAuditEvent(tx, {
+        ...entry,
+        integrityMac: mac,
+        integrityKeyId: callbacks.keyId,
+        chainSeq: lastSeq,
+        prevMac,
+      });
+      prevMac = mac;
+    }
+
+    const stateMac = callbacks.signState({
+      lastSeq,
+      lastMac: prevMac,
+      prunedThroughSeq: state.pruned_through_seq,
+      prunedThroughMac: state.pruned_through_mac,
+      currentKeyId,
+      currentKeyStartSeq,
+      legacyOtherKeyUnchained: state.legacy_other_key_unchained,
+    });
+    await tx.run(
+      `UPDATE audit_chain_state
+       SET last_seq = ?, last_mac = ?, current_key_id = ?, current_key_start_seq = ?, state_mac = ?
+       WHERE id = 1`,
+      lastSeq,
+      prevMac,
+      currentKeyId,
+      currentKeyStartSeq,
+      stateMac,
+    );
+  });
+}
+
+/**
+ * Initialize or seal rotation boundaries in `audit_chain_state` on boot.
+ * Never auto-heals a non-null `state_mac` mismatch for the same key.
+ */
+export async function initializeOrRotateAuditChainState(
+  db: Db,
+  callbacks: {
+    keyId: string;
+    checkpointId: () => string;
+    verifyEntry: (row: AuditEventRow) => boolean;
+    signEntry: (entry: ChainedAuditEntryInput, chainSeq: number, prevMac: string) => string;
+    signState: (state: AuditChainStateSignInput) => string;
+  },
+): Promise<void> {
+  await withTx(db, async (tx) => {
+    const state = await lockAuditChainStateRow(tx);
+    if (!state) {
+      const hasRows = await tx.get<{ one: number }>(`SELECT 1 AS one FROM audit_events LIMIT 1`);
+      if (!hasRows) return;
+      const legacyOtherKey = await countLegacyOtherKeyUnchained(tx, callbacks.keyId);
+      const stateMac = callbacks.signState({
+        lastSeq: 0,
+        lastMac: null,
+        prunedThroughSeq: 0,
+        prunedThroughMac: null,
+        currentKeyId: callbacks.keyId,
+        currentKeyStartSeq: 1,
+        legacyOtherKeyUnchained: legacyOtherKey,
+      });
+      await tx.run(
+        `INSERT INTO audit_chain_state (
+           id, last_seq, last_mac, pruned_through_seq, pruned_through_mac,
+           current_key_id, current_key_start_seq, legacy_other_key_unchained, state_mac
+         ) VALUES (1, 0, NULL, 0, NULL, ?, 1, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+        callbacks.keyId,
+        legacyOtherKey,
+        stateMac,
+      );
+      return;
+    }
+
+    if (state.current_key_id === callbacks.keyId && state.state_mac !== null) {
+      return;
+    }
+
+    const legacyOtherKey =
+      state.state_mac === null
+        ? await countLegacyOtherKeyUnchained(tx, callbacks.keyId)
+        : state.legacy_other_key_unchained;
+
+    if (state.state_mac === null) {
+      let afterSeq = 0;
+      let firstCurrentSeq: number | null = null;
+      let suffixClean = true;
+      for (;;) {
+        const batch = await listChainedAuditEventsBatch(tx, afterSeq, Number.MAX_SAFE_INTEGER, 1000);
+        if (batch.length === 0) break;
+        for (const row of batch) {
+          afterSeq = row.chain_seq ?? afterSeq;
+          const isCurrentKey =
+            row.integrity_key_id === null || row.integrity_key_id === callbacks.keyId;
+          if (isCurrentKey && callbacks.verifyEntry(row)) {
+            if (firstCurrentSeq === null) firstCurrentSeq = row.chain_seq;
+          } else if (firstCurrentSeq !== null) {
+            suffixClean = false;
+          }
+        }
+      }
+
+      if (state.last_seq === 0) {
+        const stateMac = callbacks.signState({
+          lastSeq: 0,
+          lastMac: null,
+          prunedThroughSeq: state.pruned_through_seq,
+          prunedThroughMac: state.pruned_through_mac,
+          currentKeyId: callbacks.keyId,
+          currentKeyStartSeq: 1,
+          legacyOtherKeyUnchained: legacyOtherKey,
+        });
+        await tx.run(
+          `UPDATE audit_chain_state
+           SET current_key_id = ?, current_key_start_seq = 1, legacy_other_key_unchained = ?, state_mac = ?
+           WHERE id = 1`,
+          callbacks.keyId,
+          legacyOtherKey,
+          stateMac,
+        );
+        return;
+      }
+
+      if (firstCurrentSeq !== null && suffixClean) {
+        const stateMac = callbacks.signState({
+          lastSeq: state.last_seq,
+          lastMac: state.last_mac,
+          prunedThroughSeq: state.pruned_through_seq,
+          prunedThroughMac: state.pruned_through_mac,
+          currentKeyId: callbacks.keyId,
+          currentKeyStartSeq: firstCurrentSeq,
+          legacyOtherKeyUnchained: legacyOtherKey,
+        });
+        await tx.run(
+          `UPDATE audit_chain_state
+           SET current_key_id = ?, current_key_start_seq = ?, legacy_other_key_unchained = ?, state_mac = ?
+           WHERE id = 1`,
+          callbacks.keyId,
+          firstCurrentSeq,
+          legacyOtherKey,
+          stateMac,
+        );
+        return;
+      }
+    }
+
+    // Key rotated (or unsigned chain had only other-key rows): append a signed checkpoint entry.
+    const checkpointSeq = state.last_seq + 1;
+    const prevMac = state.last_mac ?? "genesis";
+    const entry: ChainedAuditEntryInput = {
+      id: callbacks.checkpointId(),
+      actor: "system",
+      action: "audit.chain_key_rotated",
+      target: `key:${callbacks.keyId}`,
+      ip: null,
+      ua: null,
+      createdAt: now(),
+    };
+    const mac = callbacks.signEntry(entry, checkpointSeq, prevMac);
+    await insertAuditEvent(tx, {
+      ...entry,
+      integrityMac: mac,
+      integrityKeyId: callbacks.keyId,
+      chainSeq: checkpointSeq,
+      prevMac,
+    });
+    const stateMac = callbacks.signState({
+      lastSeq: checkpointSeq,
+      lastMac: mac,
+      prunedThroughSeq: state.pruned_through_seq,
+      prunedThroughMac: state.pruned_through_mac,
+      currentKeyId: callbacks.keyId,
+      currentKeyStartSeq: checkpointSeq,
+      legacyOtherKeyUnchained: legacyOtherKey,
+    });
+    await tx.run(
+      `UPDATE audit_chain_state
+       SET last_seq = ?, last_mac = ?, current_key_id = ?, current_key_start_seq = ?,
+           legacy_other_key_unchained = ?, state_mac = ?
+       WHERE id = 1`,
+      checkpointSeq,
+      mac,
+      callbacks.keyId,
+      checkpointSeq,
+      legacyOtherKey,
+      stateMac,
+    );
+  });
+}
+
+export async function getAuditChainState(db: Db): Promise<AuditChainStateRow | undefined> {
+  const row = await db.get<AuditChainStateRow>(
+    `SELECT id, last_seq, last_mac, pruned_through_seq, pruned_through_mac,
+            current_key_id, current_key_start_seq, legacy_other_key_unchained, state_mac
+     FROM audit_chain_state WHERE id = 1`,
+  );
+  return row ? normalizeAuditChainState(row) : undefined;
 }
 
 export async function listChainedAuditEvents(db: Db): Promise<AuditEventRow[]> {
@@ -2013,11 +2251,53 @@ export async function listChainedAuditEvents(db: Db): Promise<AuditEventRow[]> {
      WHERE chain_seq IS NOT NULL
      ORDER BY chain_seq ASC`,
   );
-  return rows.map((row) => ({
-    ...row,
-    created_at: Number(row.created_at),
-    chain_seq: row.chain_seq === null ? null : Number(row.chain_seq),
-  }));
+  return rows.map(normalizeAuditEventRow);
+}
+
+export async function listChainedAuditEventsBatch(
+  db: Db,
+  afterSeq: number,
+  maxSeq: number,
+  limit: number,
+): Promise<AuditEventRow[]> {
+  const rows = await db.all<AuditEventRow>(
+    `SELECT id, actor, action, target, ip, ua, created_at, integrity_mac, integrity_key_id, chain_seq, prev_mac
+     FROM audit_events
+     WHERE chain_seq IS NOT NULL AND chain_seq > ? AND chain_seq <= ?
+     ORDER BY chain_seq ASC
+     LIMIT ?`,
+    afterSeq,
+    maxSeq,
+    limit,
+  );
+  return rows.map(normalizeAuditEventRow);
+}
+
+export async function listUnchainedAuditEventsBatch(
+  db: Db,
+  afterId: string | null,
+  limit: number,
+): Promise<AuditEventRow[]> {
+  const rows =
+    afterId === null
+      ? await db.all<AuditEventRow>(
+          `SELECT id, actor, action, target, ip, ua, created_at, integrity_mac, integrity_key_id, chain_seq, prev_mac
+           FROM audit_events
+           WHERE chain_seq IS NULL
+           ORDER BY id ASC
+           LIMIT ?`,
+          limit,
+        )
+      : await db.all<AuditEventRow>(
+          `SELECT id, actor, action, target, ip, ua, created_at, integrity_mac, integrity_key_id, chain_seq, prev_mac
+           FROM audit_events
+           WHERE chain_seq IS NULL AND id > ?
+           ORDER BY id ASC
+           LIMIT ?`,
+          afterId,
+          limit,
+        );
+  return rows.map(normalizeAuditEventRow);
 }
 
 export async function countUnchainedAuditEvents(db: Db): Promise<number> {
@@ -2079,6 +2359,7 @@ export async function insertApiKey(
     userId: string;
     signingKid: string;
     audience: string;
+    origin?: "operator" | "self_service";
     label?: string | null;
     roles?: string;
     groups?: string;
@@ -2089,12 +2370,13 @@ export async function insertApiKey(
   },
 ): Promise<void> {
   await db.run(
-    `INSERT INTO api_keys (id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO api_keys (id, user_id, signing_kid, audience, origin, label, roles, groups, scopes, ext, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.id,
     input.userId,
     input.signingKid,
     input.audience,
+    input.origin ?? "operator",
     input.label ?? null,
     input.roles ?? "[]",
     input.groups ?? "[]",
@@ -2107,7 +2389,7 @@ export async function insertApiKey(
 
 export async function getApiKeyById(db: Db, id: string): Promise<ApiKeyRow | undefined> {
   return db.get<ApiKeyRow>(
-    `SELECT id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
+    `SELECT id, user_id, signing_kid, audience, origin, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
      FROM api_keys WHERE id = ?`,
     id,
   );
@@ -2119,7 +2401,7 @@ export async function listActiveApiKeysForUser(
   at = now(),
 ): Promise<ApiKeyRow[]> {
   return db.all<ApiKeyRow>(
-    `SELECT id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
+    `SELECT id, user_id, signing_kid, audience, origin, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
      FROM api_keys
      WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
     userId,
@@ -2129,7 +2411,7 @@ export async function listActiveApiKeysForUser(
 
 export async function listAllActiveApiKeys(db: Db, at = now()): Promise<ApiKeyRow[]> {
   return db.all<ApiKeyRow>(
-    `SELECT id, user_id, signing_kid, audience, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
+    `SELECT id, user_id, signing_kid, audience, origin, label, roles, groups, scopes, ext, created_at, expires_at, revoked_at
      FROM api_keys
      WHERE user_id IS NOT NULL AND revoked_at IS NULL AND expires_at > ?`,
     at,
@@ -2150,20 +2432,25 @@ export async function revokeActiveApiKeysForUser(
   db: Db,
   userId: string,
   at = now(),
+  options: { origin?: "operator" | "self_service" } = {},
 ): Promise<RevokedUserApiKeyRow[]> {
+  const originSql = options.origin !== undefined ? " AND origin = ?" : "";
+  const originParams: SqlValue[] = options.origin !== undefined ? [options.origin] : [];
   const rows = await db.all<RevokedUserApiKeyRow>(
     `SELECT id, audience, expires_at FROM api_keys
-     WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+     WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?${originSql}`,
     userId,
     at,
+    ...originParams,
   );
   if (rows.length > 0) {
     await db.run(
       `UPDATE api_keys SET revoked_at = ?
-       WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+       WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?${originSql}`,
       at,
       userId,
       at,
+      ...originParams,
     );
   }
   return rows;
@@ -2243,6 +2530,13 @@ export async function queryApiKeys(
     conditions.push("ak.audience = ?");
     params.push(audience);
   }
+  if (options.origin !== undefined) {
+    if (options.origin !== "operator" && options.origin !== "self_service") {
+      throw new InvalidQueryError("origin must be operator or self_service");
+    }
+    conditions.push("ak.origin = ?");
+    params.push(options.origin);
+  }
   const signingKid = normalizeOptionalString(options.signingKid, "signing_kid", 256);
   if (signingKid !== undefined) {
     conditions.push("ak.signing_kid = ?");
@@ -2275,7 +2569,7 @@ export async function queryApiKeys(
   if (keyset.conditionSql) conditions.push(keyset.conditionSql);
 
   const rows = await db.all<ApiKeyQuerySqlRow>(
-    `SELECT ak.id, ak.user_id, ak.signing_kid, ak.audience, ak.label, ak.roles, ak.groups, ak.scopes, ak.ext,
+    `SELECT ak.id, ak.user_id, ak.signing_kid, ak.audience, ak.origin, ak.label, ak.roles, ak.groups, ak.scopes, ak.ext,
             ak.created_at, ak.expires_at, ak.revoked_at${keyset.selectSql}
      FROM api_keys ak
      ${whereClause(conditions)}

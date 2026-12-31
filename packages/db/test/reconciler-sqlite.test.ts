@@ -176,6 +176,16 @@ describe("SQLite schema reconciliation", () => {
         "SELECT name FROM pragma_table_info('api_keys')",
       );
       expect(apiKeyColumns.map((column) => column.name)).toContain("groups");
+      expect(apiKeyColumns.map((column) => column.name)).toContain("origin");
+
+      const chainStateColumns = await db.all<{ name: string }>(
+        "SELECT name FROM pragma_table_info('audit_chain_state')",
+      );
+      const stateColNames = chainStateColumns.map((column) => column.name);
+      expect(stateColNames).toContain("current_key_id");
+      expect(stateColNames).toContain("current_key_start_seq");
+      expect(stateColNames).toContain("legacy_other_key_unchained");
+      expect(stateColNames).toContain("state_mac");
 
       const auditColumns = await db.all<{ name: string }>(
         "SELECT name FROM pragma_table_info('audit_events')",

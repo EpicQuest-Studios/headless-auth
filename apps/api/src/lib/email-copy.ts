@@ -129,6 +129,12 @@ const NOTICE_COPY: Record<NoticeKind, NoticeCopy> = {
     body: "Someone tried to use this email address for another account. If it was you, sign in to the account you already have. If you forgot your password, you can reset it there.",
     notice: "If it wasn't you, there is nothing to do. Your account has not changed.",
   },
+  api_key_created: {
+    subject: "An API key was created for your {{brand}} account",
+    heading: "An API key was created",
+    body: "A new API key was minted for your account. Self-service API keys are revoked automatically if you reset your password or change your sign-in credentials.",
+    notice: NOT_YOU,
+  },
 };
 
 export interface ComposeInput {

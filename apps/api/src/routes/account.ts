@@ -1,5 +1,10 @@
 import { Hono, type Context } from "hono";
-import { isOriginAllowed, normalizeOrigin, parseApiKeyAudiences } from "@headless-auth/config";
+import {
+  isOriginAllowed,
+  normalizeOrigin,
+  parseApiKeySelfServiceScopes,
+  resolveSelfServiceDefaultTtl,
+} from "@headless-auth/config";
 import {
   confirmTotpCredential,
   consumeActiveRecoveryCodesForUser,
@@ -41,6 +46,7 @@ import {
   API_KEY_UUID_RE,
   apiKeyDescriptor,
   mintApiKeyInTx,
+  revokeSelfServiceApiKeysForUser,
 } from "../lib/api-key-lifecycle.js";
 import { audit, auditFailure, reqMeta } from "../lib/audit.js";
 import { ensureSigningKey } from "../lib/jwks.js";
@@ -165,6 +171,14 @@ export function accountRoutes(deps: AppDeps) {
         abortTx("not_found");
       }
       const epoch = await endSignInsForUser(tx, auth.user.id);
+      await revokeSelfServiceApiKeysForUser(
+        deps,
+        tx,
+        auth.user.id,
+        auth.sub,
+        `user:${auth.sub}`,
+        reqMeta(c, deps.env),
+      );
       await audit(
         tx,
         "credential.revoked",
@@ -420,6 +434,14 @@ export function accountRoutes(deps: AppDeps) {
 
       if (!(await deleteTotpCredential(tx, auth.user.id))) abortTx("not_found");
       const epoch = await endSignInsForUser(tx, auth.user.id);
+      await revokeSelfServiceApiKeysForUser(
+        deps,
+        tx,
+        auth.user.id,
+        auth.sub,
+        `user:${auth.sub}`,
+        reqMeta(c, deps.env),
+      );
       await audit(tx, "totp.disabled", auth.sub, `user:${auth.sub}`, reqMeta(c, deps.env));
       await deps.eventOutbox!.enqueue(tx, {
         type: "totp.disabled",
@@ -531,7 +553,7 @@ export function accountRoutes(deps: AppDeps) {
     if (weak) return weak;
 
     const body = AccountApiKeyCreateRequestSchema.parse(await c.req.json());
-    const ttlSeconds = body.expires_in_seconds ?? deps.env.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS;
+    const ttlSeconds = body.expires_in_seconds ?? resolveSelfServiceDefaultTtl(deps.env);
     if (ttlSeconds > deps.env.API_KEY_SELF_SERVICE_MAX_TTL_SECONDS) {
       return c.json(
         err(
@@ -542,9 +564,23 @@ export function accountRoutes(deps: AppDeps) {
       );
     }
 
-    const audience =
-      deps.env.API_KEY_SELF_SERVICE_AUDIENCE ??
-      parseApiKeyAudiences(deps.env.API_KEY_AUDIENCES, deps.env.CLIENT_ID)[0]!;
+    const audience = deps.env.API_KEY_SELF_SERVICE_AUDIENCE;
+    if (!audience) {
+      return c.json(
+        err("feature_disabled", "API_KEY_SELF_SERVICE_AUDIENCE is not configured"),
+        404,
+      );
+    }
+
+    const allowedScopes = new Set(parseApiKeySelfServiceScopes(deps.env.API_KEY_SELF_SERVICE_SCOPES));
+    const requestedScopes = [...new Set(body.scopes ?? [])].sort();
+    if (requestedScopes.some((scope) => !allowedScopes.has(scope))) {
+      return c.json(
+        err("invalid_scope", "requested scopes are not allowed for self-service API keys"),
+        400,
+      );
+    }
+
     const meta = reqMeta(c, deps.env);
 
     const attemptMint = () =>
@@ -552,20 +588,23 @@ export function accountRoutes(deps: AppDeps) {
         const user = await lockActiveUser(tx, auth.user.id, auth.user.account_token_epoch);
         await requireSecondFactor(tx, user, auth.claims);
         await requireStrongSignIn(tx, deps.env, user, auth.claims);
-        return mintApiKeyInTx(deps, tx, {
+        const minted = await mintApiKeyInTx(deps, tx, {
           user,
           audience,
+          origin: "self_service",
           label: body.label,
           roles: body.roles,
           groups: body.groups,
           inheritRoles: body.inherit_roles,
           inheritGroups: body.inherit_groups,
-          scopes: [],
+          scopes: requestedScopes,
           ext: undefined,
           ttlSeconds,
           actor: `user:${auth.sub}`,
           meta,
         });
+        await queueSecurityNotice(deps, tx, "api_key_created", user);
+        return minted;
       });
 
     let result = await attemptMint();

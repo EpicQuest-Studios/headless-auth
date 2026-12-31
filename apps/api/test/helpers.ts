@@ -3,6 +3,7 @@ import { envSchema, type Env } from "@headless-auth/config";
 import { createDb, getUserByPairwiseSub, type Db } from "@headless-auth/db";
 import { buildApp } from "../src/app.js";
 import { issueAccountToken } from "../src/lib/account-token.js";
+import { ensureAuditChainState } from "../src/lib/audit.js";
 import { ensureSigningKey, loadSigningKey } from "../src/lib/jwks.js";
 import { createEmailOutbox, type EmailOutbox } from "../src/lib/email-outbox.js";
 import type { EmailMessage, EmailProvider } from "../src/lib/email.js";
@@ -31,6 +32,7 @@ export async function createTestHarness(
   });
   const db = await createDb(env.DATABASE_URL);
   await ensureSigningKey(db, env.JWKS_ENCRYPTION_KEY);
+  await ensureAuditChainState(db, env.JWKS_ENCRYPTION_KEY);
   const app = buildApp({ env, db }, { rateLimiter: false });
   return { app, db, env };
 }

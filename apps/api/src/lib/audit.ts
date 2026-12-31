@@ -1,7 +1,21 @@
 import { isIP } from "node:net";
 import type { Env } from "@headless-auth/config";
-import { auditMacKeyId, computeAuditEventMac, uuidv7 } from "@headless-auth/crypto";
-import { appendChainedAuditEvent, insertAuditEvent, type Db } from "@headless-auth/db";
+import {
+  auditMacKeyId,
+  computeAuditChainStateMac,
+  computeAuditEventMac,
+  uuidv7,
+  verifyAuditEventMac,
+} from "@headless-auth/crypto";
+import {
+  appendChainedAuditEventsBatch,
+  bufferInTx,
+  initializeOrRotateAuditChainState,
+  insertAuditEvent,
+  type ChainedAuditEntryInput,
+  type Db,
+  type PruneOptions,
+} from "@headless-auth/db";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 
@@ -9,6 +23,95 @@ export interface AuditMeta {
   ip?: string | null | undefined;
   ua?: string | null | undefined;
   _macKey?: string | undefined;
+}
+
+const AUDIT_TX_BUFFER_KEY = Symbol("headless-auth-audit-tx-buffer");
+
+interface BufferedAuditItem {
+  entry: ChainedAuditEntryInput;
+  macKey: string;
+}
+
+async function flushAuditBuffer(tx: Db, items: BufferedAuditItem[]): Promise<void> {
+  // Batch contiguous runs sharing the same key so every transaction takes the
+  // audit_chain_state leaf lock once right before COMMIT.
+  let i = 0;
+  while (i < items.length) {
+    const macKey = items[i]!.macKey;
+    const keyId = auditMacKeyId(macKey);
+    const batch: ChainedAuditEntryInput[] = [];
+    while (i < items.length && items[i]!.macKey === macKey) {
+      batch.push(items[i]!.entry);
+      i += 1;
+    }
+    await appendChainedAuditEventsBatch(tx, batch, {
+      keyId,
+      signEntry: (entry, chainSeq, prevMac) =>
+        computeAuditEventMac(macKey, {
+          id: entry.id,
+          actor: entry.actor,
+          action: entry.action,
+          target: entry.target ?? null,
+          ip: entry.ip ?? null,
+          ua: entry.ua ?? null,
+          createdAt: entry.createdAt,
+          chainSeq,
+          prevMac,
+        }),
+      signState: (state) => computeAuditChainStateMac(macKey, state),
+    });
+  }
+}
+
+/** Build janitor options that keep `audit_chain_state.state_mac` valid across pruning. */
+export function auditPruneOptions(macKey: string): PruneOptions {
+  return {
+    auditMacKeyId: auditMacKeyId(macKey),
+    signAuditChainState: (state) => computeAuditChainStateMac(macKey, state),
+  };
+}
+
+/**
+ * Initialize or seal rotation boundaries in `audit_chain_state` on boot.
+ * Seals `current_key_id`, `current_key_start_seq`, and `legacy_other_key_unchained`
+ * under `state_mac` so per-row `integrity_key_id` downgrades are rejected.
+ */
+export async function ensureAuditChainState(db: Db, macKey: string): Promise<void> {
+  const keyId = auditMacKeyId(macKey);
+  await initializeOrRotateAuditChainState(db, {
+    keyId,
+    checkpointId: () => uuidv7(),
+    verifyEntry: (row) =>
+      row.integrity_mac !== null &&
+      verifyAuditEventMac(
+        macKey,
+        {
+          id: row.id,
+          actor: row.actor,
+          action: row.action,
+          target: row.target,
+          ip: row.ip,
+          ua: row.ua,
+          createdAt: row.created_at,
+          chainSeq: row.chain_seq,
+          prevMac: row.prev_mac,
+        },
+        row.integrity_mac,
+      ),
+    signEntry: (entry, chainSeq, prevMac) =>
+      computeAuditEventMac(macKey, {
+        id: entry.id,
+        actor: entry.actor,
+        action: entry.action,
+        target: entry.target ?? null,
+        ip: entry.ip ?? null,
+        ua: entry.ua ?? null,
+        createdAt: entry.createdAt,
+        chainSeq,
+        prevMac,
+      }),
+    signState: (state) => computeAuditChainStateMac(macKey, state),
+  });
 }
 
 function sanitizeIp(raw: string | undefined | null): string | null {
@@ -59,25 +162,14 @@ export async function audit(
   const ip = meta?.ip ? meta.ip.slice(0, 128) : null;
   const ua = meta?.ua ? meta.ua.slice(0, 512) : null;
   if (meta?._macKey) {
-    const macKey = meta._macKey;
-    const keyId = auditMacKeyId(macKey);
-    await appendChainedAuditEvent(
+    await bufferInTx(
       db,
-      { id, actor, action, target: normalizedTarget, ip, ua, createdAt },
-      (chainSeq, prevMac) => ({
-        mac: computeAuditEventMac(macKey, {
-          id,
-          actor,
-          action,
-          target: normalizedTarget,
-          ip,
-          ua,
-          createdAt,
-          chainSeq,
-          prevMac,
-        }),
-        keyId,
-      }),
+      AUDIT_TX_BUFFER_KEY,
+      {
+        entry: { id, actor, action, target: normalizedTarget, ip, ua, createdAt },
+        macKey: meta._macKey,
+      },
+      flushAuditBuffer,
     );
     return;
   }

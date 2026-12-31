@@ -25,8 +25,10 @@ apiKeys:
   maxTtlSeconds: 7776000           # 90 days (hard ceiling: 365 days)
   maxPerUser: 25
   selfServiceEnabled: false        # true enables /v1/inline/account/api-keys for humans
-  selfServiceAudience: my-api:inference
+  selfServiceAudience: my-api:inference  # required when selfServiceEnabled: true
+  selfServiceDefaultTtlSeconds: 604800   # optional; defaults to min(7 d, selfServiceMaxTtlSeconds)
   selfServiceMaxTtlSeconds: 2592000
+  selfServiceScopes: []            # optional allowlist; empty forbids scopes on self-service keys
   audiences:
     - my-api:inference
     - my-api:tenant
@@ -100,24 +102,39 @@ Key properties:
 
 ## Self-service keys for human users
 
-Set `API_KEY_SELF_SERVICE_ENABLED=true` (requires `API_KEYS_ENABLED=true`) to let signed-in
-human users manage their own keys via `Authorization: Bearer <account_token>` (or the
-`listAccountApiKeys`, `createAccountApiKey`, and `revokeAccountApiKey` helpers in
-`@headless-auth/sdk-web`):
+Set `API_KEY_SELF_SERVICE_ENABLED=true` (requires `API_KEYS_ENABLED=true` **and** an explicit
+`API_KEY_SELF_SERVICE_AUDIENCE` inside `API_KEY_AUDIENCES`) to let signed-in human users manage
+their own keys via `Authorization: Bearer <account_token>` (or the `listAccountApiKeys`,
+`createAccountApiKey`, and `revokeAccountApiKey` helpers in `@headless-auth/sdk-web`):
 
-- `GET /v1/inline/account/api-keys` — caller's keys only.
+- `GET /v1/inline/account/api-keys` — caller's keys only (`origin` is `"operator"` or
+  `"self_service"`).
 - `POST /v1/inline/account/api-keys` — accepts `{ label?, roles?, groups?, inherit_roles?,
-  inherit_groups?, expires_in_seconds? }` only (no `sub`, `audience`, `scopes`, or `ext`).
-  Enforces second-factor and strong-sign-in checks, `API_KEY_SELF_SERVICE_AUDIENCE`, and
-  `API_KEY_SELF_SERVICE_MAX_TTL_SECONDS`.
+  inherit_groups?, scopes?, expires_in_seconds? }` only (no `sub`, `audience`, or `ext`).
+  - `scopes` are allowed only when listed in `API_KEY_SELF_SERVICE_SCOPES` (empty by default;
+    unlisted scopes return `400 invalid_scope`).
+  - Default TTL is `API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS`, or
+    `min(7 days, API_KEY_SELF_SERVICE_MAX_TTL_SECONDS)` when unset.
+  - Enforces second-factor and strong-sign-in checks, and queues an `api_key_created` security
+    notice email for users with a verified address (never contains the token, label, or audience).
 - `DELETE /v1/inline/account/api-keys/:id` — revokes caller's own key (`404` otherwise).
+
+Every key minted here carries `origin: "self_service"`. **Credential-recovery and
+attacker-purging flows automatically revoke all active `self_service` keys for the user**
+(`reason: "credential_recovery"`): password set/reset, passkey recovery, self or operator
+passkey revocation, self or operator TOTP disable/reset, and verified-email replacement.
+Operator-minted keys (`origin: "operator"`) survive user credential changes so integrations
+are not broken unexpectedly; if an operator-minted key may also be compromised, bulk-revoke
+everything with `DELETE /v1/users/:sub/api-keys`.
 
 ## Rotate and monitor expiry
 
 - `POST /v1/api-keys/:id/rotate` re-validates that the owning user is active and still holds
-  the key's `roles` and `groups`, mints a replacement copying validated claims, and revokes
-  the old key atomically when `revoke_old: true` (even if the user is at
-  `API_KEY_MAX_PER_USER`). Omit `revoke_old` for zero-downtime overlap rotation.
+  the key's `roles` and `groups`, re-validates `audience` against current `API_KEY_AUDIENCES`
+  plus `scopes`/`ext` against current schema rules, preserves `origin`, mints a replacement
+  copying validated claims, and revokes the old key atomically when `revoke_old: true` (even
+  if the user is at `API_KEY_MAX_PER_USER`). Omit `revoke_old` for zero-downtime overlap rotation.
+- `GET /v1/api-keys?origin=self_service` filters by key origin (`operator` or `self_service`).
 - `GET /v1/api-keys?expiring_within_seconds=604800` lists active keys expiring within 7 days.
 - `GET /v1/stats` reports `api_keys_expiring_7d`, exposed on `/metrics` as
   `headless_auth_api_keys_expiring_7d_total`.

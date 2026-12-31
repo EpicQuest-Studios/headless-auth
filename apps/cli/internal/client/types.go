@@ -365,6 +365,7 @@ type APIKey struct {
 	ID         string         `json:"id"`
 	Sub        string         `json:"sub"`
 	Audience   string         `json:"audience"`
+	Origin     string         `json:"origin"`
 	SigningKid string         `json:"signingKid"`
 	Label      *string        `json:"label"`
 	Roles      []string       `json:"roles"`
@@ -409,6 +410,7 @@ type APIKeyListOptions struct {
 	Sub                   string
 	Status                string
 	Audience              string
+	Origin                string
 	SigningKid            string
 	ExpiringWithinSeconds int
 }
@@ -471,13 +473,24 @@ type AuditChainBreak struct {
 	Reason  string  `json:"reason"`
 }
 
+type AuditVerifyOptions struct {
+	AnchorSeq int64
+	AnchorMac string
+}
+
 type AuditVerifyResult struct {
-	Status           string            `json:"status"`
-	Checked          int               `json:"checked"`
-	Unchained        int               `json:"unchained"`
-	OtherKey         int               `json:"otherKey"`
-	HeadSeq          *int64            `json:"headSeq"`
-	TailSeq          *int64            `json:"tailSeq"`
-	PrunedThroughSeq int64             `json:"prunedThroughSeq"`
-	Breaks           []AuditChainBreak `json:"breaks"`
+	Status             string            `json:"status"`
+	Checked            int               `json:"checked"`
+	Unchained          int               `json:"unchained"`
+	OtherKey           int               `json:"otherKey"`
+	HeadSeq            *int64            `json:"headSeq"`
+	TailSeq            *int64            `json:"tailSeq"`
+	TailMac            *string           `json:"tailMac"`
+	PrunedThroughSeq   int64             `json:"prunedThroughSeq"`
+	CurrentKeyStartSeq *int64            `json:"currentKeyStartSeq"`
+	OtherKeyFromSeq    *int64            `json:"otherKeyFromSeq"`
+	OtherKeyToSeq      *int64            `json:"otherKeyToSeq"`
+	AnchorStatus       *string           `json:"anchorStatus"`
+	BreaksTruncated    bool              `json:"breaksTruncated"`
+	Breaks             []AuditChainBreak `json:"breaks"`
 }

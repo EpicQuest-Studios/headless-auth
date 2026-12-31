@@ -542,6 +542,7 @@ When something about an account changes, its owner gets an email, so a stranger 
 | `totp_enabled` | TOTP was turned on (one mail, also when it created the first recovery codes) |
 | `totp_disabled` | TOTP was turned off, by the user or an operator |
 | `address_in_use` | someone tried to use the address for another account; at most once a day |
+| `api_key_created` | a self-service API key was created for the account (never names the token, label or audience) |
 
 Notices go only to a **verified** address, so accounts without one get none, and they need a mail provider but not
 `EMAIL_AUTH_ENABLED`. They have no code and no link, which also makes a fake one easier to spot. They are queued in

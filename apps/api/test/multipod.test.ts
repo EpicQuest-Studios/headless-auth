@@ -37,6 +37,7 @@ import {
 } from "@headless-auth/db";
 import { createPostgresRateLimiter } from "@headless-auth/ratelimit";
 import { ensureSigningKey, loadPublicJwks } from "../src/lib/jwks.js";
+import { audit, ensureAuditChainState } from "../src/lib/audit.js";
 
 const PEPPER = "dev-only-change-me-32-bytes-minimum!!";
 
@@ -465,6 +466,28 @@ describePostgres("PostgreSQL integration (TEST_POSTGRES_URL)", { timeout: 30_000
       expect(
         await db.get("SELECT bucket FROM ratelimit_counters WHERE bucket = ?", expiredBucket),
       ).toBeUndefined();
+
+      // Concurrent multi-pool audited mutations serialize cleanly at the final leaf lock.
+      await ensureAuditChainState(db, PEPPER);
+      await Promise.all(
+        Array.from({ length: 16 }, (_, i) =>
+          withTx(i % 2 === 0 ? db : second!, async (tx) => {
+            await insertAuthRequest(tx, {
+              id: randomUUID(),
+              userId,
+              kind: "register",
+              challenge: randomBytes(32),
+              origin: "http://localhost:4000",
+              expiresAt: Date.now() + 60_000,
+            });
+            await audit(tx, "concurrent.pg", `user:${userId}`, "system", { _macKey: PEPPER });
+          }),
+        ),
+      );
+      const chained = await db.get<{ count: number }>(
+        "SELECT CAST(count(*) AS integer) AS count FROM audit_events WHERE action = 'concurrent.pg' AND chain_seq IS NOT NULL",
+      );
+      expect(chained?.count).toBe(16);
     } finally {
       await second?.close();
       await db.close();

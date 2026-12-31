@@ -1229,12 +1229,18 @@ paths:
       tags: [operator]
       summary: verify the audit log hash chain — server side only
       description: >
-        Scans chained audit entries in chain_seq order and checks per-row MACs,
-        contiguous sequence numbers, prev_mac linkage, head continuity against
-        genesis or janitor pruned_through_seq, and tail continuity against
-        audit_chain_state. Detects tampering, deletions, reordering, and
-        head/tail truncation.
+        Streams chained audit entries in 1,000-row batches and verifies the
+        signed audit_chain_state row, per-row MACs, key-rotation boundaries
+        (currentKeyStartSeq), contiguous sequence numbers, prev_mac linkage,
+        head/tail continuity, and v1 MACs on legacy unchained rows. Detects
+        tampering, integrity_key_id downgrades, mid-log deletions, reordering,
+        and arbitrary in-DB head/tail truncation. Pass anchor_seq and
+        anchor_mac from an external record to also detect whole-database
+        rollback or wipe-to-empty.
       security: [{ operatorBearerAuth: [] }]
+      parameters:
+        - { name: anchor_seq, in: query, required: false, schema: { type: integer, minimum: 1 } }
+        - { name: anchor_mac, in: query, required: false, schema: { type: string, pattern: '^[0-9a-fA-F]{64}$' } }
       responses:
         '200':
           description: audit chain verification report
@@ -1655,6 +1661,7 @@ paths:
         - { name: sub, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
         - { name: status, in: query, required: false, schema: { type: string, enum: [active, expired, revoked] } }
         - { name: audience, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
+        - { name: origin, in: query, required: false, schema: { type: string, enum: [operator, self_service] } }
         - { name: signing_kid, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 256 } }
         - { name: expiring_within_seconds, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 31536000 }, description: filter to active keys expiring within this many seconds }
       responses:
@@ -2465,6 +2472,7 @@ components:
         groups: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/RbacName' } }
         inherit_roles: { type: boolean }
         inherit_groups: { type: boolean }
+        scopes: { type: array, maxItems: 32, items: { type: string } }
         expires_in_seconds: { type: integer, minimum: 60, maximum: 31536000 }
     ApiKeyRotateRequest:
       type: object
@@ -2475,11 +2483,12 @@ components:
         label: { type: string, minLength: 1, maxLength: 128 }
     ApiKeyDescriptor:
       type: object
-      required: [id, sub, audience, signingKid, label, roles, groups, scopes, ext, status, createdAt, expiresAt, revokedAt]
+      required: [id, sub, audience, origin, signingKid, label, roles, groups, scopes, ext, status, createdAt, expiresAt, revokedAt]
       properties:
         id: { type: string, format: uuid, description: unified key ID and JWT jti claim }
         sub: { type: string }
         audience: { type: string }
+        origin: { type: string, enum: [operator, self_service] }
         signingKid: { type: string }
         label: { type: [string, 'null'] }
         roles: { type: array, items: { type: string } }
@@ -2517,18 +2526,50 @@ components:
       properties:
         seq: { type: [integer, 'null'] }
         eventId: { type: [string, 'null'] }
-        reason: { type: string, enum: [invalid_mac, missing_mac, seq_gap, prev_mac_mismatch, head_mismatch, tail_mismatch] }
+        reason:
+          type: string
+          enum:
+            - invalid_mac
+            - missing_mac
+            - seq_gap
+            - prev_mac_mismatch
+            - head_mismatch
+            - tail_mismatch
+            - state_mac_invalid
+            - unexpected_key_id
+            - unexpected_unchained
+            - anchor_mismatch
     AuditVerifyResponse:
       type: object
-      required: [status, checked, unchained, otherKey, headSeq, tailSeq, prunedThroughSeq, breaks]
+      required:
+        - status
+        - checked
+        - unchained
+        - otherKey
+        - headSeq
+        - tailSeq
+        - tailMac
+        - prunedThroughSeq
+        - currentKeyStartSeq
+        - otherKeyFromSeq
+        - otherKeyToSeq
+        - anchorStatus
+        - breaksTruncated
+        - breaks
       properties:
-        status: { type: string, enum: [valid, other_key, broken, empty] }
+        status: { type: string, enum: [valid, other_key, partial, broken, empty] }
         checked: { type: integer, minimum: 0 }
         unchained: { type: integer, minimum: 0 }
         otherKey: { type: integer, minimum: 0 }
         headSeq: { type: [integer, 'null'] }
         tailSeq: { type: [integer, 'null'] }
+        tailMac: { type: [string, 'null'] }
         prunedThroughSeq: { type: integer, minimum: 0 }
+        currentKeyStartSeq: { type: [integer, 'null'] }
+        otherKeyFromSeq: { type: [integer, 'null'] }
+        otherKeyToSeq: { type: [integer, 'null'] }
+        anchorStatus: { type: [string, 'null'], enum: [matched, pruned, mismatch, 'null'] }
+        breaksTruncated: { type: boolean }
         breaks: { type: array, items: { $ref: '#/components/schemas/AuditChainBreak' } }
     ApiKeyListResponse:
       type: object

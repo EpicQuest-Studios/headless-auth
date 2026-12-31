@@ -17,20 +17,32 @@ Found a vulnerability? [Report it privately](../SECURITY.md).
 
 ## What the audit log can prove
 
-Every entry is signed with a key derived from `JWKS_ENCRYPTION_KEY` and chained to the
-previous entry (`chain_seq`, `prev_mac`). `GET /v1/audit` checks each entry's signature
-and reports it as `integrity`, while `GET /v1/audit/verify` walks the chain from genesis
-(or the janitor's `pruned_through_seq`) to the tail to detect **tampering, mid-log
-deletions, reordering, and head/tail truncation**:
+Every new entry is signed with a key derived from `JWKS_ENCRYPTION_KEY` and chained to the
+previous entry (`chain_seq`, `prev_mac`). The chain state row (`audit_chain_state`) is signed
+under a separate HKDF domain (`state_mac`), sealing `last_seq`, `last_mac`, `pruned_through_seq`,
+`pruned_through_mac`, `current_key_id`, `current_key_start_seq`, and `legacy_other_key_unchained`.
+
+`GET /v1/audit` checks each entry's signature and reports it as `integrity`, enforcing
+`current_key_start_seq` so changing `integrity_key_id` on a current-key entry reports `invalid`
+instead of `other_key`. `GET /v1/audit/verify` (and `headlessauthctl audit verify`) streams the
+chain in 1,000-row batches from genesis (or the janitor's `pruned_through_seq`) to the tail and
+verifies legacy unchained entries:
 
 | `integrity` | Meaning |
 | --- | --- |
 | `valid` | Unchanged since it was written |
-| `invalid` | Changed in the database afterwards. Entries from before 0.7.3 also show this once you have replaced `JWKS_ENCRYPTION_KEY` |
-| `other_key` | Signed with another key, so it can't be checked. Normal for entries older than your last change of `JWKS_ENCRYPTION_KEY`; on a newer one, treat it as tampering |
+| `invalid` | Changed in the database afterwards, or `integrity_key_id` downgraded at or after `current_key_start_seq` |
+| `other_key` | Pre-rotation entry signed with another key (`chain_seq < current_key_start_seq`), so it can't be checked under the current key |
 | `unauthenticated` | Not signed. The service signs every entry, so treat it as tampering |
 
-**Deleted entries are not detected**, because entries are signed one by one. If someone with access to the database is among the people you guard against, copy the log somewhere they can't reach: read `GET /v1/audit` regularly with `from` set to your last run, and store what you get. This also keeps entries for longer than the 90 days here.
+What verification detects:
+
+- **In-DB tampering, reordering, mid-log deletion, and `integrity_key_id` downgrades** — reported as `status: "broken"` (`invalid_mac`, `missing_mac`, `seq_gap`, `prev_mac_mismatch`, `unexpected_key_id`, or `unexpected_unchained`).
+- **Arbitrary in-DB head or tail truncation** — rewriting `audit_chain_state` without the secret fails `state_mac_invalid`, and deleting rows without updating state fails `head_mismatch` or `tail_mismatch`.
+- **Whole-database rollback or wipe-to-empty** — a database-only attacker who restores an older snapshot (including its valid `state_mac`) or truncates both tables can only be caught with an **external anchor**. Record `tailSeq` and `tailMac` from `GET /v1/audit/verify` outside the database, and pass `?anchor_seq=<seq>&anchor_mac=<mac>` (or `headlessauthctl audit verify --anchor-seq <seq> --anchor-mac <mac>`) on later checks.
+- **Legacy pre-chaining rows** — unchained rows (`chain_seq IS NULL`) are still checked against their v1 per-row MAC, and `GET /v1/audit/verify` reports `status: "partial"` (never `"valid"`) until they age past 90 days and are pruned by the janitor. During a rolling deploy from pre-chaining versions, stop old pods before treating `head_mismatch` or `partial` as tampering.
+
+Copy the log to external storage regularly (`GET /v1/audit` with `from` set to your last run) if you need retention beyond 90 days or an independent record.
 
 ## Checking where a download came from
 

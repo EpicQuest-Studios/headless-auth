@@ -40,6 +40,7 @@ describe("the login element's texts", () => {
         "api_key_limit_reached",
         "group_not_assigned",
         "invalid_audience",
+        "invalid_scope",
         "key_in_use",
         "role_not_assigned",
         "service_account",

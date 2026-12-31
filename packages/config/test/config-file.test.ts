@@ -78,7 +78,11 @@ apiKeys:
   maxPerUser: 10
   selfServiceEnabled: true
   selfServiceAudience: aegis:api
+  selfServiceDefaultTtlSeconds: 43200
   selfServiceMaxTtlSeconds: 86400
+  selfServiceScopes:
+    - read:items
+    - write:items
   audiences:
     - aegis:api
     - llm0:inference
@@ -146,7 +150,9 @@ telemetry:
       API_KEY_MAX_PER_USER: 10,
       API_KEY_SELF_SERVICE_ENABLED: true,
       API_KEY_SELF_SERVICE_AUDIENCE: "aegis:api",
+      API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS: 43200,
       API_KEY_SELF_SERVICE_MAX_TTL_SECONDS: 86400,
+      API_KEY_SELF_SERVICE_SCOPES: "read:items,write:items",
       API_KEY_AUDIENCES: "aegis:api,llm0:inference",
       POW_ENABLED: true,
       POW_DIFFICULTY: 16,

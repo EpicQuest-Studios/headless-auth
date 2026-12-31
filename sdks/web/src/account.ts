@@ -215,6 +215,7 @@ export interface AccountApiKeyDescriptor {
   id: string;
   sub: string;
   audience: string;
+  origin: "operator" | "self_service";
   signingKid: string;
   label: string | null;
   roles: string[];
@@ -238,6 +239,7 @@ export interface CreateAccountApiKeyOptions extends AccountRequestOptions {
   groups?: string[] | undefined;
   inheritRoles?: boolean | undefined;
   inheritGroups?: boolean | undefined;
+  scopes?: string[] | undefined;
   expiresInSeconds?: number | undefined;
 }
 
@@ -289,6 +291,7 @@ export async function createAccountApiKey(
     ...(opts.groups !== undefined ? { groups: opts.groups } : {}),
     ...(opts.inheritRoles !== undefined ? { inherit_roles: opts.inheritRoles } : {}),
     ...(opts.inheritGroups !== undefined ? { inherit_groups: opts.inheritGroups } : {}),
+    ...(opts.scopes !== undefined ? { scopes: opts.scopes } : {}),
     ...(opts.expiresInSeconds !== undefined ? { expires_in_seconds: opts.expiresInSeconds } : {}),
   };
   const res = await accountFetch(opts, "POST", "/v1/inline/account/api-keys", body);

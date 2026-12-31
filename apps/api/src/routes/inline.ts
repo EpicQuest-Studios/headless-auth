@@ -62,6 +62,7 @@ import {
   strongSignInRequired,
 } from "../lib/account-token.js";
 import { queueSecurityNotice } from "../lib/security-notices.js";
+import { revokeSelfServiceApiKeysForUser } from "../lib/api-key-lifecycle.js";
 import { userRequiresTotp } from "../lib/totp.js";
 import { rateLimitExceeded } from "../lib/route-rate-limit.js";
 import { requirePow } from "../lib/pow.js";
@@ -793,6 +794,14 @@ export function inlineRoutes(deps: AppDeps) {
       );
       const actor = `user:${pairwiseSub}`;
       if (req.kind === "recover") {
+        await revokeSelfServiceApiKeysForUser(
+          deps,
+          tx,
+          user.id,
+          pairwiseSub,
+          actor,
+          reqMeta(c, deps.env),
+        );
         await deps.eventOutbox!.enqueue(tx, {
           type: "account.recovered",
           sub: pairwiseSub,

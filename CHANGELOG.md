@@ -42,17 +42,36 @@ and, where nothing would fail visibly, what goes wrong if you skip it.
   Suspending a user permanently revokes active API keys; reactivation does not restore
   them.
 - **Self-service human API keys (opt-in):** set `API_KEY_SELF_SERVICE_ENABLED=true`
-  (requires `API_KEYS_ENABLED=true`; optional `API_KEY_SELF_SERVICE_AUDIENCE` and
-  `API_KEY_SELF_SERVICE_MAX_TTL_SECONDS`) to expose `/v1/inline/account/api-keys`
-  (`GET`, `POST`, `DELETE /:id`) behind `account_token` + MFA/strong-sign-in checks,
-  plus matching helpers in `@headless-auth/sdk-web`.
-- **Hash-chained audit log verification:** new audit entries are linked with monotonic
-  `chain_seq` and `prev_mac` via `audit_chain_state`, preserving retention pruning across
-  janitor sweeps. `GET /v1/audit/verify` (and `headlessauthctl audit verify`) detects
-  tampering, mid-log deletions, reordering, and head/tail truncation.
-- **CLI coverage:** `headlessauthctl` adds `api-keys list|get|create|rotate|revoke|revoke-user|revoked`,
-  `users create --kind`, `users list --kind`, `jwks retire --force`, `activeApiKeyCount`
-  in `jwks list`, and `audit verify`.
+  (requires `API_KEYS_ENABLED=true` **and** an explicit `API_KEY_SELF_SERVICE_AUDIENCE`
+  included in `API_KEY_AUDIENCES`; optional `API_KEY_SELF_SERVICE_DEFAULT_TTL_SECONDS`
+  [defaults to `min(7 d, API_KEY_SELF_SERVICE_MAX_TTL_SECONDS)`],
+  `API_KEY_SELF_SERVICE_MAX_TTL_SECONDS`, and `API_KEY_SELF_SERVICE_SCOPES`) to expose
+  `/v1/inline/account/api-keys` (`GET`, `POST`, `DELETE /:id`) behind `account_token` +
+  MFA/strong-sign-in checks, plus matching helpers in `@headless-auth/sdk-web`. Keys carry
+  `origin: "self_service"`, queue an `api_key_created` security notice on mint, and are
+  automatically revoked (`reason: "credential_recovery"`) on password set/reset, passkey
+  recovery, passkey revocation, TOTP disable/reset, and verified-email replacement.
+  Operator-minted keys (`origin: "operator"`) survive user credential changes; use
+  `DELETE /v1/users/:sub/api-keys` to purge all keys if needed. `GET /v1/api-keys` supports
+  `?origin=operator|self_service`, and `POST /v1/api-keys/:id/rotate` re-validates
+  `audience`, `scopes`, and `ext` against current configuration.
+- **Hash-chained audit log verification:** new audit entries are buffered per transaction
+  and flushed atomically under one final leaf lock on `audit_chain_state` right before
+  commit (with PostgreSQL deadlock/serialization retry). `audit_chain_state` is signed
+  under a separate HKDF domain (`state_mac`) sealing `last_seq`, `last_mac`,
+  `pruned_through_seq`, `pruned_through_mac`, `current_key_id`, `current_key_start_seq`,
+  and `legacy_other_key_unchained`; boot seals rotation checkpoints (`audit.chain_key_rotated`).
+  `GET /v1/audit/verify` (and `headlessauthctl audit verify [--anchor-seq --anchor-mac] [--strict]`)
+  streams in 1,000-row batches, detects tampering, mid-log deletions, reordering,
+  `integrity_key_id` downgrades at or after `current_key_start_seq`, arbitrary in-DB
+  head/tail truncation, and unverified/forged legacy unchained rows (returning `partial`
+  while authentic legacy rows remain). Whole-database rollback or wipe-to-empty detection
+  requires comparing `tailSeq`/`tailMac` against an external anchor via
+  `?anchor_seq=&anchor_mac=`. During rolling upgrades from pre-chaining releases, finish
+  replacing old pods before treating `partial` or `head_mismatch` as tampering.
+- **CLI coverage:** `headlessauthctl` adds `api-keys list|get|create|rotate|revoke|revoke-user|revoked`
+  (including `--origin`), `users create --kind`, `users list --kind`, `jwks retire --force`,
+  `activeApiKeyCount` in `jwks list`, and `audit verify [--anchor-seq --anchor-mac] [--strict]`.
 - **Service accounts:** `POST /v1/users` accepts `kind: "service"` when
   `API_KEYS_ENABLED=true` (no password, email, or passkey allowed; protected from orphan
   reaping and isolated from human sign-in endpoints). `GET /v1/users` accepts

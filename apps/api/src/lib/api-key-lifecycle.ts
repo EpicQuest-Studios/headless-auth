@@ -6,6 +6,7 @@ import {
   listAllActiveApiKeys,
   listEffectiveRolesForUser,
   listGroupsForUser,
+  revokeActiveApiKeysForUser,
   revokeApiKey,
   type ApiKeyRow,
   type Db,
@@ -53,6 +54,7 @@ export function apiKeyDescriptor(deps: AppDeps, row: ApiKeyRow, at = Date.now())
     id: row.id,
     sub: pairwiseSubForUser(deps, row.user_id!),
     audience: row.audience,
+    origin: row.origin,
     signingKid: row.signing_kid,
     label: row.label,
     roles: parseJsonStringArray(row.roles),
@@ -69,6 +71,7 @@ export function apiKeyDescriptor(deps: AppDeps, row: ApiKeyRow, at = Date.now())
 export interface MintApiKeyInTxInput {
   user: UserRow;
   audience: string;
+  origin?: "operator" | "self_service" | undefined;
   label?: string | null | undefined;
   roles?: string[] | undefined;
   groups?: string[] | undefined;
@@ -146,11 +149,13 @@ export async function mintApiKeyInTx(deps: AppDeps, tx: Db, input: MintApiKeyInT
     expiresAt: expiresAtSec,
   });
 
+  const origin = input.origin ?? "operator";
   await insertApiKey(tx, {
     id,
     userId: input.user.id,
     signingKid: signingKey.kid,
     audience: input.audience,
+    origin,
     label: input.label ?? null,
     roles: JSON.stringify(mintedRoles),
     groups: JSON.stringify(mintedGroups),
@@ -172,6 +177,7 @@ export async function mintApiKeyInTx(deps: AppDeps, tx: Db, input: MintApiKeyInT
       id,
       sub,
       audience: input.audience,
+      origin,
       signingKid: signingKey.kid,
       label: input.label ?? null,
       roles: mintedRoles,
@@ -291,4 +297,37 @@ export async function revokeApiKeysForDeletedGroup(
     revoked += await revokeApiKeysViolatingUserRbac(deps, tx, userId, sub, actor, meta);
   }
   return revoked;
+}
+
+/**
+ * Revoke every active `origin = 'self_service'` API key owned by `userId` on
+ * credential recovery / attacker-purging events. Operator-minted keys stay active.
+ */
+export async function revokeSelfServiceApiKeysForUser(
+  deps: AppDeps,
+  tx: Db,
+  userId: string,
+  sub: string,
+  actor: string,
+  meta: AuditMeta,
+): Promise<number> {
+  const revokedAt = Date.now();
+  const rows = await revokeActiveApiKeysForUser(tx, userId, revokedAt, {
+    origin: "self_service",
+  });
+  for (const row of rows) {
+    await audit(tx, "api_key.revoked", `user:${sub} key:${row.id}`, actor, meta);
+    await deps.eventOutbox!.enqueue(tx, {
+      type: "api_key.revoked",
+      sub,
+      actor,
+      data: {
+        keyId: row.id,
+        audience: row.audience,
+        expiresAt: row.expires_at,
+        reason: "credential_recovery",
+      },
+    });
+  }
+  return rows.length;
 }

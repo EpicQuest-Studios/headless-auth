@@ -7,6 +7,8 @@ export {
   defaultSecretEnvNames,
   parsePowProtect,
   parseApiKeyAudiences,
+  parseApiKeySelfServiceScopes,
+  resolveSelfServiceDefaultTtl,
   powProtectsGroup,
   POW_FLOW_GROUPS,
   DEFAULT_ALLOWED_ORIGINS,

@@ -978,6 +978,7 @@ func apiKeysHuman(keys []client.APIKey) string {
 		lines = append(lines, strings.Join([]string{
 			k.ID,
 			k.Status,
+			k.Origin,
 			k.Audience,
 			k.Sub,
 			stringPtr(k.Label),
@@ -1017,6 +1018,7 @@ func apiKeysCommand(ctx context.Context, api client.OperatorAPI, confirm confirm
 			Sub:                   sub,
 			Status:                values["status"],
 			Audience:              values["audience"],
+			Origin:                values["origin"],
 			SigningKid:            values["signing-kid"],
 			ExpiringWithinSeconds: expiringWithin,
 		})
@@ -1036,6 +1038,7 @@ func apiKeysCommand(ctx context.Context, api client.OperatorAPI, confirm confirm
 			"id: " + key.ID,
 			"sub: " + key.Sub,
 			"audience: " + key.Audience,
+			"origin: " + key.Origin,
 			"signingKid: " + key.SigningKid,
 			"label: " + stringPtr(key.Label),
 			"status: " + key.Status,
@@ -1177,7 +1180,7 @@ func apiKeysCommand(ctx context.Context, api client.OperatorAPI, confirm confirm
 	return commandResult{}, &usageError{"unknown api-keys action; expected list, get, create, rotate, revoke, revoke-user, or revoked"}
 }
 
-func auditCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string) (commandResult, error) {
+func auditCommand(ctx context.Context, api client.OperatorAPI, action string, args []string, values map[string]string, bools map[string]bool) (commandResult, error) {
 	switch action {
 	case "list":
 		if err := expectArgs(args, 0, "audit list"); err != nil {
@@ -1193,16 +1196,48 @@ func auditCommand(ctx context.Context, api client.OperatorAPI, action string, ar
 		}
 		return commandResult{payload: audit, human: appendNextCursor(auditHuman(audit.Events), nextCursorValue(audit.NextCursor))}, nil
 	case "verify":
-		if err := expectArgs(args, 0, "audit verify"); err != nil {
+		if err := expectArgs(args, 0, "audit verify [--anchor-seq seq --anchor-mac mac] [--strict]"); err != nil {
 			return commandResult{}, err
 		}
-		result, err := api.VerifyAudit(ctx)
+		hasSeq := values["anchor-seq"] != ""
+		hasMac := values["anchor-mac"] != ""
+		if hasSeq != hasMac {
+			return commandResult{}, &usageError{"supply both --anchor-seq and --anchor-mac, or neither"}
+		}
+		opts := client.AuditVerifyOptions{AnchorMac: values["anchor-mac"]}
+		if hasSeq {
+			seq, err := strconv.ParseInt(values["anchor-seq"], 10, 64)
+			if err != nil || seq <= 0 {
+				return commandResult{}, &usageError{"--anchor-seq must be a positive integer"}
+			}
+			opts.AnchorSeq = seq
+		}
+		result, err := api.VerifyAudit(ctx, opts)
 		if err != nil {
 			return commandResult{}, err
 		}
-		human := fmt.Sprintf("audit chain: %s (checked:%d unchained:%d otherKey:%d breaks:%d)", result.Status, result.Checked, result.Unchained, result.OtherKey, len(result.Breaks))
+		parts := []string{
+			fmt.Sprintf("audit chain: %s (checked:%d unchained:%d otherKey:%d breaks:%d)", result.Status, result.Checked, result.Unchained, result.OtherKey, len(result.Breaks)),
+		}
+		if result.TailSeq != nil {
+			tailLine := fmt.Sprintf("tailSeq: %d", *result.TailSeq)
+			if result.TailMac != nil {
+				tailLine += " tailMac: " + *result.TailMac
+			}
+			parts = append(parts, tailLine)
+		}
+		if result.CurrentKeyStartSeq != nil {
+			parts = append(parts, fmt.Sprintf("currentKeyStartSeq: %d", *result.CurrentKeyStartSeq))
+		}
+		if result.OtherKey > 0 && result.OtherKeyFromSeq != nil && result.OtherKeyToSeq != nil {
+			parts = append(parts, fmt.Sprintf("otherKeySeqs: %d..%d", *result.OtherKeyFromSeq, *result.OtherKeyToSeq))
+		}
+		if result.AnchorStatus != nil {
+			parts = append(parts, "anchorStatus: "+*result.AnchorStatus)
+		}
+		human := strings.Join(parts, "\n")
 		res := commandResult{payload: result, human: human}
-		if result.Status == "broken" {
+		if result.Status == "broken" || (bools["strict"] && (result.Status == "other_key" || result.Status == "partial")) {
 			res.failure = human
 		}
 		return res, nil
@@ -1261,7 +1296,7 @@ func execute(ctx context.Context, api client.OperatorAPI, confirm confirmFunc, p
 	case "webhooks":
 		return webhooksCommand(ctx, api, action, args, parsed.values, parsed.bools["all"])
 	case "audit":
-		return auditCommand(ctx, api, action, args, parsed.values)
+		return auditCommand(ctx, api, action, args, parsed.values, parsed.bools)
 	}
 	return commandResult{}, &usageError{"unknown resource; expected status, stats, discovery, jwks, metrics, users, api-keys, account, roles, groups, invites, email, webhooks, audit, config, or tui"}
 }

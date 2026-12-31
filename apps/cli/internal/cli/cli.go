@@ -55,7 +55,7 @@ Users:
   headlessauthctl users erase <user>
 
 API keys (when API_KEYS_ENABLED=true):
-  headlessauthctl api-keys list [--sub user] [--status active|expired|revoked] [--audience aud] [--signing-kid kid] [--expiring-within seconds] [--limit n] [--cursor cursor] [--sort created_at|expires_at] [--order asc|desc]
+  headlessauthctl api-keys list [--sub user] [--status active|expired|revoked] [--audience aud] [--origin operator|self_service] [--signing-kid kid] [--expiring-within seconds] [--limit n] [--cursor cursor] [--sort created_at|expires_at] [--order asc|desc]
   headlessauthctl api-keys get <id>
   headlessauthctl api-keys create <user> [--audience aud] [--label text] [--roles a,b | --inherit-roles] [--groups a,b | --inherit-groups] [--scopes a,b] [--ext json] [--expires-in seconds]
   headlessauthctl api-keys rotate <id> [--revoke-old] [--label text] [--expires-in seconds]
@@ -101,7 +101,7 @@ Invites and audit:
   headlessauthctl invites create [--label text] [--expires-in seconds]
   headlessauthctl invites revoke <inviteId>
   headlessauthctl audit list [--limit n] [--cursor cursor] [--action action] [--actor actor] [--target target] [--from epoch-ms] [--to epoch-ms] [--order asc|desc]
-  headlessauthctl audit verify
+  headlessauthctl audit verify [--anchor-seq seq --anchor-mac mac] [--strict]
 
 Configuration:
   headlessauthctl config init [--name local] [--url URL] [--client-id id] [--client-secret-env ENV] [--operator-token-env ENV]
@@ -216,6 +216,9 @@ var valueFlags = map[string]bool{
 	"signing-kid":        true,
 	"since":              true,
 	"expiring-within":    true,
+	"origin":             true,
+	"anchor-seq":         true,
+	"anchor-mac":         true,
 }
 
 var boolFlags = map[string]bool{
@@ -230,6 +233,7 @@ var boolFlags = map[string]bool{
 	"inherit-roles":  true,
 	"inherit-groups": true,
 	"revoke-old":     true,
+	"strict":         true,
 }
 
 func parse(argv []string) (parsedArgs, error) {

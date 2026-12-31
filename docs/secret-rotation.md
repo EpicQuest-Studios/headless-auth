@@ -58,9 +58,12 @@ Procedure:
 4. Retire the old secret from the secret manager.
 
 Audit entries written before the change can no longer be checked: `GET /v1/audit` shows
-them with `integrity: other_key`. Note the time of the change, because `other_key` on a
-newer entry means [tampering](security.md#what-the-audit-log-can-prove). To keep proof for
-the older ones, read and store them before step 1.
+them with `integrity: other_key` while entries at or after the boot-sealed
+`currentKeyStartSeq` (`audit.chain_key_rotated` checkpoint) must verify under the new key —
+any `integrity_key_id` mismatch at or after that boundary reports `invalid` /
+`unexpected_key_id` ([tampering](security.md#what-the-audit-log-can-prove)). Record the last
+`tailSeq` and `tailMac` from `GET /v1/audit/verify` before step 1, and restart all pods onto
+the new key together.
 
 Failure modes:
 

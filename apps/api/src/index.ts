@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { checkEnvNames, defaultSecretEnvNames, loadEnv } from "@headless-auth/config";
 import { createDb, pruneExpired } from "@headless-auth/db";
 import { buildApp } from "./app.js";
+import { auditPruneOptions, ensureAuditChainState } from "./lib/audit.js";
 import { buildEmailProvider, checkEmailTransport } from "./lib/email.js";
 import { createEmailOutbox } from "./lib/email-outbox.js";
 import { createEventOutbox } from "./lib/event-outbox.js";
@@ -12,8 +13,10 @@ import { initOtelMetrics } from "./lib/otel.js";
 const env = loadEnv();
 const db = await createDb(env.DATABASE_URL, { postgresPoolMax: env.DB_POOL_MAX, postgresSchema: env.DB_SCHEMA });
 await ensureSigningKey(db, env.JWKS_ENCRYPTION_KEY);
+await ensureAuditChainState(db, env.JWKS_ENCRYPTION_KEY);
 await assertTotpKeyConfigured(db, env);
-await pruneExpired(db);
+const pruneOptions = auditPruneOptions(env.JWKS_ENCRYPTION_KEY);
+await pruneExpired(db, undefined, pruneOptions);
 
 let draining = false;
 const otel = await initOtelMetrics({
@@ -56,7 +59,7 @@ const runJanitor = () => {
   if (janitorTask || draining) return;
   janitorTask = (async () => {
     try {
-      await pruneExpired(db);
+      await pruneExpired(db, undefined, pruneOptions);
     } catch (error) {
       console.error(
         JSON.stringify({

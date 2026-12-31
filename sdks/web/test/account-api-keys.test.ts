@@ -29,6 +29,7 @@ describe("account self-service API key helpers", () => {
             id: "k1",
             sub: "s1",
             audience: "default:api",
+            origin: "self_service",
             signingKid: "kid1",
             label: "cli",
             roles: ["reader"],
@@ -61,9 +62,11 @@ describe("account self-service API key helpers", () => {
       accountToken: "acct-tok",
       label: "cli",
       roles: ["reader"],
+      scopes: ["read:items"],
       expiresInSeconds: 3600,
     });
     expect(created.token).toBe("eyJ.a.b");
+    expect(created.origin).toBe("self_service");
 
     const revoked = await revokeAccountApiKey({
       apiUrl: "https://auth.example.com",
@@ -81,6 +84,7 @@ describe("account self-service API key helpers", () => {
     expect(JSON.parse(calls[1]!.body!)).toEqual({
       label: "cli",
       roles: ["reader"],
+      scopes: ["read:items"],
       expires_in_seconds: 3600,
     });
     expect(calls[2]?.url).toBe("https://auth.example.com/v1/inline/account/api-keys/k1");
