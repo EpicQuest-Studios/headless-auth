@@ -37,6 +37,11 @@ describe("the login element's texts", () => {
         "email_taken",
         "totp_already_enabled",
         "reauth_required",
+        "invalid_audience",
+        "key_in_use",
+        "role_not_assigned",
+        "service_account",
+        "user_suspended",
       ],
     };
     const contracts = readFileSync(

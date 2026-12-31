@@ -28,6 +28,8 @@ const err = (code: string, message: string) => ({
   error_description: message,
 });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const ApiKeyListQuerySchema = z.object({
   limit: limitQueryParam,
   cursor: cursorQueryParam,
@@ -312,6 +314,9 @@ export function apiKeyRoutes(deps: AppDeps) {
     if (gate) return c.json(gate.body, gate.status);
 
     const id = c.req.param("id");
+    if (!UUID_RE.test(id)) {
+      return c.json(err("not_found", "API key not found"), 404);
+    }
     const row = await getApiKeyById(deps.db, id);
     if (!row || row.user_id === null) {
       return c.json(err("not_found", "API key not found"), 404);
@@ -324,6 +329,9 @@ export function apiKeyRoutes(deps: AppDeps) {
     if (gate) return c.json(gate.body, gate.status);
 
     const id = c.req.param("id");
+    if (!UUID_RE.test(id)) {
+      return c.json(err("not_found", "API key not found"), 404);
+    }
     const meta = reqMeta(c, deps.env);
     const result = await transact(deps.db, async (tx) => {
       const row = await getApiKeyById(tx, id);
